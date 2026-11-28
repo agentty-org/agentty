@@ -1,3 +1,4 @@
+#include <maya/widget/agentty/look.hpp>
 #include "agentty/runtime/view/view.hpp"
 
 #include <algorithm>
@@ -138,6 +139,7 @@ maya::Element view(const Model& m) {
         // here keeps them a pure projection of the Model — refreshed every
         // frame, written nowhere else.
         ui_prefs::publish(m.d.ui());
+        maya::look::set_shape(m.d.ui().shape);
         // Paths in tool cards are shown relative to these (Model::env,
         // captured at launch), so the view never asks the OS for its cwd.
         ui_prefs::publish_path_roots({m.env.cwd, m.env.home, m.ui.library.project_agents});

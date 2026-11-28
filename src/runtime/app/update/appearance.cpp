@@ -22,6 +22,7 @@
 // the user store and follow you between checkouts, never to a project
 // .agentty/settings.json.
 
+#include <maya/widget/agentty/look.hpp>
 #include "agentty/domain/ui_theme.hpp"
 #include "agentty/i18n/startup.hpp"   // resolve_language on Auto
 #include "agentty/runtime/app/update/internal.hpp"
@@ -287,6 +288,19 @@ namespace {
     else if (f.id == pn::kApPolarity)   { p.polarity = static_cast<up::Polarity>(idx());  return true; }
     else if (f.id == pn::kApSyntax)     { p.syntax   = on();                              return true; }
     else if (f.id == pn::kApDensity)    p.density     = static_cast<up::Density>(idx());
+    else if (f.id == pn::kApShape) {
+        // By id (the shape's name), like kApLang: maya can add a shape
+        // without changing what a stored one means.
+        if (const auto* c = std::get_if<form::field::Choice>(&f.value)) {
+            const int i = c->normalized(c->index);
+            p.shape = (i >= 0 && i < static_cast<int>(c->ids.size()))
+                          ? c->ids[static_cast<std::size_t>(i)] : std::string{};
+            if (p.shape == "classic") p.shape.clear();   // the default writes nothing
+        }
+        maya::look::set_shape(p.shape);
+        // Frames are drawn into built Elements, so the settled ones rebuild.
+        return true;
+    }
     else if (f.id == pn::kApMotion)     p.motion      = static_cast<up::Motion>(idx());
     else if (f.id == pn::kApScrollback) {
         // Listed Auto-first, which isn't enum order: map by id, as kApLang does.

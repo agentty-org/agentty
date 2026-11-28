@@ -80,6 +80,34 @@ The same applies to model families (`ink::family`), profiles
 (`ink::tier`) and reasoning prose (`ink::reasoning()`, a computed contrast-safe
 ink).
 
+## Shapes: the frames around everything
+
+`look.hpp` also holds **shapes** (`look::kShapes`): what the frames,
+rails, rules and prompt glyph are. The user picks one in Appearance →
+Shape and it applies live.
+
+| Shape | Looks like |
+|-------|-----------|
+| classic | rounded frames, a heavy rail (the default) |
+| heavy | bold frames everywhere |
+| sharp | square corners, thin lines |
+| retro | double lines |
+| ascii | `+-|`, for fonts without box drawing |
+| **gui** | **no lines at all**: tool cards, the composer and panels are filled panels with soft half-block edges, the turn rail and status bar are solid bars, number gutters are blank |
+
+`gui` is drawn by `BorderStyle::Card` (maya core): the box is filled with
+the surface it sits on, tinted toward its accent, and its edge is
+half-blocks of that fill. Where colours can't be measured (no RGB theme and
+the terminal never reported its background) it falls back to rounded frames.
+
+**Monotonic.** Every glyph a shape swaps is one column and every frame
+keeps its geometry, so all shapes render every surface in exactly the same
+rows. Switching never moves the screen, and the scrollback ledger stays
+valid. What is already in scrollback keeps its old frames (appearance is
+forward-only). `ui_snapshots` pins each shape (`shape-*`).
+
+To add a shape, add a row to `kShapes`; the picker lists it automatically.
+
 ## Examples: restyling by editing the folder only
 
 - **Check marks become "+".** Edit `mark::ok` in `look.hpp`. Every "✓" in

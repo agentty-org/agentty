@@ -55,6 +55,7 @@
 #include "agentty/domain/question.hpp"   // --question
 #include "agentty/runtime/view/thread/turn/question.hpp"
 
+#include <maya/widget/agentty/look.hpp>
 #include <format>
 #include <maya/runtime.hpp>
 #include <maya/core/anim_clock.hpp>
@@ -1117,6 +1118,9 @@ int main(int argc, char** argv) {
     // THEME=<scheme name> (or "native"); defaults to Srcery, what Ayush runs.
     const char* theme_name = std::getenv("THEME");
     if (!theme_name) theme_name = "Srcery";
+    // SHAPE=<name> picks a maya::look shape (frames, rails, prompt); unset
+    // is classic, so every existing fixture is unchanged.
+    if (const char* sh = std::getenv("SHAPE")) maya::look::set_shape(sh);
     // TERM_BG / TERM_FG=RRGGBB stand in for what a real terminal answers to
     // the startup colour probe, so native can be checked without one.
     auto hex = [](const char* s, maya::LitColor& out) {

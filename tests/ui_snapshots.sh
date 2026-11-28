@@ -38,6 +38,13 @@ all-panels|--all-panels
 agents|--agents
 viewer-agent|--viewer-agent
 native|--kind typical edit grep
+shape-heavy|--chrome
+shape-sharp|--chrome
+shape-retro|--chrome
+shape-ascii|--chrome
+shape-gui|--chrome
+shape-gui-cards|--kind typical bash edit grep
+shape-gui-panels|--all-panels
 '
 fail=0
 tmp=$(mktemp)
@@ -46,6 +53,9 @@ echo "$cases" | while IFS='|' read -r name args; do
     [ -z "$name" ] && continue
     if [ "$name" = native ]; then
         THEME=native "$gallery" $args >"$tmp" 2>&1
+    elif [ "${name#shape-}" != "$name" ]; then
+        shape=${name#shape-}; shape=${shape%%-*}
+        SHAPE="$shape" "$gallery" $args >"$tmp" 2>&1
     else
         "$gallery" $args >"$tmp" 2>&1
     fi

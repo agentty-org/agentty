@@ -5,6 +5,7 @@
 // maya::Form owns every glyph. This file's only opinion is which rows exist,
 // what they are called, and what each one says about itself.
 
+#include <maya/widget/agentty/look.hpp>
 #include "agentty/runtime/panel/appearance.hpp"
 #include "agentty/i18n/i18n.hpp"   // t(), endonym(), completeness()
 
@@ -216,6 +217,17 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
         };
         enum_choice(b, kApDensity, "Panel height", kDens, p.density,
                     "how tall a panel's body may get", kDensBlurbs);
+
+        // The frames around everything. Ids are the shape NAMES, so adding
+        // a shape in maya (look.hpp) never changes what a saved one means.
+        std::vector<std::string> labels, ids;
+        for (const auto& s : maya::look::kShapes) {
+            labels.push_back(std::string{s.name} + " \xc2\xb7 " + std::string{s.blurb});
+            ids.emplace_back(s.name);
+        }
+        const std::string cur{maya::look::kShapes[maya::look::shape_index(p.shape)].name};
+        b.choice(std::string{kApShape}, "Shape", std::move(labels), std::move(ids), cur,
+                 "the frames, rails and prompt around everything");
     }
     // A reading measure. 0 is a real value here — "no cap" — so it is a
     // Number rather than a Choice: the useful settings are a continuum

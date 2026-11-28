@@ -4,6 +4,14 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Shapes (Appearance → Shape).** Pick what every frame, rail and prompt
+  looks like: classic, heavy, sharp, retro, ascii, or **gui**, which draws
+  no lines at all: tool cards, the composer and panels become filled
+  panels with soft edges, the turn rail and status bar solid bars. It
+  switches live, and every shape lays out in exactly the same rows, so the
+  screen never jumps.
+
 ## [0.9.66] - 2026-11-28
 
 ### Fixed

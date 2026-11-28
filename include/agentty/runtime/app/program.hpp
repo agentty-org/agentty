@@ -313,6 +313,8 @@ struct AgenttyApp {
         mix(static_cast<std::uint64_t>(m.d.ui().tier));
         mix(static_cast<std::uint64_t>(m.d.ui().polarity));
         mix(static_cast<std::uint64_t>(m.d.ui().density));
+        for (unsigned char c : m.d.ui().shape) mix(c);
+        mix(m.d.ui().shape.size());
         mix(static_cast<std::uint64_t>(m.d.ui().motion));
         mix(static_cast<std::uint64_t>(m.d.ui().tool_output));
         mix(static_cast<std::uint64_t>(m.d.ui().thinking));

@@ -142,6 +142,11 @@ struct Prefs {
     std::string lang;
 
     Density    density     = Density::Normal;
+    // The shape of the chrome: frames, rails, the prompt glyph. A name from
+    // maya::look::kShapes ("classic", "heavy", "sharp", "retro", "ascii").
+    // Empty = classic, so a settings file from before this setting, or a
+    // shape this build doesn't know, falls back instead of failing.
+    std::string shape;
     // Reading measure for assistant prose, in columns. Long lines are hard
     // to track back to the next line's start; 0 means "no cap".
     int        prose_width = 0;
@@ -306,6 +311,7 @@ constexpr void for_each_field(F&& f) {
     f(&Prefs::tier,             std::string_view{"tier"});
     f(&Prefs::polarity,         std::string_view{"polarity"});
     f(&Prefs::density,          std::string_view{"density"});
+    f(&Prefs::shape,            std::string_view{"shape"});
     f(&Prefs::prose_width,      std::string_view{"prose_width"});
     f(&Prefs::compact_turns,    std::string_view{"compact_turns"});
     f(&Prefs::thread_preview,   std::string_view{"thread_preview"});

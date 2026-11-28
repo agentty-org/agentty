@@ -39,6 +39,7 @@ inline constexpr std::string_view kApLang       = "lang";
 inline constexpr std::string_view kApTier       = "tier";
 inline constexpr std::string_view kApPolarity   = "polarity";
 inline constexpr std::string_view kApDensity    = "density";
+inline constexpr std::string_view kApShape      = "shape";
 inline constexpr std::string_view kApProseWidth = "prose_width";
 inline constexpr std::string_view kApCompact    = "compact_turns";
 inline constexpr std::string_view kApThreadPeek = "thread_preview";
