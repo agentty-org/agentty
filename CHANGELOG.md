@@ -5,6 +5,29 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- **A settings file agentty can't read is never overwritten.** A typo in a
+  hand-edited settings.json made it load defaults, and the next save (any
+  model switch) wrote them over every setting. Now nothing is saved until
+  the file parses again, and a copy is kept as `settings.json.unreadable-*`.
+- **Settings from a newer agentty survive an older one's save.** Keys this
+  build doesn't know used to be dropped on every save.
+- **Two agentty windows on one thread keep both sides' messages.** A save
+  only knew what its own process wrote, so it could cut off messages the
+  other window had just added. A log someone else changed is now added to,
+  never cut or rewritten from a stale copy; the same holds when the file
+  lock can't be had in time.
+- **Editing an earlier message can't lose the rest of a thread on a crash.**
+  It used to cut the log at the edit and re-append; it is now one atomic
+  rewrite. New messages are still a cheap append.
+- **Provider keys added in two agentty windows are both kept,** and a key
+  removed in one isn't restored by the other.
+- **With the OS keystore on, a stale keystore copy can no longer shadow a
+  newer login** (credentials and provider keys read the file first).
+- **Session ids from an editor (ACP) and `--resume` can't name files outside
+  the threads folder.** `session/delete` with `../x` deleted files there.
+- A corrupt `acp_sessions.json` is no longer replaced by a one-session file,
+  the Claude login requires the code's `#state` part, and a thread index left
+  short by a full disk is rebuilt on open.
 - **Undo removes files the agent created.** ^X (undo all) and undoing every
   change of a new file in the review pane wrote its "original" back -- which
   for a new file is nothing -- so it stayed behind as an empty file. It is
