@@ -25,6 +25,7 @@
 // there is no "skip empty" short-circuit.
 
 #include <map>
+#include <optional>
 #include <string>
 
 namespace agentty::auth::keys {
@@ -47,6 +48,15 @@ using KeyMap = std::map<std::string, std::string>;
 // Returns false when sealing or the write fails — callers should surface
 // that rather than silently falling back to plaintext.
 bool save(const KeyMap& keys);
+
+// Persist this process's view of the keys WITHOUT undoing another
+// process's edits. `baseline` is the map this process last loaded or
+// saved; only entries that differ from it (added, changed, removed) are
+// applied to the vault as it is on disk now. Two agentty instances adding
+// different keys both keep theirs; a sign-out in one is not undone by a
+// stale save in the other. Call inside the settings section. Returns the
+// merged map that was written, or nullopt on a write failure.
+[[nodiscard]] std::optional<KeyMap> save_merged(const KeyMap& baseline, const KeyMap& keys);
 
 // Best-effort wipe: keystore item + sealed file.
 void clear();

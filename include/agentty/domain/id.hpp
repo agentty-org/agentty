@@ -42,6 +42,23 @@ struct ToolNameTag     {};
 struct MessageIdTag    {};
 
 using ThreadId     = Id<ThreadIdTag>;
+
+// Can this id become a file name? Thread ids name files under threads/
+// (<id>.jsonl, <id>.meta.json …) and arrive from outside agentty: an ACP
+// client's sessionId, `agentty run --resume <id>`. Anything that could
+// leave the folder or confuse a filesystem is refused: only ASCII letters,
+// digits, '-' and '_', 1..128 bytes. Every id agentty mints is 16 hex.
+[[nodiscard]] constexpr bool is_safe_file_id(std::string_view s) noexcept {
+    if (s.empty() || s.size() > 128) return false;
+    for (const char c : s) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                     || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (!ok) return false;
+    }
+    return true;
+}
+static_assert(!is_safe_file_id("../x") && !is_safe_file_id("a/b") && !is_safe_file_id("")
+              && !is_safe_file_id(".") && is_safe_file_id("0123456789abcdef"));
 using ToolCallId   = Id<ToolCallIdTag>;
 using ModelId      = Id<ModelIdTag>;
 using CheckpointId = Id<CheckpointIdTag>;

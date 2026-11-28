@@ -462,9 +462,11 @@ TEST_CASE("appearance: the palette follows the chosen theme") {
 
     // Native: the terminal's own colours. Nothing literal, so `fg` RESOLVES
     // to the terminal default rather than a colour we picked for the user.
+    // Resolve a token against the theme now in force (what a paint does).
+    const auto lit = [](maya::Color c) { return maya::theme::live().resolve(c); };
     ui_prefs::publish_theme(maya::theme::native);
-    const maya::LitColor native_fg     = ui::fg();
-    const maya::LitColor native_accent = ui::accent();
+    const maya::LitColor native_fg     = lit(ui::fg);
+    const maya::LitColor native_accent = lit(ui::accent);
     CHECK(native_fg.kind() == maya::LitColor::Kind::Default);
 
     // Now a scheme with literal RGB. Same token, different colour.
@@ -475,10 +477,10 @@ TEST_CASE("appearance: the palette follows the chosen theme") {
 
     ui_prefs::publish_theme(*dracula);
     // Call the token explicitly: a Slot converts to both LitColor and Color,
-    // so a bare `ui::fg != x` is ambiguous. `ui::fg()` names the read.
-    CHECK(ui::fg() != native_fg);
-    CHECK(ui::accent() != native_accent);
-    CHECK(ui::fg().kind() == maya::LitColor::Kind::Rgb);
+    // so a bare `ui::fg != x` is ambiguous. `lit(ui::fg)` names the read.
+    CHECK(lit(ui::fg) != native_fg);
+    CHECK(lit(ui::accent) != native_accent);
+    CHECK(lit(ui::fg).kind() == maya::LitColor::Kind::Rgb);
 
     // The Color conversion stays SYMBOLIC — that is the late-binding
     // invariant (docs/LATE_BINDING.md). A token dropped into a Style must
@@ -491,15 +493,15 @@ TEST_CASE("appearance: the palette follows the chosen theme") {
     // Compared as RESOLVED values, since that is what a Theme field holds.
     // What goes live is the scheme with its contrast floor applied.
     const maya::Theme fd = maya::theme::with_contrast_floor(*dracula);
-    CHECK(ui::danger()    == fd.error);
-    CHECK(ui::success()   == fd.success);
-    CHECK(ui::muted()     == fd.muted);
-    CHECK(ui::highlight() == fd.primary);
-    CHECK(ui::code_path() == fd.link);
+    CHECK(lit(ui::danger)    == fd.error);
+    CHECK(lit(ui::success)   == fd.success);
+    CHECK(lit(ui::muted)     == fd.muted);
+    CHECK(lit(ui::highlight) == fd.primary);
+    CHECK(lit(ui::code_path) == fd.link);
 
     // Back to native, so the rest of the suite paints as it expects.
     ui_prefs::publish_theme(maya::theme::native);
-    CHECK(ui::fg() == native_fg);
+    CHECK(lit(ui::fg) == native_fg);
 }
 
 TEST_CASE("appearance: publishing a theme reaches the PROJECTED palettes too") {

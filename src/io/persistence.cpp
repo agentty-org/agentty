@@ -10,7 +10,10 @@
 #include "agentty/util/teardown.hpp"
 
 #include "agentty/util/sendable.hpp"   // maya::guarded + the json opt-in
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <unordered_set>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -260,6 +263,7 @@ std::string render_message_md(const Message& m) {
 } // namespace
 
 fs::path write_thread_transcript_md(Io io, const Thread& t) {
+    if (!is_safe_file_id(t.id.value)) return {};
     // Clean, BOUNDED transcript: "## user" / "## assistant" headers + the
     // (clipped) text, tool calls collapsed to a single `› tool(name)` line.
     // None of the <id>.json noise. Small and greppable so a fork can `read`
@@ -1535,6 +1539,7 @@ Thread thread_from_index(const std::string& id, const IndexEntry& e) {
 // path for this thread instead of re-parsing it. Best-effort: a failed
 // index update just means one slow parse next launch, then self-heals.
 void reindex_thread(const lock_levels::below_file_lane& cap, const Thread& t) {
+    if (!is_safe_file_id(t.id.value)) return;
     // Stat whichever file this thread actually lives in. A migrated thread
     // has no <id>.json, so statting that unconditionally would cache
     // mtime=0/size=0 — and load_all_threads treats mt==0 as "cache miss",
@@ -2208,9 +2213,16 @@ static std::uint64_t message_fingerprint(const Message& m) {
 }
 
 // What the writer knows is in the log for one thread: one fingerprint per
-// persisted message, in log order. Only ever set after a verified write.
+// persisted message, in log order, and the log's byte size right after that
+// write. Only ever set after a verified write.
+//
+// `bytes` is what makes a tail safe across PROCESSES. The fingerprints say
+// what THIS process wrote; they can't see another agentty appending to the
+// same thread. A log whose size is no longer `bytes` was written by someone
+// else, so a tail cut at `from` would drop their messages.
 struct LogState {
     std::vector<std::uint64_t> fps;
+    std::uintmax_t             bytes = 0;
 };
 
 // A queued save. `from` is the index (into the persistable messages) of
@@ -2225,15 +2237,34 @@ struct SaveJob {
     std::vector<std::uint64_t> fps;          // fingerprints for ALL messages
     bool                       full = false;
     bool                       retitle = false;
+    // The log's size when this process last wrote it (0 = unknown). Set by
+    // the worker from LogState before the write.
+    std::uintmax_t             expect_bytes = 0;
+    // The log holds messages (another agentty's) this process's thread
+    // doesn't: never rewrite it from our copy, only add to it.
+    bool                       merge_only = false;
 };
 
-// Encode + append [from, end) after cutting the log at `from`, then verify
-// only the new lines. Returns false on any failure; the caller then does a
-// full save, which also repairs whatever this left behind.
+// What write_job reports besides ok/failed.
+struct WriteOutcome {
+    bool           ok = false;
+    std::uintmax_t bytes = 0;        // log size after a good write
+    bool           forget = false;   // the log isn't what our fingerprints say
+    bool           merged = false;   // the log now holds messages our thread lacks
+};
+
+// Append [from, end) to a log that holds exactly the first `from` messages,
+// then verify only the new lines. Returns false on any failure; the caller
+// then does a full save, which also repairs whatever this left behind.
+//
+// Never CUTS the log. A save whose `from` is inside the log (an earlier
+// message was edited or dropped) is not a tail; write_job sends it through
+// the atomic full rewrite instead. Cutting and then appending left a window
+// where a crash kept only the messages before the edit -- on a long thread,
+// most of it.
 static bool save_tail_sync(const SaveJob& job, std::size_t total) {
     auto log = ThreadLog::open_for_write(job.meta.id);
-    if (!log || !log->exists() || log->size() < job.from) return false;
-    if (!log->truncate_to(job.from)) return false;
+    if (!log || !log->exists() || log->size() != job.from) return false;
     for (const auto& m : job.tail)
         if (!log->append(m)) return false;
     if (!log->set_meta(job.meta)) return false;
@@ -2313,35 +2344,110 @@ persistence::LaneOf<lock_levels::thread_log>& thread_log_lane() {
 
 // One drain job, inside its thread's section: the tail path, and on failure
 // a full rewrite from the verified head; or a full save.
-static bool write_job(const maya::held<lock_levels::thread_log>& cap, SaveJob& next,
-                      std::size_t total) {
-    if (next.retitle) return retitle_sync(cap, next.meta.id, next.meta.title, next.meta.renamed_at,
-                                          next.meta.name_is_auto);
-    if (next.full) {
-        Thread t = next.meta;
-        t.messages = std::move(next.tail);
-        return save_thread_sync(cap, t);
+[[nodiscard]] static std::uintmax_t log_bytes_of(const ThreadId& id) {
+    std::error_code ec;
+    const auto n = fs::file_size(threads_dir() / (id.value + ".jsonl"), ec);
+    return ec ? 0 : n;
+}
+
+// Runs inside the thread's section: no other agentty is writing this
+// thread for its whole length (or, when the lock couldn't be had in time,
+// `exclusive` is false and only the conflict check below protects us).
+static WriteOutcome write_job(const maya::held<lock_levels::thread_log>& cap, SaveJob& next,
+                              std::size_t total, bool exclusive) {
+    WriteOutcome out;
+    if (next.retitle) {
+        out.ok = retitle_sync(cap, next.meta.id, next.meta.title, next.meta.renamed_at,
+                              next.meta.name_is_auto);
+        return out;
     }
-    if (save_tail_sync(next, total)) return true;
-    // The tail write failed partway. The head before `from` is the confirmed,
-    // verified state (the section keeps every other writer out), so rebuild
-    // the whole thread from it and write it all, which also repairs whatever
-    // the tail left.
-    if (auto log = ThreadLog::open_for_write(next.meta.id); log && log->size() >= next.from) {
-        Thread t = next.meta;
-        t.messages = log->range_serial(0, next.from);   // inside the lane
-        if (t.messages.size() == next.from) {
-            for (const auto& m : next.tail) t.messages.push_back(m);
-            if (save_thread_sync(cap, t)) return true;
+
+    // ANOTHER WRITER. The log isn't the size this process left it: another
+    // agentty saved the same thread since. Our job assumed a head that is
+    // no longer the whole file, and writing it (a cut, or a full rewrite
+    // from our copy) would drop that agentty's messages. Keep both: their
+    // log, plus the messages of ours it doesn't hold, appended -- and stay
+    // in that mode (merge_only) until a full save of ours includes every
+    // message on disk. Without the cross-process lock this append-only path
+    // is the only safe write, so an unlocked save takes it too.
+    const std::uintmax_t on_disk = log_bytes_of(next.meta.id);
+    const bool foreign = next.expect_bytes != 0 && on_disk != next.expect_bytes;
+    if (foreign || next.merge_only || !exclusive) {
+        auto log = ThreadLog::open_for_write(next.meta.id);
+        if (!log) return out;
+        const std::vector<Message> theirs = log->range_serial(0, log->size());
+        std::unordered_set<std::string> have;
+        for (const auto& m : theirs) have.insert(m.id.value);
+        // Does our job hold every message on disk? Only a full job can say
+        // (a delta carries just its tail).
+        bool covers = next.full;
+        if (covers) {
+            std::unordered_set<std::string> ours;
+            for (const auto& m : next.tail) ours.insert(m.id.value);
+            for (const auto& m : theirs)
+                if (!ours.contains(m.id.value)) { covers = false; break; }
         }
+        if (!(covers && exclusive)) {
+            bool all_ok = true;
+            std::size_t added = 0;
+            for (const auto& m : next.tail) {
+                if (m.smart_routing || have.contains(m.id.value)) continue;
+                if (!log->append(m)) { all_ok = false; break; }
+                ++added;
+            }
+            if (all_ok) all_ok = log->set_meta(next.meta);
+            AGT_LOG(Persist, Warn, "thread.save",
+                    "result={} mode=merge reason={} id={} on_disk={} added={}",
+                    all_ok ? "ok" : "failed",
+                    foreign ? "changed_by_another_agentty"
+                            : next.merge_only ? "holds_another_agenttys_messages" : "unlocked",
+                    next.meta.id.value, theirs.size(), added);
+            out.ok     = all_ok;
+            out.bytes  = all_ok ? log_bytes_of(next.meta.id) : 0;
+            out.forget = true;
+            out.merged = (foreign || next.merge_only) && !covers;
+            return out;
+        }
+        // Ours holds everything on disk: a full write loses nothing.
+        AGT_LOG(Persist, Info, "thread.save", "result=merge_resolved id={}", next.meta.id.value);
     }
-    // The head is gone too (log emptied or replaced behind our back). This
-    // job only carries the tail, so it can't be written whole; the caller
-    // drops `known`, which makes the NEXT save full and heals it.
-    AGT_LOG(Persist, Error, "thread.save",
-            "tail save failed and log head unreadable id={} from={} — next save will be full",
-            next.meta.id.value, next.from);
-    return false;
+
+    // The log holds exactly what we last wrote. A delta that starts at its
+    // end is a pure append; one that starts inside it rewrites atomically.
+    if (!next.full) {
+        auto head = ThreadLog::open_for_write(next.meta.id);
+        if (head && head->size() == next.from && save_tail_sync(next, total)) {
+            out.ok = true;
+            out.bytes = log_bytes_of(next.meta.id);
+            return out;
+        }
+        // Build the whole thread from the verified head + the new tail.
+        if (head && head->size() >= next.from) {
+            Thread t = next.meta;
+            t.messages = head->range_serial(0, next.from);   // inside the lane
+            if (t.messages.size() == next.from) {
+                for (const auto& m : next.tail) t.messages.push_back(m);
+                if (save_thread_sync(cap, t)) {
+                    out.ok = true;
+                    out.bytes = log_bytes_of(next.meta.id);
+                    return out;
+                }
+            }
+        }
+        // The head is gone too (log emptied or replaced behind our back).
+        // This job only carries the tail, so it can't be written whole; the
+        // caller drops `known`, which makes the NEXT save full and heals it.
+        AGT_LOG(Persist, Error, "thread.save",
+                "tail save failed and log head unreadable id={} from={} — next save will be full",
+                next.meta.id.value, next.from);
+        return out;
+    }
+
+    Thread t = next.meta;
+    t.messages = std::move(next.tail);
+    out.ok = save_thread_sync(cap, t);
+    if (out.ok) out.bytes = log_bytes_of(next.meta.id);
+    return out;
 }
 
 // ── Async writer ─────────────────────────────────────────────────────
@@ -2386,6 +2492,9 @@ struct WriterState {
     // it finishes. A save queued AFTER the delete is a new save and lands.
     std::string undo;
     std::string in_flight;
+    // Threads whose log holds another agentty's messages that this process's
+    // copy lacks: saved append-only until a full save covers them all.
+    std::unordered_set<std::string> merging;
     bool        stopping = false;
     bool        started  = false;   // the drain job has been posted
 };
@@ -2458,6 +2567,9 @@ struct AsyncWriter {
     // delta alone doesn't carry what the queued one changed. Returns false
     // (nothing queued) when a delta has no base to go on.
     [[nodiscard]] bool enqueue(const maya::below<maya::leaf>& cap, ThreadDelta d, bool full) {
+        // The id names this thread's files. One that can't be a file name
+        // (only reachable from outside: an ACP sessionId) is never written.
+        if (!is_safe_file_id(d.header.id.value)) return true;
         full = full || d.from == 0;
         const std::string key = d.header.id.value;
         const auto r = st.with(cap, [](WriterState& s, std::string k, ThreadDelta d, bool full)
@@ -2537,6 +2649,7 @@ struct AsyncWriter {
     // has no pending entry: the retitle queues behind it and lands second.
     void retitle(const maya::below<maya::leaf>& cap, const ThreadId& id, std::string title,
                  std::int64_t renamed_at, bool name_is_auto) {
+        if (!is_safe_file_id(id.value)) return;
         const bool start = st.with(cap, [](WriterState& s, std::string k, std::string t,
                                            std::int64_t at, bool na) {
             if (auto it = s.pending.find(k); it != s.pending.end()) {
@@ -2705,12 +2818,23 @@ void AsyncWriter::run(const maya::unlocked& cap) {
             was_full ? std::optional<std::string>{index_key(next.meta)}
                      : std::nullopt;
         std::vector<std::uint64_t> fps = std::move(next.fps);
+        next.expect_bytes = st.with(cap, [](WriterState& s, std::string k) -> std::uintmax_t {
+            const auto it = s.known.find(k);
+            return it == s.known.end() ? 0 : it->second.bytes;
+        }, key);
+        next.merge_only = st.with(cap, [](WriterState& s, std::string k) {
+            return s.merging.contains(k);
+        }, key);
+        WriteOutcome res;
         try {
-            ok = persistence::with_shared_file(cap, thread_log_lane(),
+            res = persistence::with_shared_file(cap, thread_log_lane(),
                 threads_dir() / (meta.id.value + ".jsonl"),
-                [](const maya::held<lock_levels::thread_log>& h, persistence::Held,
-                   SaveJob job, std::size_t total) { return write_job(h, job, total); },
+                [](const maya::held<lock_levels::thread_log>& h, persistence::Held held,
+                   SaveJob job, std::size_t total) {
+                    return write_job(h, job, total, held.cross_process);
+                },
                 std::move(next), fps.size());
+            ok = res.ok;
             // The picker index only needs refreshing when what it shows
             // changes (title, timestamps) or at the first save. It is a
             // read-modify-write of one JSON file covering every thread, so
@@ -2737,8 +2861,12 @@ void AsyncWriter::run(const maya::unlocked& cap) {
 
         std::optional<std::string> idx;
         if (ok && full_idx) idx = full_idx;
+        const bool conflict = res.forget;
+        const bool merged   = res.merged;
+        const std::uintmax_t bytes = res.bytes;
         const bool undo = st.with(cap, [](WriterState& s, std::string k, bool good, bool rt,
-                   std::vector<std::uint64_t> fps, std::optional<std::string> ik) {
+                   std::vector<std::uint64_t> fps, std::optional<std::string> ik,
+                   bool conflict, bool merged, std::uintmax_t bytes) {
             // Deleted while this save was writing: the files it just wrote
             // must not outlive the delete. Stay in flight until they're gone,
             // or flush() could return with them still on disk.
@@ -2751,11 +2879,19 @@ void AsyncWriter::run(const maya::unlocked& cap) {
                 s.indexed.erase(k);
                 return false;
             }
-            if (!good) { s.known.erase(k); s.latest.erase(k); }
-            else       s.known[k].fps = std::move(fps);
+            // A merge leaves a log that is theirs + ours in an order this
+            // process didn't build, so its fingerprints no longer describe
+            // the file: forget them, and the next save is full -- from the
+            // in-memory thread, which a reload would bring up to date.
+            if (good) {
+                if (merged) s.merging.insert(k);
+                else        s.merging.erase(k);
+            }
+            if (!good || conflict) { s.known.erase(k); s.latest.erase(k); }
+            else { s.known[k].fps = std::move(fps); s.known[k].bytes = bytes; }
             if (ik) s.indexed[k] = std::move(*ik);
             return false;
-        }, key, ok, retitle, std::move(fps), std::move(idx));
+        }, key, ok, retitle, std::move(fps), std::move(idx), conflict, merged, bytes);
         if (undo) {
             AGT_LOG(Persist, Info, "thread.save",
                     "id={} deleted mid-save; removing what the save wrote", key);
@@ -2784,6 +2920,7 @@ void rename_thread(Io, const maya::below<maya::leaf>& cap, const ThreadId& id, s
 // The files a thread owns on disk, and its index row. Shared by
 // delete_thread() and the async writer's undo of a save that raced a delete.
 void remove_thread_files(const lock_levels::below_thread_log& cap, const ThreadId& id) {
+    if (!is_safe_file_id(id.value)) return;
     // Inside the thread's section, so a save in another agentty can't be
     // halfway through re-creating the files we're removing.
     persistence::with_shared_file(cap, thread_log_lane(), threads_dir() / (id.value + ".jsonl"),
@@ -2810,12 +2947,13 @@ void flush_pending_saves(Io, const maya::unlocked& cap) {
 
 namespace {
 fs::path subagent_path(const ThreadId& id) {
+    if (!is_safe_file_id(id.value)) return {};
     return threads_dir() / "subagents" / (id.value + ".json");
 }
 }  // namespace
 
 bool save_subagent_thread(Io io, const Thread& t) {
-    if (t.id.value.empty()) return false;
+    if (!is_safe_file_id(t.id.value)) return false;
     std::error_code ec;
     fs::create_directories(threads_dir() / "subagents", ec);
     json j = thread_meta_to_json(t);
@@ -2850,6 +2988,7 @@ void debug_forget_saved(const maya::below<maya::leaf>& cap, const ThreadId& id) 
 }
 
 LogStamp log_stamp(Io, const ThreadId& id) {
+    if (!is_safe_file_id(id.value)) return {};
     LogStamp s;
     if (id.value.empty()) return s;
     std::error_code ec;
@@ -2865,6 +3004,7 @@ LogStamp log_stamp(Io, const ThreadId& id) {
 }
 
 std::optional<Thread> load_thread_by_id(Io io, const maya::unlocked& cap, const ThreadId& id) {
+    if (!is_safe_file_id(id.value)) return std::nullopt;
     if (id.value.empty()) return std::nullopt;
 
     // Prefer the log. A thread has one only after it has been saved since
@@ -2902,6 +3042,12 @@ std::optional<Thread> load_thread_by_id(Io io, const maya::unlocked& cap, const 
 }
 
 void delete_thread(Io, const lock_levels::below_thread_log& cap, const ThreadId& id) {
+    // The id names files; one from outside (an ACP client) must not reach
+    // outside threads/.
+    if (!is_safe_file_id(id.value)) {
+        AGT_LOG(Persist, Warn, "thread.delete", "result=refused reason=unsafe_id");
+        return;
+    }
     // Cancel FIRST: a save queued before this delete is dropped, so it can't
     // overwrite the removal below. One already mid-write is undone by the
     // worker when it finishes.
@@ -2997,6 +3143,26 @@ Baseline& loaded_baseline() {
     return b;
 }
 
+// The provider-key map this process last loaded or saved: what the vault
+// merge compares against, so a save applies only THIS process's key edits
+// and never reverts another instance's (settings.json's per-key merge, for
+// the sealed vault). Serialised for the same Shareable reason as Baseline.
+struct KeysBaseline {
+    maya::snapshot<std::string> doc{std::string{"{}"}};
+    void store(const auth::keys::KeyMap& m) { doc.store(json(m).dump()); }
+    [[nodiscard]] auth::keys::KeyMap load() const {
+        try { return json::parse(*doc.load()).get<auth::keys::KeyMap>(); } catch (...) { return {}; }
+    }
+};
+KeysBaseline& loaded_keys() {
+    static KeysBaseline b;
+    return b;
+}
+
+void debug_set_keys_baseline(const std::map<std::string, std::string>& keys) {
+    loaded_keys().store(keys);
+}
+
 void debug_set_settings_baseline(std::string_view json_text) {
     try {
         loaded_baseline().store(json::parse(json_text));
@@ -3007,7 +3173,33 @@ void debug_set_settings_baseline(std::string_view json_text) {
 
 namespace {
 store::Settings load_settings_from_disk();
+
+// Set when settings.json exists but cannot be parsed. Until a load reads it
+// cleanly again, NO save may replace it: this process's record is defaults,
+// and writing it would turn a hand-edit typo (or a file from a future build
+// this one cannot read) into the loss of every setting. The bad file is
+// copied aside once so the user can recover it.
+std::atomic<bool>& settings_unreadable() {
+    static std::atomic<bool> b{false};
+    return b;
+}
+
+void quarantine_settings(const fs::path& p) {
+    std::error_code ec;
+    const auto stamp = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    fs::path aside = p;
+    aside += ".unreadable-" + std::to_string(stamp);
+    fs::copy_file(p, aside, fs::copy_options::skip_existing, ec);
+    AGT_LOG(Persist, Error, "settings.load",
+            "result=unreadable path={} kept_copy={} — settings will not be saved "
+            "until the file parses", p.string(), ec ? std::string{"no"} : aside.string());
+}
 } // namespace
+
+bool settings_file_unreadable() noexcept {
+    return settings_unreadable().load(std::memory_order_acquire);
+}
 
 store::Settings load_settings(Io io) {
     store::Settings s = load_settings_from_disk();
@@ -3024,9 +3216,18 @@ namespace {
 store::Settings load_settings_from_disk() {
     store::Settings s;
     std::ifstream ifs(settings_path());
-    if (!ifs) return s;
+    if (!ifs) {
+        std::error_code ec;
+        // Absent is a fresh install; present-but-unopenable is not.
+        const bool present = fs::exists(settings_path(), ec);
+        settings_unreadable().store(present, std::memory_order_release);
+        if (present) quarantine_settings(settings_path());
+        return s;
+    }
     try {
         json j; ifs >> j;
+        if (!j.is_object()) throw std::runtime_error("settings.json is not an object");
+        settings_unreadable().store(false, std::memory_order_release);
         loaded_baseline().store(j);
         s.model_id = ModelId{j.value("model_id", "")};
         s.profile = static_cast<Profile>(j.value("profile", 0));
@@ -3088,6 +3289,7 @@ store::Settings load_settings_from_disk() {
         // where the only copy of an imported key is about to be stripped
         // from settings.json while still nowhere sealed.
         s.provider_keys = auth::keys::load();
+        loaded_keys().store(s.provider_keys);
         if (j.contains("provider_keys") && j["provider_keys"].is_object()) {
             bool migrated = false;
             for (auto& [k, v] : j["provider_keys"].items())
@@ -3095,7 +3297,7 @@ store::Settings load_settings_from_disk() {
                     s.provider_keys[k] = v.get<std::string>();
                     migrated = true;
                 }
-            if (migrated) auth::keys::save(s.provider_keys);
+            if (migrated && auth::keys::save(s.provider_keys)) loaded_keys().store(s.provider_keys);
         }
         if (j.contains("provider_models") && j["provider_models"].is_object()) {
             for (auto& [k, v] : j["provider_models"].items())
@@ -3477,8 +3679,10 @@ store::Settings load_settings_from_disk() {
         settings::registry::apply_env(internal_io(), s.smart);
     } catch (const std::exception& e) {
         util::dbglog("persistence.load_settings", e.what());
+        if (!settings_unreadable().exchange(true)) quarantine_settings(settings_path());
     } catch (...) {
         util::dbglog("persistence.load_settings", "non-std exception");
+        if (!settings_unreadable().exchange(true)) quarantine_settings(settings_path());
     }
     return s;
 }
@@ -3528,11 +3732,42 @@ void notify_written(const maya::unlocked& cap) {
 }  // namespace
 
 namespace {
-void save_settings_locked(persistence::Held held, const store::Settings& s) {
-    if (!held.cross_process)
-        AGT_LOG(Persist, Warn, "settings.save",
-                "result=unlocked reason=lock_unavailable (concurrent writes may be lost)");
+// Every top-level key this build reads or writes. A key on disk that is NOT
+// here belongs to a newer (or older) agentty this build cannot interpret;
+// it is carried through every save untouched rather than dropped. A key
+// that IS here and is absent from what we write was dropped on purpose
+// (reset to its default, or migrated away like provider_keys).
+//
+// tests/settings_merge_test.cpp checks that the writer emits nothing
+// outside this list, so a new setting can't silently become "unknown".
+constexpr std::array<std::string_view, 31> kSettingsKeys{
+    "always_allow_tools", "auto_compact", "auto_title", "commit_attribution",
+    "context_overrides", "effort", "entitlements", "favorite_models",
+    "keep_retrying", "learned_effort_sets", "model_id", "paste", "probe_hosts",
+    "profile", "provider", "provider_keys", "provider_models", "questions", "rag",
+    "reasoning_echo", "reasoning_effort_overrides", "recent_models",
+    "rejected_fields", "sandbox", "session_headers", "show_changes_strip",
+    "show_reasoning", "smart", "tool_loading", "ui", "web_search"};
+[[nodiscard]] bool known_settings_key(std::string_view k) noexcept {
+    return std::ranges::find(kSettingsKeys, k) != kSettingsKeys.end();
+}
+} // namespace
 
+namespace {
+json settings_document(const store::Settings& s);
+} // namespace
+
+std::vector<std::string> debug_unknown_written_settings_keys(const store::Settings& s) {
+    std::vector<std::string> out;
+    const json d = settings_document(s);
+    for (auto it = d.begin(); it != d.end(); ++it)
+        if (!known_settings_key(it.key())) out.push_back(it.key());
+    return out;
+}
+
+namespace {
+
+json settings_document(const store::Settings& s) {
     json j;
     j["model_id"] = s.model_id;
     j["profile"] = static_cast<int>(s.profile);
@@ -3567,7 +3802,6 @@ void save_settings_locked(persistence::Held held, const store::Settings& s) {
     // save() with an empty map wipes the vault, so a sign-out that empties
     // the map clears the keys at rest — the load-sealed/imported vault is
     // never resurrected by an empty-write.
-    auth::keys::save(s.provider_keys);
     if (!s.provider_models.empty()) {
         json pm = json::object();
         for (const auto& [k, v] : s.provider_models) pm[k] = v;
@@ -3910,6 +4144,32 @@ void save_settings_locked(persistence::Held held, const store::Settings& s) {
         else if (base_paste.is_object())     j["paste"] = json::object();   // reset to defaults
     }
 
+    return j;
+}
+
+void save_settings_locked(persistence::Held held, const store::Settings& s) {
+    if (!held.cross_process)
+        AGT_LOG(Persist, Warn, "settings.save",
+                "result=unlocked reason=lock_unavailable (concurrent writes may be lost)");
+    // The file on disk could not be read at load, so this record is built on
+    // defaults. Writing it would replace every setting the user has.
+    if (settings_unreadable().load(std::memory_order_acquire)) {
+        AGT_LOG(Persist, Error, "settings.save",
+                "result=refused reason=file_unreadable path={}", settings_path().string());
+        return;
+    }
+
+    json j = settings_document(s);
+    // The key vault is its own file, written from the same record inside
+    // this same settings section. Merged like settings.json: only keys this
+    // process added, changed or removed since it last read the vault are
+    // applied, so a stale record can't undo another instance's sign-in or
+    // sign-out.
+    if (const auto base = loaded_keys().load(); base != s.provider_keys) {
+        if (auto merged = auth::keys::save_merged(base, s.provider_keys))
+            loaded_keys().store(*merged);
+    }
+
     // ── Merge, rather than replace ──────────────────────────────────
     //
     // The lock above makes writes SEQUENTIAL; it cannot make this process's
@@ -3933,7 +4193,16 @@ void save_settings_locked(persistence::Held held, const store::Settings& s) {
         json disk = json::object();
         if (fs::exists(path, ec)) {
             std::ifstream ifs(path);
-            if (ifs) { try { ifs >> disk; } catch (...) { disk = json::object(); } }
+            bool readable = static_cast<bool>(ifs);
+            if (readable) { try { ifs >> disk; } catch (...) { readable = false; } }
+            // A sibling can't leave a torn file (writes are atomic renames), so
+            // an unparseable one was edited or damaged: keep it, write nothing.
+            if (!readable || !disk.is_object()) {
+                if (!settings_unreadable().exchange(true)) quarantine_settings(path);
+                AGT_LOG(Persist, Error, "settings.save",
+                        "result=refused reason=file_unreadable path={}", path.string());
+                return;
+            }
         }
         if (disk.is_object()) {
             const json base = loaded_baseline().load();
@@ -4014,6 +4283,14 @@ void save_settings_locked(persistence::Held held, const store::Settings& s) {
                 const auto& key = it.key();
                 // Handled field-by-field above.
                 if (key == "ui") continue;
+                // Migrated out to the sealed vault at load; never written back.
+                if (key == "provider_keys") continue;
+                // A key this build doesn't know: a newer agentty's setting.
+                // We have no opinion on it, so it survives our save as is.
+                if (!known_settings_key(key)) {
+                    j[key] = it.value();
+                    continue;
+                }
                 // Absent from what we LOADED and from what we are WRITING:
                 // we never had an opinion on this key, so a sibling instance
                 // added it after our load. Keep theirs. (Previously this fell

@@ -11,11 +11,13 @@
 #include <agentty/io/persistence.hpp>
 #include <agentty/io/thread_log.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <sys/stat.h>
 
 #include <nlohmann/json.hpp>
 
@@ -558,4 +560,156 @@ TEST_CASE("clean_title: one safe line, at most kTitleMaxBytes") {
     CHECK(out.size() <= persistence::kTitleMaxBytes);
     // Kept whole when it fits.
     CHECK(clean_title("caf\xc3\xa9") == "caf\xc3\xa9");
+}
+
+// ── Two agentty processes on one thread ───────────────────────────────────
+//
+// Each process's writer knows only what IT wrote. A second agentty appending
+// to the same thread used to be invisible: the next tail save cut the log at
+// its own `from` and dropped the other's messages. A log whose size isn't
+// what this process left is now merged into, never cut.
+
+namespace {
+// What another agentty's save looks like from here: lines added to the log
+// file by a writer this process's bookkeeping knows nothing about.
+void other_process_appends(const Thread& t, std::size_t from, std::size_t n) {
+    auto log = ThreadLog::open_for_write(t.id);
+    REQUIRE(log.has_value());
+    for (std::size_t i = from; i < from + n; ++i) {
+        Message m = make_msg(i);
+        m.id = MessageId{"other-" + std::to_string(i)};
+        m.text = "from the other agentty " + std::to_string(i);
+        REQUIRE(log->append(m));
+    }
+}
+bool has_id(const Thread& t, std::string_view id) {
+    return std::ranges::any_of(t.messages, [&](const Message& m) { return m.id.value == id; });
+}
+} // namespace
+
+TEST_CASE("two processes: another agentty's messages survive our next save") {
+    Thread t = make_thread("two-proc-append", 4);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+    save(t);
+    other_process_appends(t, 4, 2);              // B adds two
+
+    t.messages.push_back(make_msg(4));           // A adds one, knowing nothing of B
+    save(t);
+    const Thread got = load(t);
+    CHECK(has_id(got, "other-4"));
+    CHECK(has_id(got, "other-5"));
+    CHECK(has_id(got, "m4"));
+    CHECK(got.messages.size() == 7u);
+
+    // And the NEXT save of A's stale copy still doesn't drop them.
+    t.messages.push_back(make_msg(5));
+    save(t);
+    const Thread again = load(t);
+    CHECK(has_id(again, "other-4"));
+    CHECK(has_id(again, "m5"));
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+}
+
+TEST_CASE("two processes: an edit in our copy can't erase the other's messages") {
+    // An edit of an old message is a full rewrite from our copy -- the most
+    // dangerous save when another agentty has appended.
+    Thread t = make_thread("two-proc-edit", 5);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+    save(t);
+    other_process_appends(t, 5, 1);
+    t.messages[1].text = "EDITED";
+    save(t);
+    CHECK(has_id(load(t), "other-5"));
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+}
+
+TEST_CASE("two processes: once our copy holds everything, saves are normal again") {
+    Thread t = make_thread("two-proc-heal", 3);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+    save(t);
+    other_process_appends(t, 3, 1);
+    t.messages.push_back(make_msg(3));
+    save(t);                                     // merged
+
+    // The reload a user gets on reopening: our copy now holds theirs too.
+    Thread fresh = load(t);
+    fresh.messages[0].text = "edit after reload";
+    save(fresh);                                 // a full save covers the disk: rewrite allowed
+    const Thread got = load(t);
+    check_same(fresh, got);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+}
+
+// ── An edit is never a cut-then-append ───────────────────────────────────
+
+TEST_CASE("crash safety: editing an old message never leaves a cut log") {
+    // The old path cut the log at the edit and then appended: a crash in
+    // between kept only the messages before it. The rewrite now goes through
+    // the atomic full save, so at no point is the log on disk shorter than
+    // the thread. Observed here as: the log is replaced (new inode), never
+    // truncated in place.
+    Thread t = make_thread("crash-edit", 30);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+    save(t);
+    struct stat before{};
+    REQUIRE(::stat(log_path(t).c_str(), &before) == 0);
+    t.messages[2].text = "EDIT";
+    save(t);
+    struct stat after{};
+    REQUIRE(::stat(log_path(t).c_str(), &after) == 0);
+    CHECK(after.st_ino != before.st_ino);
+    check_same(t, load(t));
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+}
+
+TEST_CASE("crash safety: appending a message still appends in place") {
+    Thread t = make_thread("crash-append", 30);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+    save(t);
+    struct stat before{};
+    REQUIRE(::stat(log_path(t).c_str(), &before) == 0);
+    t.messages.push_back(make_msg(30));
+    save(t);
+    struct stat after{};
+    REQUIRE(::stat(log_path(t).c_str(), &after) == 0);
+    CHECK(after.st_ino == before.st_ino);        // the cheap path is kept
+    check_same(t, load(t));
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+}
+
+// ── Ids from outside never leave the threads folder ──────────────────────
+
+TEST_CASE("ids: an unsafe thread id names no file") {
+    const auto io = ::agentty::IoAccess::grant();
+    const fs::path outside = persistence::threads_dir().parent_path() / "victim";
+    { std::ofstream(fs::path{outside} += ".json") << "{}"; }
+    { std::ofstream(fs::path{outside} += ".jsonl") << "{}\n"; }
+    persistence::delete_thread(io, agtest::cap(), ThreadId{"../victim"});
+    CHECK(fs::exists(fs::path{outside} += ".json"));
+    CHECK(fs::exists(fs::path{outside} += ".jsonl"));
+    CHECK_FALSE(persistence::load_thread_by_id(io, agtest::cap(), ThreadId{"../victim"}).has_value());
+    CHECK_FALSE(ThreadLog::open(ThreadId{"../victim"}).has_value());
+    CHECK_FALSE(ThreadLog::open(ThreadId{"a/b"}).has_value());
+    Thread bad = make_thread("../victim", 2);
+    save(bad);
+    CHECK(fs::file_size(fs::path{outside} += ".jsonl") == 3u);   // untouched
+    fs::remove(fs::path{outside} += ".json");
+    fs::remove(fs::path{outside} += ".jsonl");
+}
+
+// ── A short index is noticed ─────────────────────────────────────────────
+
+TEST_CASE("index: one missing its last entries is rebuilt on open") {
+    // A failed offset append (disk full) leaves the index shorter than the
+    // log. Every old check passed it, and later messages misaligned.
+    Thread t = make_thread("short-index", 6);
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
+    save(t);
+    const fs::path idx = persistence::threads_dir() / (t.id.value + ".ofs");
+    fs::resize_file(idx, fs::file_size(idx) - 16);           // drop two entries
+    auto log = ThreadLog::open(t.id);
+    REQUIRE(log.has_value());
+    CHECK(log->size() == 6u);
+    check_same(t, load(t));
+    persistence::delete_thread(::agentty::IoAccess::grant(), agtest::cap(), t.id);
 }

@@ -73,3 +73,18 @@ TEST_CASE("codex login: the redirect follows the port that was bound") {
     const auto alt = codex_authorize_url(v, s, "http://localhost:1457/auth/callback");
     CHECK(alt.find("localhost%3A1457") != std::string::npos);
 }
+
+// Claude's pasted "<code>#<state>": the state is checked before any network
+// call, so these never leave the process.
+TEST_CASE("claude login: a pasted code must carry this login's state") {
+    using namespace agentty::auth;
+    const PkceVerifier v{"verifier"};
+    const OAuthState   s{"expected-state"};
+    // Stripping "#state" used to skip the check entirely.
+    auto missing = exchange_code(OAuthCode{"the-code"}, v, s);
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error().detail.find("#state") != std::string::npos);
+    auto wrong = exchange_code(OAuthCode{"the-code#another-state"}, v, s);
+    REQUIRE_FALSE(wrong.has_value());
+    CHECK(wrong.error().detail.find("state mismatch") != std::string::npos);
+}

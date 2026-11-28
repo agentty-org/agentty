@@ -2847,7 +2847,7 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
             auto newest = std::max_element(all.begin(), all.end(),
                 [](const Thread& a, const Thread& b) { return a.updated_at < b.updated_at; });
             if (newest != all.end()) got = persistence::load_thread_by_id(io, cap, newest->id);
-        } else {
+        } else if (is_safe_file_id(opts.resume)) {
             got = persistence::load_thread_by_id(io, cap, ThreadId{opts.resume});
         }
         if (!got) {

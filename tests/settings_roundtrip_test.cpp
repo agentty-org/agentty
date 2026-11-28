@@ -395,3 +395,103 @@ TEST_CASE("settings round-trip: a SECOND change in one session persists") {
     });
     CHECK(persistence::load_settings(io).ui.scrollback == up::Scrollback::Auto);
 }
+
+// ── Safety: a settings file this build cannot read is never replaced ──────
+
+TEST_CASE("settings safety: an unreadable file is kept, not overwritten by defaults") {
+    // The report shape: one stray comma in a hand-edited settings.json and the
+    // next model switch wrote defaults over the whole file.
+    TmpHome home{"unreadable"};
+    const auto io = ::agentty::IoAccess::grant();
+    const std::string broken = "{\"model_id\": \"opus\", \"ui\": {\"theme\": \"nord\",}}";
+    { std::ofstream(home.dir / "settings.json") << broken; }
+
+    auto s = persistence::load_settings(io);
+    CHECK(persistence::settings_file_unreadable());
+    s.ui.theme = "gruvbox";
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, s); });
+
+    std::string now;
+    { std::ifstream f(home.dir / "settings.json"); now.assign(std::istreambuf_iterator<char>(f), {}); }
+    CHECK(now == broken);                        // untouched
+    bool kept_copy = false;
+    for (const auto& e : fs::directory_iterator(home.dir))
+        kept_copy |= e.path().filename().string().starts_with("settings.json.unreadable-");
+    CHECK(kept_copy);                            // and a copy set aside
+
+    // Once the user fixes it, saving works again.
+    { std::ofstream(home.dir / "settings.json") << "{\"model_id\": \"opus\"}"; }
+    auto fixed = persistence::load_settings(io);
+    CHECK(!persistence::settings_file_unreadable());
+    fixed.ui.theme = "gruvbox";
+    CHECK(save_and_reload(fixed).ui.theme == "gruvbox");
+}
+
+TEST_CASE("settings safety: a file broken by someone else after load is not overwritten") {
+    TmpHome home{"broken-later"};
+    const auto io = ::agentty::IoAccess::grant();
+    agentty::store::Settings start;
+    start.ui.theme = "nord";
+    auto s = save_and_reload(start);
+    const std::string broken = "{ not json";
+    { std::ofstream(home.dir / "settings.json") << broken; }
+    s.ui.theme = "gruvbox";
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, s); });
+    std::string now;
+    { std::ifstream f(home.dir / "settings.json"); now.assign(std::istreambuf_iterator<char>(f), {}); }
+    CHECK(now == broken);
+}
+
+TEST_CASE("settings safety: a newer version's keys survive an older build's save") {
+    // agentty 1.1 writes "future_setting"; this build doesn't know it. Saving
+    // here (any change at all) used to delete it.
+    TmpHome home{"unknown"};
+    const auto io = ::agentty::IoAccess::grant();
+    { std::ofstream(home.dir / "settings.json")
+          << R"({"model_id":"opus","future_setting":{"a":[1,2]},"ui":{"theme":"nord"}})"; }
+    auto s = persistence::load_settings(io);
+    s.ui.theme = "gruvbox";
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, s); });
+    std::string now;
+    { std::ifstream f(home.dir / "settings.json"); now.assign(std::istreambuf_iterator<char>(f), {}); }
+    CHECK(now.find("\"future_setting\"") != std::string::npos);
+    CHECK(now.find("gruvbox") != std::string::npos);
+}
+
+TEST_CASE("settings safety: the writer's keys are all on the known-key list") {
+    // A setting written but not listed would look like a newer version's
+    // key and be carried forward even after this build resets it.
+    agentty::store::Settings s;
+    s.ui.theme = "nord";
+    s.effort = "high";
+    s.provider_models["x"] = "y";
+    s.favorite_models.push_back(agentty::ModelId{"m"});
+    CHECK(persistence::debug_unknown_written_settings_keys(s).empty());
+}
+
+TEST_CASE("settings safety: two instances adding different provider keys both keep them") {
+    // The vault is one sealed file written from each process's whole key map,
+    // so B's save (holding only its own key) used to delete A's.
+    TmpHome home{"keys"};
+    const auto io = ::agentty::IoAccess::grant();
+    auto a = persistence::load_settings(io);
+    auto b = a;                                  // both loaded an empty vault
+    a.provider_keys["openai"] = "sk-a";
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, a); });
+    // B's process remembers the vault it loaded (empty).
+    b.provider_keys["groq"] = "gsk-b";
+    persistence::debug_set_keys_baseline({});
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, b); });
+    const auto disk = persistence::load_settings(io);
+    CHECK(disk.provider_keys.contains("openai"));
+    CHECK(disk.provider_keys.contains("groq"));
+
+    // And a sign-out in one isn't undone by a stale save from the other.
+    auto c1 = disk, c2 = disk;
+    c1.provider_keys.erase("openai");
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, c1); });
+    persistence::debug_set_keys_baseline(disk.provider_keys);
+    c2.ui.theme = "nord";                        // unrelated change, stale keys
+    maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, c2); });
+    CHECK(!persistence::load_settings(io).provider_keys.contains("openai"));
+}

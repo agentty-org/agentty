@@ -5,6 +5,7 @@
 // thin wrapper so tests can drop in an alternative without touching
 // the rest of the app.
 
+#include <map>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -149,6 +150,21 @@ void debug_forget_saved(const maya::below<maya::leaf>&, const ThreadId& id);
 // instances, each with its own startup snapshot. Nothing in the app should
 // call it.
 void debug_set_settings_baseline(std::string_view json_text);
+
+// True when settings.json exists but could not be read at the last load.
+// While set, save_settings writes nothing (the record is defaults, and
+// would replace every setting); the unreadable file was copied aside as
+// settings.json.unreadable-<time>.
+[[nodiscard]] bool settings_file_unreadable() noexcept;
+
+// Test hook: set the provider-key map this process "last loaded", as a
+// second instance would remember it. See the vault merge in save_settings.
+void debug_set_keys_baseline(const std::map<std::string, std::string>& keys);
+
+// Test hook: top-level keys the settings writer emits that are missing from
+// its known-key list (which decides what is "a newer version's setting" and
+// therefore preserved). Must be empty.
+[[nodiscard]] std::vector<std::string> debug_unknown_written_settings_keys(const store::Settings& s);
 
 [[nodiscard]] store::Settings load_settings(Io);
 // Write settings.json, then tell the settings cache (on_settings_written) so

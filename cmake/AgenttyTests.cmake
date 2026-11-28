@@ -148,7 +148,9 @@ agentty_fold_test(shared_file_test        TIMEOUT 30)
 agentty_fold_test(skill_catalog_trust_test TIMEOUT 30)
 # Own HOME + cold skills cache, same reason as skill_catalog_trust_test.
 agentty_fold_test(skills_panel_test        TIMEOUT 30)
-agentty_fold_test(catalog_cost_probe       TIMEOUT 60)
+# A wall-clock budget (us/call): LABELS perf runs it alone, like every other
+# timing probe, so a busy -j run can't fail it with no regression present.
+agentty_fold_test(catalog_cost_probe       TIMEOUT 60 LABELS perf)
 # Compiles AtomicSnapshot over published<T>'s mutex fallback (the
 # libc++/Termux path) on a toolchain that HAS the atomic specialisation, so
 # it can't rot unnoticed. A BARE binary that links NO agentty objects:

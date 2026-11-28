@@ -1867,6 +1867,9 @@ a::NewSessionResult AgentServer::on_fork_session(const Cap& cap, const a::ForkSe
         return Copy{s.thread, s.profile, s.model, s.provider, s.effort, s.show_reasoning};
     });
     if (!copy) {
+        if (!is_safe_file_id(src))
+            throw a::RpcError(a::errc::InvalidParams, "session/fork: invalid session id",
+                              json{{"sessionId", src}});
         auto loaded = persistence::load_thread_by_id(IoAccess::grant(), cap, ThreadId{src});
         if (!loaded)
             throw a::RpcError(a::errc::InvalidParams, "session/fork: no such session: " + src,
@@ -1948,6 +1951,9 @@ a::LoadSessionResult AgentServer::on_load_session(const Cap& cap, const a::LoadS
         // load_thread_by_id reads either on-disk format (the append log or
         // the legacy single document); a bare <id>.json read misses a thread
         // saved as a log.
+        if (!is_safe_file_id(sid))
+            throw a::RpcError(a::errc::InvalidParams, "session/load: invalid session id",
+                              json{{"sessionId", sid}});
         auto loaded = persistence::load_thread_by_id(IoAccess::grant(), cap, ThreadId{sid});
         // A subagent run, opened from its parent's card.
         if (!loaded) loaded = persistence::load_subagent_thread(IoAccess::grant(), ThreadId{sid});
@@ -2277,13 +2283,23 @@ persistence::Lane& session_index_lane() {
     static persistence::Lane l;
     return l;
 }
-json read_session_index(const char* where) {
+// nullopt: the file exists but is not a readable index. A writer must not
+// replace it with a one-entry document -- that would erase every other
+// session's entry. Readers treat it as empty.
+std::optional<json> read_session_index_strict(const char* where) {
     std::ifstream ifs(session_index_path());
-    if (!ifs) return json::object();
+    if (!ifs) {
+        std::error_code ec;
+        return std::filesystem::exists(session_index_path(), ec)
+            ? std::nullopt : std::optional<json>{json::object()};
+    }
     try { json j; ifs >> j; if (j.is_object()) return j; }
     catch (const std::exception& e) { util::dbglog(where, e.what()); }
     catch (...) { util::dbglog(where, "non-std exception"); }
-    return json::object();
+    return std::nullopt;
+}
+json read_session_index(const char* where) {
+    return read_session_index_strict(where).value_or(json::object());
 }
 void write_session_index(const json& j) {
     // A session title/cwd derived from an untrusted ACP `cwd` can contain
@@ -2307,9 +2323,10 @@ void AgentServer::index_session(const Cap& cap, const std::string& id) {
     persistence::with_shared_file(cap, session_index_lane(), session_index_path(),
         [](const maya::held<lock_levels::file_lane>&, persistence::Held, std::string key,
            json entry) {
-            json j = read_session_index("acp.index_session");
-            j[key] = std::move(entry);
-            write_session_index(j);
+            auto j = read_session_index_strict("acp.index_session");
+            if (!j) return;   // unreadable: keep it rather than erase the others
+            (*j)[key] = std::move(entry);
+            write_session_index(*j);
         }, id, json{
             {"cwd", meta->first},
             {"title", meta->second},
@@ -2321,10 +2338,10 @@ void AgentServer::index_session(const Cap& cap, const std::string& id) {
 void AgentServer::unindex_session(const Cap& cap, const std::string& id) {
     persistence::with_shared_file(cap, session_index_lane(), session_index_path(),
         [](const maya::held<lock_levels::file_lane>&, persistence::Held, std::string key) {
-            json j = read_session_index("acp.unindex_session");
-            if (!j.contains(key)) return;
-            j.erase(key);
-            write_session_index(j);
+            auto j = read_session_index_strict("acp.unindex_session");
+            if (!j || !j->contains(key)) return;
+            j->erase(key);
+            write_session_index(*j);
         }, id);
 }
 
@@ -2409,6 +2426,9 @@ void AgentServer::on_close_session(const Cap& cap, const a::CloseSessionParams& 
 }
 
 void AgentServer::on_delete_session(const Cap& cap, const a::DeleteSessionParams& p) {
+    if (!is_safe_file_id(p.sessionId.value))
+        throw a::RpcError(a::errc::InvalidParams, "session/delete: invalid session id",
+                          json{{"sessionId", p.sessionId.value}});
     drop_session(cap, p.sessionId.value);
     persistence::delete_thread(IoAccess::grant(), cap, ThreadId{p.sessionId.value});
     unindex_session(cap, p.sessionId.value);

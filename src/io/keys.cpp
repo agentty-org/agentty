@@ -71,30 +71,25 @@ std::optional<KeyMap> parse(const std::string& body) {
 std::string path() { return vault_path().string(); }
 
 KeyMap load() {
-    // Keystore first, exactly like auth::load_credentials: when enabled it
-    // holds the same sealed envelope, and the file becomes the fallback.
+    // The sealed FILE is the source of truth: every save writes it, while the
+    // keystore mirror is best-effort (a locked keychain refuses the write).
+    // Preferring the keystore let a stale mirror shadow a newer file — a
+    // removed key came back, a rotated one reverted. The keystore is read
+    // only when the file is absent or can't be authenticated.
+    if (auto file = persistence::peek_file(vault_path()); file && !file->empty()) {
+        if (auto body = crypt::looks_sealed(*file) ? crypt::unseal(*file) : std::nullopt)
+            if (auto parsed = parse(*body)) return std::move(*parsed);
+        util::dbglog("keys.load", "unauthenticated vault file; trying the keystore");
+    }
     if (keystore::available()) {
         std::string raw;
         if (keystore::retrieve("provider-keys", raw) == keystore::Status::Ok
             && !raw.empty()) {
             if (auto body = crypt::unseal(raw))
                 if (auto parsed = parse(*body)) return std::move(*parsed);
-            // A keystore envelope that fails to authenticate falls through
-            // to the file — unseal is fail-closed, so this can only mean a
-            // stale machine binding, and the file copy is the newer store.
         }
     }
-    auto file = persistence::peek_file(vault_path());
-    if (!file || file->empty()) return {};
-    const std::string& raw = *file;
-    // Fail closed on unauthenticated bytes: wrong machine / corrupt → {}.
-    auto body = crypt::looks_sealed(raw) ? crypt::unseal(raw) : std::nullopt;
-    if (!body) {
-        util::dbglog("keys.load", "unauthenticated vault ignored");
-        return {};
-    }
-    auto parsed = parse(*body);
-    return parsed ? std::move(*parsed) : KeyMap{};
+    return {};
 }
 
 bool save(const KeyMap& keys) {
@@ -118,6 +113,18 @@ bool save(const KeyMap& keys) {
     if (keystore::available())
         keystore::store("provider-keys", *sealed);
     return write_private(vault_path(), *sealed);
+}
+
+std::optional<KeyMap> save_merged(const KeyMap& baseline, const KeyMap& keys) {
+    KeyMap merged = load();
+    for (const auto& [k, v] : keys) {
+        const auto b = baseline.find(k);
+        if (b == baseline.end() || b->second != v) merged[k] = v;      // ours: added or changed
+    }
+    for (const auto& [k, v] : baseline)
+        if (!keys.contains(k)) merged.erase(k);                         // ours: removed
+    if (!save(merged)) return std::nullopt;
+    return merged;
 }
 
 void clear() {

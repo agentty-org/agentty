@@ -208,6 +208,29 @@ ThreadLog::open_impl(fs::path log_path, bool read_meta) {
             for (std::size_t i = 1; usable && i < n; ++i)
                 if (t.offsets_[i] <= t.offsets_[i - 1]) usable = false;
             if (usable && t.offsets_.back() >= log_bytes) usable = false;
+            // An index SHORTER than the log passes every check above: a failed
+            // index append (disk full) leaves the last offset pointing at a
+            // real line with more lines after it. The last indexed line must
+            // be the last line of the file: no '\n' between its start and the
+            // final byte. Streamed from the last offset: the cost is the size
+            // of the last message, not of the thread.
+            if (usable) {
+                std::ifstream lin(t.log_, std::ios::binary);
+                lin.seekg(static_cast<std::streamoff>(t.offsets_.back()));
+                std::uint64_t pos = t.offsets_.back();
+                std::string chunk(1u << 16, '\0');
+                while (usable && lin) {
+                    lin.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+                    const auto got = static_cast<std::size_t>(lin.gcount());
+                    if (got == 0) break;
+                    if (const auto nl = std::string_view{chunk.data(), got}.find('\n');
+                        nl != std::string_view::npos && pos + nl + 1 < log_bytes)
+                        usable = false;   // a line starts after the last indexed one
+                    pos += got;
+                    if (std::string_view{chunk.data(), got}.find('\n') != std::string_view::npos)
+                        break;            // the last indexed line ended; checked above
+                }
+            }
         }
     }
 
@@ -243,17 +266,19 @@ ThreadLog::open_impl(fs::path log_path, bool read_meta) {
 
 std::expected<ThreadLog, persistence::DeserializeError>
 ThreadLog::open(const ThreadId& id) {
-    if (id.value.empty())
+    if (!is_safe_file_id(id.value))
         return std::unexpected(persistence::DeserializeError{
-            persistence::DeserializeErrorKind::InvalidValue, "id", "empty thread id"});
+            persistence::DeserializeErrorKind::InvalidValue, "id",
+            id.value.empty() ? "empty thread id" : "thread id is not a safe file name"});
     return open_path(persistence::threads_dir() / (id.value + ".jsonl"));
 }
 
 std::expected<ThreadLog, persistence::DeserializeError>
 ThreadLog::open_for_write(const ThreadId& id) {
-    if (id.value.empty())
+    if (!is_safe_file_id(id.value))
         return std::unexpected(persistence::DeserializeError{
-            persistence::DeserializeErrorKind::InvalidValue, "id", "empty thread id"});
+            persistence::DeserializeErrorKind::InvalidValue, "id",
+            id.value.empty() ? "empty thread id" : "thread id is not a safe file name"});
     return open_impl(persistence::threads_dir() / (id.value + ".jsonl"), false);
 }
 

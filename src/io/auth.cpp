@@ -270,21 +270,26 @@ static bool write_private(const fs::path& p, const std::string& content) {
 
 std::optional<Credentials> load_credentials(Io) {
     std::string raw;
-    // Prefer the OS keystore when enabled — it holds the sealed envelope.
-    // Fall back to the on-disk file when the keystore is off, empty, or the
-    // item is missing (e.g. first run after opting in).
-    if (keystore::available()) {
+    // The sealed FILE is the source of truth: save_credentials always writes
+    // it, while the keystore mirror is best-effort (its store() result can't
+    // fail the save). Reading the keystore first let a mirror that missed a
+    // write shadow the newer file — after a token rotation that is a stale
+    // refresh token, i.e. a logout. The keystore is the fallback for a
+    // missing or unauthenticated file.
+    {
+        std::ifstream ifs(credentials_path(), std::ios::binary);
+        if (ifs)
+            raw.assign((std::istreambuf_iterator<char>(ifs)),
+                        std::istreambuf_iterator<char>());
+        if (!raw.empty() && crypt::looks_sealed(raw) && !crypt::unseal(raw))
+            raw.clear();   // unauthenticated file: let the keystore answer
+    }
+    if (raw.empty() && keystore::available()) {
         std::string ks;
         if (keystore::retrieve("credentials", ks) == keystore::Status::Ok
             && !ks.empty()) {
             raw = std::move(ks);
         }
-    }
-    if (raw.empty()) {
-        std::ifstream ifs(credentials_path(), std::ios::binary);
-        if (!ifs) return std::nullopt;
-        raw.assign((std::istreambuf_iterator<char>(ifs)),
-                    std::istreambuf_iterator<char>());
     }
     if (raw.empty()) return std::nullopt;
 
@@ -672,10 +677,15 @@ TokenResult exchange_code(const OAuthCode& code,
     // generated for THIS login. A mismatch means the pasted code belongs to a
     // different authorization request (CSRF / mix-up / stale paste) — refuse
     // to exchange it. Constant-time compare so we don't leak the expected
-    // value through timing. We only enforce when the IdP actually echoed a
-    // state (returned_state non-empty); an older callback page that omits it
-    // still relies on PKCE binding the code to the verifier.
-    if (!returned_state.empty()) {
+    // value through timing. Every authorize URL this build makes carries a
+    // state, so a pasted code WITHOUT one is refused too: stripping the
+    // "#state" suffix would otherwise skip the check entirely.
+    if (!state.value.empty() || !returned_state.empty()) {
+        if (returned_state.empty())
+            return std::unexpected(OAuthError{
+                OAuthErrorKind::BadResponse,
+                "the pasted code is missing its #state part — copy the whole code "
+                "from the browser page and paste it again."});
         const std::string& expected = state.value;
         bool ok = returned_state.size() == expected.size();
         unsigned char diff = ok ? 0u : 1u;
