@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.66] - 2026-11-28
+
 ### Fixed
 - **A settings file agentty can't read is never overwritten.** A typo in a
   hand-edited settings.json made it load defaults, and the next save (any
