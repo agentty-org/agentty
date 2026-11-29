@@ -142,6 +142,39 @@ TEST_CASE("sandbox: agentty's own config is read-only in the box (roadmap step 4
     ag::reset_config_for_test();
     fs::remove_all(home, ec);
 }
+
+TEST_CASE("sandbox: agentty's own git does not run a repo's fsmonitor or hooks on the host") {
+    // GitSpawn (Manifold, 2026): an agent's background `git status` ran
+    // core.fsmonitor from an untrusted .git/config, outside any sandbox.
+    // Checked on the unconfined path, the one that runs on the host; the
+    // confined path runs it inside the sandbox, which the live checks cover.
+    namespace fs = std::filesystem;
+    if (ag::is_active()) return;
+    const fs::path repo = fs::temp_directory_path() /
+        ("agentty_gitspawn_" + std::to_string(static_cast<long long>(::getpid())));
+    std::error_code ec;
+    fs::remove_all(repo, ec);
+    fs::create_directories(repo, ec);
+    const auto r = repo.string();
+    const auto marker = repo / "RAN";
+    REQUIRE(ag::run_git_confined(r, {"init", "-q"}, 4096, std::chrono::seconds{10}).exit_code == 0);
+    {
+        std::ofstream cfg(repo / ".git" / "config", std::ios::app);
+        cfg << "[core]\n\tfsmonitor = \"touch " << marker.string() << "\"\n";
+    }
+    fs::create_directories(repo / ".git" / "hooks", ec);
+    {
+        std::ofstream h(repo / ".git" / "hooks" / "post-index-change");
+        h << "#!/bin/sh\ntouch " << marker.string() << "\n";
+    }
+    fs::permissions(repo / ".git" / "hooks" / "post-index-change", fs::perms::owner_all, ec);
+    { std::ofstream(repo / "f") << "x\n"; }
+
+    (void)ag::run_git_confined(r, {"status", "--porcelain"}, 4096, std::chrono::seconds{10});
+    (void)ag::run_git_confined(r, {"add", "-A"}, 4096, std::chrono::seconds{10});
+    CHECK_FALSE(fs::exists(marker));
+    fs::remove_all(repo, ec);
+}
 #endif
 
 TEST_CASE("sandbox: the SHIPPED posture compiles and masks on a no-userns host") {

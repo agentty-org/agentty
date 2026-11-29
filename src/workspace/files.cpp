@@ -18,6 +18,7 @@
 #include <maya/runtime.hpp>
 
 #include "agentty/tool/util/fs_helpers.hpp"
+#include "agentty/tool/util/sandbox.hpp"   // run_git_confined: status runs the repo's fsmonitor
 #include "agentty/tool/util/subprocess.hpp"
 
 #if MAYA_OS_LINUX
@@ -316,9 +317,9 @@ void build_git_signals() {
     // 1. Working-tree status. NEWLINE-separated (NOT -z: the subprocess
     //    scrubber eats NUL bytes), quotePath off so unicode paths survive.
     //    Porcelain v1 XY columns: X=index, Y=worktree.
-    auto st = tools::util::run_argv_s(
-        {"git", "-C", root.string(), "-c", "core.quotePath=false",
-         "status", "--porcelain", "--untracked-files=all"},
+    auto st = tools::util::sandbox::run_git_confined(
+        root.string(), {"-c", "core.quotePath=false",
+                        "status", "--porcelain", "--untracked-files=all"},
         512 * 1024, std::chrono::seconds{8});
     if (st.started && st.exit_code == 0) {
         std::istringstream in(st.output);
@@ -341,9 +342,9 @@ void build_git_signals() {
     // 2. Recent-commit touch history: files changed in the last ~20 commits
     //    are part of the current line of work even when clean now. Weaker
     //    than a live dirty status — only tag files not already flagged.
-    auto touched = tools::util::run_argv_s(
-        {"git", "-C", root.string(), "-c", "core.quotePath=false",
-         "log", "--name-only", "--pretty=format:", "-n", "20"},
+    auto touched = tools::util::sandbox::run_git_confined(
+        root.string(), {"-c", "core.quotePath=false",
+                        "log", "--name-only", "--pretty=format:", "-n", "20"},
         1024 * 1024, std::chrono::seconds{8});
     if (touched.started && touched.exit_code == 0) {
         std::istringstream in(touched.output);

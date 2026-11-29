@@ -492,8 +492,10 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
 }
 
 [[nodiscard]] claybin_backend::Posture build_claybin_posture(
-        const handoff::TrustedSnapshot* trusted = nullptr) {
+        const handoff::TrustedSnapshot* trusted = nullptr,
+        std::string_view workspace = {}) {
     claybin_backend::Posture p;
+    const std::string ws = workspace.empty() ? workspace_root().string() : std::string{workspace};
 
     // The user's saved policy, or the shipped default when they have never
     // opened the pane. `configured` is what keeps an upgrade from changing
@@ -571,7 +573,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
 #endif
     // Whatever the user added on top, made absolute (claybin ignores `~` and
     // relative paths).
-    p.workspace = workspace_root().string();
+    p.workspace = ws;
     {
 #if MAYA_OS_WINDOWS
         const char* h = std::getenv("USERPROFILE");
@@ -615,7 +617,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     }
 #endif
 
-    p.workspace = workspace_root().string();
+    p.workspace = ws;
     p.cwd = p.workspace;
 
     // ── secrets, always, plus the user's own masks ───────────────
@@ -820,11 +822,14 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
 // `command_line` is the line the shell will see: the string itself for a
 // shell command, join_argv() for an argv. The JIT check reads command
 // position from it, and a joined argv loses the quoting a shell string keeps.
+// `workspace`, when set, stands in for workspace_root(): agentty's own git
+// runs over the enclosing repo, which can sit above the workspace.
 [[nodiscard]] claybin_backend::Posture command_posture(
         std::string_view command_line, std::string_view cwd = {},
         const std::vector<std::string>& extra_roots = {},
-        const handoff::TrustedSnapshot* trusted = nullptr) {
-    auto p = build_claybin_posture(trusted);
+        const handoff::TrustedSnapshot* trusted = nullptr,
+        std::string_view workspace = {}) {
+    auto p = build_claybin_posture(trusted, workspace);
     relax_wx_for_jit(p, command_line);
     if (!cwd.empty()) p.cwd = std::string{cwd};
     for (const auto& r : extra_roots)
@@ -1743,6 +1748,94 @@ SubprocessResult run_argv(const std::vector<std::string>& argv,
     return r;
 }
 
+namespace {
+// Program-naming keys a global `-c` can switch off, for the no-sandbox path
+// only. Not complete: filter.<driver>.clean/smudge has no global off switch
+// (each driver is named in the repo's own config), which is why the sandbox,
+// not this list, is the protection.
+constexpr std::string_view kGitHostOverrides[] = {
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+};
+
+[[nodiscard]] SubprocessResult git_refused(std::string why) {
+    SubprocessResult r;
+    r.started = false;
+    r.start_error = std::move(why);
+    return r;
+}
+}  // namespace
+
+SubprocessResult run_git_confined(const std::string& repo_root,
+                                  const std::vector<std::string>& args,
+                                  std::size_t max_bytes,
+                                  std::chrono::seconds timeout,
+                                  const std::vector<std::pair<std::string, std::string>>& env) {
+    std::vector<std::string> git{"git", "-C", repo_root};
+    const bool confined = is_active();
+    if (!confined)
+        for (auto kv : kGitHostOverrides) { git.emplace_back("-c"); git.emplace_back(kv); }
+    git.insert(git.end(), args.begin(), args.end());
+
+    if (!confined) {
+#if MAYA_OS_WINDOWS
+        if (!env.empty()) {
+            std::string cmd;
+            for (const auto& [k, v] : env) cmd += "set " + k + "=" + v + "&& ";
+            for (const auto& a : git) {
+                cmd += '"';
+                for (char c : a) { if (c == '"') cmd += '\\'; cmd += c; }
+                cmd += "\" ";
+            }
+            return run_command_s(cmd, max_bytes, timeout);
+        }
+        return run_argv_s(git, max_bytes, timeout);
+#else
+        std::vector<std::string> argv;
+        if (!env.empty()) {
+            argv.emplace_back("env");
+            for (const auto& [k, v] : env) argv.push_back(k + "=" + v);
+        }
+        argv.insert(argv.end(), git.begin(), git.end());
+        return run_argv_s(argv, max_bytes, timeout);
+#endif
+    }
+
+    SubprocessOptions opts;
+    opts.max_bytes = max_bytes;
+    opts.timeout   = timeout;
+#if MAYA_OS_LINUX || MAYA_OS_WINDOWS
+    if (detected_backend() == Backend::Claybin) {
+        opts.command = SubprocessOptions::Argv{git};
+        opts.spawner = [git, env, root = repo_root](const SubprocessOptions&, int out_fd,
+                                                    int err_fd, int in_fd)
+                -> SubprocessOptions::SpawnedChild {
+            return adopt_spawn(claybin_backend::spawn_argv(
+                command_posture(join_argv(git), root, {}, nullptr, root),
+                git, out_fd, err_fd, env, in_fd));
+        };
+        return Subprocess::run(std::move(opts));
+    }
+#elif MAYA_OS_APPLE
+    {
+        std::vector<std::string> inner;
+        if (!env.empty()) {
+            inner.emplace_back("/usr/bin/env");
+            for (const auto& [k, v] : env) inner.push_back(k + "=" + v);
+        }
+        inner.insert(inner.end(), git.begin(), git.end());
+        auto wrapped = wrap_argv_for_exec(inner, repo_root, {}, repo_root);
+        if (!wrapped) return git_refused("sandbox: " + wrapped.error());
+        opts.command = SubprocessOptions::Argv{std::move(*wrapped)};
+        return Subprocess::run(std::move(opts));
+    }
+#endif
+    // Active but nothing can wrap it: refuse rather than run the repo's
+    // config on the host, the same rule run_wrapped follows.
+    return git_refused("sandbox is active but cannot confine agentty's git; "
+                       "refusing to run it unconfined");
+}
+
 claybin_backend::SpawnResult spawn_in_sandbox(
         const std::vector<std::string>& argv, std::string_view cwd, int out_fd,
         const std::vector<std::string>& extra_roots,
@@ -1768,12 +1861,13 @@ claybin_backend::SpawnResult spawn_in_sandbox(
 #if MAYA_OS_APPLE
 std::expected<std::vector<std::string>, std::string>
 wrap_argv_for_exec(const std::vector<std::string>& argv, std::string_view cwd,
-                   const std::vector<std::string>& extra_roots) {
+                   const std::vector<std::string>& extra_roots,
+                   std::string_view workspace) {
     if (argv.empty()) return std::unexpected(std::string{"empty argv"});
     std::string profile;
     std::vector<std::string> proxy_env;
     if (detected_backend() == Backend::Claybin) {
-        const auto posture = command_posture(join_argv(argv), cwd, extra_roots);
+        const auto posture = command_posture(join_argv(argv), cwd, extra_roots, nullptr, workspace);
         std::string err;
         profile = claybin_backend::compile_profile(posture, err);
         if (profile.empty()) return std::unexpected(std::move(err));

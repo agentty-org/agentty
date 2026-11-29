@@ -12,6 +12,7 @@
 #include "agentty/util/digits.hpp"
 
 #include "agentty/tool/util/fs_helpers.hpp"
+#include "agentty/tool/util/sandbox.hpp"   // run_git_confined: the repo's config runs confined
 #include "agentty/tool/util/subprocess.hpp"
 
 #include <algorithm>
@@ -95,9 +96,13 @@ const RepoInfo& repo() {
         // Process creation is the expensive part on Windows, and this probe
         // sits on the first turn's critical path (submit_message ->
         // in_git_repo) -- halving the spawns halves that cost.
+        // On the HOST, not confined: the repo may sit above the workspace,
+        // where a sandbox rooted there cannot read it. rev-parse runs no
+        // program a config names; the overrides cover the ones that could.
         auto res = util::run_argv_s(
-            {"git", "-C", ws, "rev-parse", "--show-toplevel",
-             "--absolute-git-dir"}, 8192, std::chrono::seconds{10});
+            {"git", "-C", ws, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+             "rev-parse", "--show-toplevel", "--absolute-git-dir"},
+            8192, std::chrono::seconds{10});
         if (!res.started || res.exit_code != 0) return r;
         std::string out = res.output;
         const auto nl = out.find('\n');
@@ -110,36 +115,20 @@ const RepoInfo& repo() {
     return info;
 }
 
-// Run git with GIT_INDEX_FILE pointing at our scratch index. POSIX gets
-// the coreutils `env` prefix (always present on Linux/macOS); Windows
-// routes through cmd's `set … &&` shell form. Output capped generously —
-// plumbing output here is refs/paths, not file bodies.
+// Run git with GIT_INDEX_FILE pointing at our scratch index. Output capped
+// generously -- plumbing output here is refs/paths, not file bodies.
 util::SubprocessResult run_git_scratch(const std::string& index_file,
-                                       std::vector<std::string> git_argv,
+                                       const std::vector<std::string>& args,
                                        std::size_t max_bytes = 512 * 1024) {
-#ifdef _WIN32
-    std::string cmd = "set GIT_INDEX_FILE=" + index_file + "&& ";
-    for (const auto& a : git_argv) {
-        cmd += '"';
-        for (char c : a) { if (c == '"') cmd += '\\'; cmd += c; }
-        cmd += "\" ";
-    }
-    return util::run_command_s(cmd, max_bytes, std::chrono::seconds{120});
-#else
-    std::vector<std::string> argv;
-    argv.reserve(git_argv.size() + 2);
-    argv.emplace_back("env");
-    argv.emplace_back("GIT_INDEX_FILE=" + index_file);
-    for (auto& a : git_argv) argv.push_back(std::move(a));
-    return util::run_argv_s(argv, max_bytes, std::chrono::seconds{120});
-#endif
+    return util::sandbox::run_git_confined(repo().root, args, max_bytes,
+                                           std::chrono::seconds{120},
+                                           {{"GIT_INDEX_FILE", index_file}});
 }
 
 util::SubprocessResult run_git(std::vector<std::string> tail,
                                std::size_t max_bytes = 512 * 1024) {
-    std::vector<std::string> argv = {"git", "-C", repo().root};
-    for (auto& a : tail) argv.push_back(std::move(a));
-    return util::run_argv_s(argv, max_bytes, std::chrono::seconds{120});
+    return util::sandbox::run_git_confined(repo().root, tail, max_bytes,
+                                           std::chrono::seconds{120});
 }
 
 bool ok(const util::SubprocessResult& r) {
@@ -311,12 +300,12 @@ std::optional<std::string> worktree_tree() {
     const std::string idx = prepare_scratch_index();
     // --ignore-errors: an unreadable file (perms, vanished mid-scan) degrades
     // to "not in the tree", not a failure.
-    if (!ok(run_git_scratch(idx, {"git", "-C", repo().root, "add", "-A",
+    if (!ok(run_git_scratch(idx, {"add", "-A",
                                   "--ignore-errors"}))) {
         drop_scratch_index(idx);
         return std::nullopt;
     }
-    auto tree = run_git_scratch(idx, {"git", "-C", repo().root, "write-tree"});
+    auto tree = run_git_scratch(idx, {"write-tree"});
     drop_scratch_index(idx);
     if (!ok(tree)) return std::nullopt;
     return chomp(tree.output);
@@ -347,7 +336,8 @@ CheckpointDiff checkpoint_summary(const std::string& id) {
     // Binary files report "-\t-\t<path>" — counted as a changed file, no
     // line deltas. -M enables rename detection so a moved file is one
     // change, not an add+delete pair.
-    auto ns = run_git({"diff", "--numstat", "-M", commit, cur_tree},
+    auto ns = run_git({"diff", "--no-ext-diff", "--no-textconv", "--numstat", "-M",
+                       commit, cur_tree},
                       16 * 1024 * 1024);
     if (!ok(ns)) return out;
 
@@ -438,9 +428,8 @@ bool restore_checkpoint(const std::string& id,
     // working-tree changes, which is exactly what the user expects.
     const std::string idx = prepare_scratch_index();
     const bool wrote =
-        ok(run_git_scratch(idx, {"git", "-C", repo().root, "read-tree", commit}))
-        && ok(run_git_scratch(idx, {"git", "-C", repo().root,
-                                    "checkout-index", "-a", "-f"}));
+        ok(run_git_scratch(idx, {"read-tree", commit}))
+        && ok(run_git_scratch(idx, {"checkout-index", "-a", "-f"}));
     drop_scratch_index(idx);
     if (!wrote) return fail("failed to write checkpoint files");
 
