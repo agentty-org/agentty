@@ -44,6 +44,8 @@ shape-retro|--chrome
 shape-ascii|--chrome
 shape-gui|--chrome
 shape-gui-cards|--kind typical bash edit grep
+shape-gui-run|--run
+run|--run
 shape-gui-panels|--all-panels
 '
 fail=0

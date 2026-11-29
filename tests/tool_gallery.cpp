@@ -384,6 +384,48 @@ void render_question(int cols) {
     }
 }
 
+// --run: one turn the way a model actually works -- several assistant
+// messages, each a line of prose and a call or two, then the answer. Every
+// sub-turn's calls are their own batch, so this is the shape the transcript
+// takes most of the time.
+void render_run(int cols) {
+    const auto now = now_tp();
+    auto call = [&](std::string id, std::string name, json args, std::string out) {
+        ToolUse t;
+        t.id = ToolCallId{std::move(id)};
+        t.name = ToolName{std::move(name)};
+        t.args = std::move(args);
+        ToolUse::Running r; r.started_at = now - std::chrono::milliseconds{420};
+        t.status = std::move(r);
+        t.settle_done(now, std::move(out));
+        return t;
+    };
+    Model m;
+    Message u; u.role = Role::User; u.text = "why does the status bar flicker on resize?";
+    m.d.current.messages.push_back(std::move(u));
+    auto say = [&](std::string text, std::vector<ToolUse> calls) {
+        Message a; a.role = Role::Assistant; a.text = std::move(text);
+        for (auto& c : calls) a.tool_calls.push_back(std::move(c));
+        m.d.current.messages.push_back(std::move(a));
+    };
+    say("Let me find where the status bar is laid out.",
+        {call("r1", "grep", json{{"pattern", "StatusBar\\{"}, {"path", "src"}},
+              "src/runtime/view/status_bar.cpp:41:    return maya::StatusBar{cfg};\n"
+              "src/runtime/view/frame.cpp:88:    auto bar = maya::StatusBar{status_bar_config(m)};\n")});
+    say("",
+        {call("r2", "read", json{{"path", "src/runtime/view/frame.cpp"}, {"offset", 80}, {"limit", 4}},
+              "80\tElement frame(const Model& m) {\n81\t    const int w = m.ui.cols;\n"
+              "82\t    // width read before resize settles\n83\t    auto bar = status(m, w);\n"),
+         call("r3", "bash", json{{"command", "git log --oneline -2 -- src/runtime/view/frame.cpp"}},
+              "a1b2c3d view: cache the frame width\n9f8e7d6 view: one frame builder\n")});
+    say("The width is cached before the resize settles. Fixing that.",
+        {call("r4", "edit", json{{"path", "src/runtime/view/frame.cpp"},
+                                  {"old_text", "    const int w = m.ui.cols;"},
+                                  {"new_text", "    const int w = m.ui.settled_cols();"}}, "ok")});
+    say("The bar read the terminal width mid-resize; it now waits for the settled width.", {});
+    emit_element("run \xc2\xb7 several sub-turns", maya::Conversation{ui::conversation_config(m)}.build(), cols);
+}
+
 // --agents: the subagent (`task`) card in the states a user actually sees,
 // with progress text in the exact shape the runner emits. The corpus has
 // only settled task calls, and feeding a settled report in as "progress"
@@ -1175,6 +1217,7 @@ int main(int argc, char** argv) {
         else if (a == "--panels") { render_panels(cols); return 0; }
         else if (a == "--all-panels") { render_all_panels(cols); return 0; }
         else if (a == "--agents") { render_agents(cols); return 0; }
+        else if (a == "--run") { render_run(cols); return 0; }
         else if (a == "--viewer-agent") { render_viewer_agent(cols); return 0; }
         else if (a == "--bench-thinking") { bench_thinking(cols); return 0; }
         else if (a == "--viewer") {
