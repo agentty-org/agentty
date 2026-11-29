@@ -1710,9 +1710,13 @@ void append_assistant_tool_panel(maya::Turn::Config& cfg,
     // tool advances the render_key each frame → natural miss → rebuild
     // (spinner animates), handled inside the memoized helper.
     const int frame = m.s.spinner.frame_index();
-    cfg.body.emplace_back(agent_timeline_element_memoized(
-        msg.id.value, msg.compute_render_key(),
-        tool_calls, frame, style.color));
+    // A Block that says it is panels top and bottom, so the filled shape
+    // can stack it one row from a neighbouring panel instead of two.
+    cfg.body.emplace_back(maya::Turn::Block{
+        .el = agent_timeline_element_memoized(
+            msg.id.value, msg.compute_render_key(),
+            tool_calls, frame, style.color),
+        .panel_top = true, .panel_bottom = true});
 }
 
 // Reasoning/thinking block for one assistant message, or nullopt when the
@@ -2605,7 +2609,12 @@ maya::Turn::Config turn_config_for_assistant_run(
                 .add(msgs[i].compute_render_key())
                 .add(content_prefs_key())
                 .build();
-            cfg.body.emplace_back(maya::Turn{std::move(sub)}.build());
+            // Pass the sub-turn's panel edges up, so the outer body spaces
+            // it against its neighbours the way an inline emit would.
+            const bool top = sub.opens_with_panel(), bottom = sub.closes_with_panel();
+            cfg.body.emplace_back(maya::Turn::Block{
+                .el = maya::Turn{std::move(sub)}.build(),
+                .panel_top = top, .panel_bottom = bottom});
         } else {
             // Live / animating / deferring sub-turn: build inline into
             // the outer Turn so its side-effecting per-frame builders
@@ -2630,6 +2639,37 @@ std::size_t turn_run_end(const std::vector<Message>& messages,
         ++end;
     }
     return end;
+}
+
+bool run_closes_with_panel(const std::vector<Message>& messages,
+                           std::size_t from, std::size_t to)
+{
+    to = std::min(to, messages.size());
+    if (from >= to) return false;
+    const Message& last = messages[to - 1];
+    // A prompt is a panel; a synthetic User card is not.
+    if (last.role == Role::User) return last.typed_by_user();
+    // An assistant run ends with its last sub-turn's tool panel, unless an
+    // error banner closes the turn under it. A last sub-turn with no calls
+    // ends in prose (or is still empty): no panel.
+    if (last.tool_calls.empty()) return false;
+    for (std::size_t k = from; k < to; ++k)
+        if (messages[k].error) return false;
+    return true;
+}
+
+bool gap_before_run(const std::vector<Message>& messages, std::size_t i,
+                    std::optional<bool> next_is_prompt)
+{
+    if (i == 0 || i > messages.size()) return true;
+    // The run that ends at i: one User message, or a whole assistant run.
+    std::size_t from = i - 1;
+    if (messages[from].role == Role::Assistant)
+        while (from > 0 && messages[from - 1].role == Role::Assistant) --from;
+    const bool before = next_is_prompt
+        ? *next_is_prompt
+        : i < messages.size() && messages[i].typed_by_user();
+    return maya::Conversation::gap_between(run_closes_with_panel(messages, from, i), before);
 }
 
 maya::CacheId assistant_run_hash_id(

@@ -52,6 +52,22 @@ namespace agentty::ui {
 [[nodiscard]] std::size_t turn_run_end(const std::vector<Message>& messages,
                                        std::size_t from);
 
+// Whether the settled run messages[from, to) ends with a tool panel: its
+// last visible sub-turn has tool calls and the run carries no error banner.
+// The live and frozen builders both ask this (never a built Config), so
+// they place the gap after a run identically. A prompt panel is
+// Message::typed_by_user().
+[[nodiscard]] bool run_closes_with_panel(const std::vector<Message>& messages,
+                                         std::size_t from, std::size_t to);
+
+// Whether the turn starting at messages[i] gets the inter-turn gap above
+// it (maya::Conversation::gap_between on the run before it and this one).
+// The live tail, freeze_range and the queued previews all ask this; a
+// caller placing something that isn't messages[i] (a queued prompt at
+// i == size) says whether it is a prompt panel.
+[[nodiscard]] bool gap_before_run(const std::vector<Message>& messages, std::size_t i,
+                                  std::optional<bool> next_is_prompt = std::nullopt);
+
 // Build the maya hash_id (component-cache key) for the Assistant run
 // [run_start, run_end). SINGLE SOURCE OF TRUTH for the key shape, used
 // by both sites that must agree byte-for-byte so the freeze handoff is

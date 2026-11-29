@@ -423,6 +423,14 @@ void render_run(int cols) {
                                   {"old_text", "    const int w = m.ui.cols;"},
                                   {"new_text", "    const int w = m.ui.settled_cols();"}}, "ok")});
     say("The bar read the terminal width mid-resize; it now waits for the settled width.", {});
+    // A second prompt right after a run that ends on a tool call: the
+    // seam where a tool panel meets a prompt panel.
+    Message u2; u2.role = Role::User; u2.text = "run the tests";
+    m.d.current.messages.push_back(std::move(u2));
+    say("", {call("r5", "bash", json{{"command", "ctest -R status_bar"}},
+                   "100% tests passed, 0 tests failed out of 4\n")});
+    Message u3; u3.role = Role::User; u3.text = "thanks";
+    m.d.current.messages.push_back(std::move(u3));
     emit_element("run \xc2\xb7 several sub-turns", maya::Conversation{ui::conversation_config(m)}.build(), cols);
 }
 

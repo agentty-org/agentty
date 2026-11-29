@@ -122,7 +122,9 @@ void build_live_tail(const Model& m, int& running_turn,
             out.push_back(import_seam_row(seam_from));
         }
 
-        if (!first_overall) {
+        if (!first_overall
+            && (compaction_boundary(i) || i == seam_at
+                || gap_before_run(m.d.current.messages, i))) {
             out.push_back(gap_row());
         }
         first_in_tail = false;
@@ -378,7 +380,13 @@ void build_queued_previews(const Model& m, int& running_turn,
             meta += " \xc2\xb7 sends when this turn ends";
         if (m.ui.composer.queue_peek_index() == static_cast<int>(qi))
             meta = std::string{ui::mark::edit} + " editing " + ui::mark::dash + " " + meta;   // ✎
-        out.push_back(gap_row());
+        // The first preview sits under the live run: no gap when that ends
+        // with a tool panel (a filled shape stacks panel on panel). Later
+        // previews follow a prompt panel, so the same rule drops theirs.
+        const auto& msgs = m.d.current.messages;
+        const bool gap = qi > 0 ? maya::Conversation::gap_between(true, true)
+                                : gap_before_run(msgs, msgs.size(), /*next_is_prompt=*/true);
+        if (gap) out.push_back(gap_row());
         auto cfg = turn_config(synthetic, base_idx + qi, running_turn, m,
                                /*continuation=*/false,
                                /*meta_override=*/meta);

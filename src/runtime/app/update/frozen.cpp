@@ -720,8 +720,13 @@ std::size_t build_blocks(const Model& m, std::size_t from, std::size_t to,
         const Message& head = m.d.current.messages[i];
 
         // Leading gap: one blank row before every turn except the
-        // very first frozen row (avoid a top-of-thread gap).
-        if (!first_overall) {
+        // very first frozen row (avoid a top-of-thread gap), and except
+        // where a filled shape stacks a panel straight onto a panel
+        // (gap_before_run; a divider or seam above is never a panel).
+        const bool after_separator = needs_compaction_divider(i)
+                                  || i == ui::import_seam_index(m.d.current);
+        if (!first_overall
+            && (after_separator || ui::gap_before_run(m.d.current.messages, i))) {
             push(gap_row(), static_cast<std::size_t>(gap_rows()), /*sep=*/true, sep_key("gap"));
         }
 
@@ -754,12 +759,16 @@ std::size_t build_blocks(const Model& m, std::size_t from, std::size_t to,
 
             if (split_oversized_runs && run_rows > split_at && (run_end - i) > 1) {
                 int turn_num = sink.turn + 1;
+                bool prev_panel = false;
                 for (std::size_t sub = i; sub < run_end; ++sub) {
-                    if (sub > i)
-                        push(gap_row(), static_cast<std::size_t>(gap_rows()),
-                             /*sep=*/true, sep_key("gap"));
                     auto scfg = ui::turn_config_for_assistant_run(
                         sub, sub + 1, turn_num, m);
+                    // Spaced like the same sub-turns in one Turn body: a
+                    // filled shape stacks panel straight onto panel.
+                    if (sub > i && maya::Conversation::gap_between(prev_panel, scfg.opens_with_panel()))
+                        push(gap_row(), static_cast<std::size_t>(gap_rows()),
+                             /*sep=*/true, sep_key("gap"));
+                    prev_panel = scfg.closes_with_panel();
                     // Keyed on the SUB-RANGE, so each block caches
                     // independently and a later whole-run build cannot
                     // collide with a split one.
