@@ -247,9 +247,9 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
     // ── 8. build trees are not walked, whatever they're called ──────────
     // They held most of what the walk visited, on every shell call.
     {
-        write_file(g_root / "build-rel" / "x" / "Makefile", "all:\n");
+        write_file(g_root / "build-rel" / "x" / ".envrc", "export A=1\n");
         write_file(g_root / "cmake-out" / "CMakeCache.txt", "\n");
-        write_file(g_root / "cmake-out" / "y" / "Makefile", "all:\n");
+        write_file(g_root / "cmake-out" / "y" / ".envrc", "export A=1\n");
         auto before = hg::snapshot_trusted(g_root.string());
         for (const auto& e : before.entries) {
             CHECK_MESSAGE(e.path.find("build-rel") == std::string::npos, e.path);
@@ -272,17 +272,17 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         auto warm2 = hg::snapshot_trusted(g_root.string());
         CHECK(warm.entries.size() == warm2.entries.size());
 
-        write_file(g_root / "src" / "package.json", "{}\n");
-        write_file(g_root / "src" / "deep" / "Makefile", "all:\n");
+        write_file(g_root / "src" / ".envrc", "export A=1\n");
+        write_file(g_root / "src" / "deep" / ".envrc", "export A=1\n");
         auto after = hg::snapshot_trusted(g_root.string());
-        bool pkg = false, mk = false;
+        bool top = false, deep = false;
         for (const auto& e : after.entries) {
             const std::string p = fs::path(e.path).generic_string();   // '\\' on Windows
-            if (p.ends_with("src/package.json")) pkg = true;
-            if (p.ends_with("deep/Makefile")) mk = true;
+            if (p.ends_with("src/.envrc")) top = true;
+            if (p.ends_with("deep/.envrc")) deep = true;
         }
-        CHECK_MESSAGE(pkg, "a file added to a cached dir must be seen");
-        CHECK_MESSAGE(mk, "a file in a new subdir of a cached dir must be seen");
+        CHECK_MESSAGE(top, "a file added to a cached dir must be seen");
+        CHECK_MESSAGE(deep, "a file in a new subdir of a cached dir must be seen");
 
         // A new hook in a cached root is still reported.
         backdate();

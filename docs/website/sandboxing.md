@@ -194,12 +194,13 @@ agentty refuses those writes by default and tells the model to write the content
 
 The files it guards:
 
-- **Editor and agent config:** `.vscode`, `.idea`, `.cursor`, `.claude`, `.agentty`, `.codex`, `.gemini`, `hooks.json`
+- **Editor and agent config:** `.vscode`, `.idea`, `.cursor`, `.claude`, `.agentty`, `.codex`, `.gemini`
 - **git:** `.git/config`, `.git/hooks`, `.git/info/attributes`, and what `.git/config` points at inside your project: the `core.hooksPath` folder (`.husky`, `.githooks`), and the scripts named by `core.fsmonitor`, `core.sshCommand`, `filter.*`, `diff.*.textconv` and `credential.helper`
-- **Shell start-up:** `.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.zshenv`, `.xprofile`, `.xinitrc`, `.envrc`, `.config/fish`, `.config/environment.d`, virtualenv `activate`
+- **Shell start-up:** `.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.zshenv`, `.xprofile`, `.xinitrc`, `.envrc`, `.config/fish`, `.config/environment.d`, a virtualenv's `bin/activate`
 - **Login session:** `.config/autostart`, `.config/systemd`, and window-manager config (Hyprland, Sway, i3, Plasma)
-- **Executables found on `PATH`:** `.local/bin`, `node_modules/.bin`, virtualenv interpreters
-- **Build scripts:** `Makefile`, `package.json`, `build.rs`, and similar
+- **Executables found on `PATH`:** `.local/bin`, `node_modules/.bin`, virtualenv interpreters (`.venv`, `venv/bin`)
+
+Build scripts (`Makefile`, `package.json`, `build.rs`) are not on the list: editing them is ordinary work, and the build they drive runs inside the sandbox.
 
 Where it can, the sandbox also mounts the existing ones read-only, so the write fails with `EROFS`. Where it can't (a host without user namespaces), the write is still detected and reported.
 

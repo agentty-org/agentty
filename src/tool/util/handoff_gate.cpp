@@ -329,8 +329,7 @@ namespace {
 // is only the bulk that cannot plausibly contain a trusted path we care about
 // -- build output and dependency trees. node_modules is skipped despite
 // `node_modules/.bin` being a trusted shape: walking it costs more than the
-// detection is worth, and a .bin shim is reached through package.json, which
-// IS watched.
+// detection is worth.
 constexpr std::string_view kSkipDirs[] = {
     "node_modules", "target", "build", "dist", "out", "__pycache__",
     ".mypy_cache", ".pytest_cache", ".cache", ".next", ".gradle", ".tox",

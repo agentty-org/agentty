@@ -111,6 +111,31 @@ TEST_CASE("handoff: names that only look like git internals are ordinary") {
     }
 }
 
+TEST_CASE("handoff: build scripts and loose basenames are ordinary") {
+    Fresh fresh;
+
+    // Editing a build file is ordinary work, and a basename alone (activate,
+    // tasks.json, hooks.json, a dir called venv) said nothing about location.
+    for (auto path : {"/work/Makefile", "/work/CMakeLists.txt", "/work/package.json",
+                      "/work/build.rs", "/work/tests/conftest.py",
+                      "/work/src/hooks.json", "/work/ci/tasks.json",
+                      "/work/fixtures/launch.json", "/work/scripts/activate",
+                      "/work/docs/venv/notes.md"}) {
+        INFO(path);
+        auto v = hg::check_with(path, "write", Policy::Refuse);
+        CHECK(v.allowed);
+        CHECK_FALSE(v.is_handoff);
+    }
+
+    // The located forms the loose rules were standing in for still are.
+    for (auto path : {"/work/.vscode/launch.json", "/work/.cursor/hooks.json",
+                      "/work/venv/bin/python", "/work/env/bin/activate",
+                      "/work/.venv/pyvenv.cfg"}) {
+        INFO(path);
+        CHECK_FALSE(hg::check_with(path, "write", Policy::Refuse).allowed);
+    }
+}
+
 TEST_CASE("handoff: refuse actually refuses, and says what to do instead") {
     Fresh fresh;
 
