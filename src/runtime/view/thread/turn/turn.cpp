@@ -1900,7 +1900,8 @@ void append_assistant_body_slots(maya::Turn::Config& cfg,
     // Reasoning block first — it renders ABOVE the answer (chain-of-thought
     // precedes the conclusion). Single shared helper; see reasoning_slot.
     if (auto rs = reasoning_slot(msg, m))
-        cfg.body.emplace_back(std::move(*rs));
+        cfg.body.emplace_back(maya::Turn::Block{
+            .el = std::move(*rs), .panel_top = true, .panel_bottom = true});
 
     const bool has_body = !msg.text.empty() || !msg.streaming_text.empty();
     if (has_body) {
@@ -2409,8 +2410,10 @@ maya::Turn::Config turn_config_for_assistant_run(
         const Message& m_i = msgs[idx];
         // Reasoning block first — above this sub-turn's answer text. Same DRY
         // helper as the single-message path so live and frozen match.
+        // A panel in the filled shape, so it stacks like a tool call's.
         if (auto rs = reasoning_slot(m_i, m))
-            into.body.emplace_back(std::move(*rs));
+            into.body.emplace_back(maya::Turn::Block{
+                .el = std::move(*rs), .panel_top = true, .panel_bottom = true});
         const bool has_text = !m_i.text.empty() || !m_i.streaming_text.empty();
         bool defer_panel = false;
         if (has_text) {

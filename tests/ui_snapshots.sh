@@ -45,6 +45,7 @@ shape-ascii|--chrome
 shape-gui|--chrome
 shape-gui-cards|--kind typical bash edit grep
 shape-gui-run|--run
+shape-gui-reasoning|--reasoning
 run|--run
 shape-gui-panels|--all-panels
 '
