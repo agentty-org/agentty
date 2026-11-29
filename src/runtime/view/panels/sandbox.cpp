@@ -218,23 +218,17 @@ maya::Element sandbox_panel(const Model& m) {
     // REPLACES the bare promise rather than sitting next to it.
     const auto& outcome = o->pane.restart_note;
 
-    if (o->pane.saved_pending_restart) {
-        form.note = (outcome.empty()
-                        ? std::string{"saved \xc2\xb7 applies on restart, verified against "
-                                      "this host (the running sandbox is unchanged)"}
-                        : "saved \xc2\xb7 " + outcome)
-                  + "\n" + form.note;
-    } else if (!outcome.empty()) {
-        // Nothing saved this session, but the policy already on disk is one
-        // this host cannot fully deliver. Worth saying unprompted -- otherwise
-        // the only way to find out is to edit something.
-        form.note = outcome + "\n" + form.note;
-    }
+    // The verdict on the next launch stays in the footer; that a restart is
+    // needed at all goes in the header banner below.
+    if (!outcome.empty()) form.note = outcome + "\n" + form.note;
 
-    return maya::Panel{form_config(form, info,
-                                   &m.ui.sandbox_scroll,
-                                   panel_viewport_h(),
-                                   panel_terminal_cols())}.build();
+    auto cfg = form_config(form, info, &m.ui.sandbox_scroll,
+                           panel_viewport_h(), panel_terminal_cols());
+    if (o->pane.restart_pending)
+        cfg.header.push_back(ui::pane::Warning{
+            .text = "these settings differ from the running sandbox \xc2\xb7 "
+                    "they take effect after a restart"});
+    return maya::Panel{std::move(cfg)}.build();
 }
 
 maya::Element sandbox_list_panel(const Model& m) {

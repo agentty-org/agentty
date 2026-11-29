@@ -185,6 +185,12 @@ EngineStatus engine_status(const sandbox_cfg::Config& cfg, const HostFacts& fact
                                         : EngineStatus::AppliesOnRestart;
 }
 
+bool restart_pending(const sandbox_cfg::Config& rows, const sandbox_cfg::Config& running) {
+    auto a = rows, b = running;
+    a.configured = b.configured = false;
+    return !(a == b);
+}
+
 std::string restart_outcome(const sandbox_cfg::Config& cfg,
                             const HostFacts& facts,
                             const Preview& preview) {

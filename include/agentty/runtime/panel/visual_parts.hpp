@@ -315,9 +315,8 @@ static_assert(visual::parts_cover_all<SandboxList>);
 // the rows:
 //   preview   recomputed from the form after every edit (see the reducer)
 //   backend / claybin_available   host facts, settled at open
-//   saved_pending_restart        a latch; it only ever goes false->true, and
-//                                the footer it drives is inside the form's
-//                                own frame
+//   restart_pending              derived from form vs the sealed policy; it
+//                                drives the header banner, so it is visible
 inline auto visual_parts(const SandboxPane& p) {
     // `facts` is NOT exempt, and that is load-bearing. The subtitle and the
     // restart verdict are both derived from it (§17, §19), so a change to it
@@ -332,7 +331,7 @@ inline auto visual_parts(const SandboxPane& p) {
                            visual::exempt,
                            visual::exempt,
                            visual::ref(p.facts),
-                           visual::exempt, visual::exempt);
+                           visual::exempt, visual::ref(p.restart_pending));
 }
 static_assert(visual::parts_cover_all<SandboxPane>);
 
