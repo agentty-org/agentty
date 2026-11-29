@@ -681,10 +681,10 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     // bind_try tolerating that is not the same as wanting it. A trusted path
     // CREATED during the session is what detection is for.
     //
-    // Skipped when the policy is Allow -- a user who turned the gate off has
-    // said these files are theirs to edit, and silently making them read-only
-    // would be the config lying to them.
-    if (cfg.handoff != sandbox_cfg::HandoffPolicy::Allow && !p.workspace.empty()) {
+    // Refuse only. Warn allows what Allow allows and reports what Refuse would
+    // have blocked: the snapshot still runs under Warn, so review_trusted
+    // reports each shell write instead of a read-only bind stopping it.
+    if (cfg.handoff == sandbox_cfg::HandoffPolicy::Refuse && !p.workspace.empty()) {
         // The dispatcher already walked the workspace for this call (to watch
         // it); reuse that instead of walking again, when it walked this root.
         if (trusted && fs::path{trusted->root}.lexically_normal() != fs::path{p.workspace}.lexically_normal()

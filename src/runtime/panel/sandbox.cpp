@@ -562,7 +562,7 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
         "cannot see this \xe2\x80\x94 the file runs later, outside it.",
         {"refuse", "warn", "allow"}, static_cast<int>(cfg.handoff),
         {"the write fails with a message telling the agent what to do instead",
-         "the write happens and is recorded in the feed below",
+         "allowed like allow \xc2\xb7 every write refuse would block is recorded in the feed below",
          "no gate \xc2\xb7 the shape every escape in Pillar's 2026 series used"}));
 
     // Built by hand, not by form::Builder, so apply the same start rule
