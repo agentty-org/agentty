@@ -45,6 +45,9 @@ namespace agentty::auth::keys {
 
 KeyMap load() { unreachable("auth::keys::load"); }
 bool save(const KeyMap&) { unreachable("auth::keys::save"); }
+std::optional<KeyMap> save_merged(const KeyMap&, const KeyMap&) {
+    unreachable("auth::keys::save_merged");
+}
 
 }  // namespace agentty::auth::keys
 
