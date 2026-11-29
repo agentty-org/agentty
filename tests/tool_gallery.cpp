@@ -928,6 +928,17 @@ static void render_all_panels(int cols) {
         m = step(std::move(m), o.msg);
         show(o.tag, m);
     }
+    // A Choice row's option list, open: Appearance's Shape dropdown.
+    {
+        Model m = step(with_thread(), Msg{OpenAppearance{}});
+        if (auto* o = m.ui.panel.get<pn::Appearance>()) {
+            auto& f = o->pane.form;
+            for (std::size_t k = 0; k < f.fields.size(); ++k)
+                if (f.fields[k].id == "shape") f.cursor = static_cast<int>(k);
+            f.focus = agentty::form::focus::Choosing{.highlighted = 3};
+        }
+        show("appearance \xc2\xb7 dropdown", m);
+    }
 }
 
 // VIEWER_ROWS sets the terminal height the pane lays out for (default 40).

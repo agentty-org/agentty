@@ -771,11 +771,25 @@ TEST_CASE("panel: the dropdown reads as one attached block") {
     CHECK(radio_cols[0] == radio_cols[1]);
     CHECK(radio_cols[1] == radio_cols[2]);
 
-    // And the block is bracketed above and below.
+    // And the block is a CLOSED box: corners top and bottom, and both sides
+    // on every option line (half-open brackets read as stray rules).
     CHECK(out.find("\xe2\x95\xad") != std::string::npos);   // ╭ opens it
     CHECK(out.find("\xe2\x95\xb0") != std::string::npos);   // ╰ closes it
-    // The top rule ties back to the row's chevron.
-    CHECK(out.find("\xe2\x94\xb4") != std::string::npos);   // ┴
+    start = 0;
+    int sided = 0;
+    while (start <= out.size()) {
+        const std::size_t nl = out.find('\n', start);
+        const std::string line = out.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (line.find("\xe2\x97\x8b") != std::string::npos || line.find("\xe2\x97\x89") != std::string::npos) {
+            int bars = 0;   // the panel's two sides + the box's two
+            for (std::size_t i = 0; (i = line.find("\xe2\x94\x82", i)) != std::string::npos; i += 3) ++bars;
+            CHECK(bars >= 4);
+            ++sided;
+        }
+        if (nl == std::string::npos) break;
+        start = nl + 1;
+    }
+    CHECK(sided == 3);
 }
 
 TEST_CASE("panel: a vertical list has no horizontal scroll extent") {

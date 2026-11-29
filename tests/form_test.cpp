@@ -624,14 +624,14 @@ TEST_CASE("form view: the option list is INLINE, inside the panel") {
         // shows "Custom endpoint", and while open it shows only the chevron).
         if (line.find("Ollama") != std::string::npos
             || line.find("llama.cpp server") != std::string::npos) {
-            // Exactly two vertical bars: the panel's left and right border.
-            // A third would mean a box crept back in; fewer would mean the
-            // line escaped the frame.
+            // Four vertical bars: the panel's two sides, and inside them the
+            // option list's own closed box. Fewer means a line escaped a
+            // frame.
             int bars = 0;
             for (std::size_t i = 0;
                  (i = line.find("\xe2\x94\x82", i)) != std::string::npos; i += 3)
                 ++bars;
-            CHECK(bars == 2);
+            CHECK(bars == 4);
             ++checked;
         }
         if (nl == std::string::npos) break;
