@@ -1956,6 +1956,8 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     cfg.label        = style.label;
     cfg.rail_color   = style.color;
     cfg.continuation = continuation;
+    // A real prompt (the synthetic cards below turn this back off).
+    cfg.from_user    = msg.role == Role::User;
     cfg.meta         = format_turn_meta(msg, turn_num,
                           msg.role == Role::Assistant
                               ? assistant_elapsed(msg, m)
@@ -1987,6 +1989,7 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     if (msg.is_compact_summary) {
         cfg.glyph      = ui::mark::summary;              // ≡
         cfg.label      = "Compacted";
+        cfg.from_user  = false;
         cfg.rail_color = muted;
         cfg.meta       = timestamp_hh_mm(msg.timestamp);
         cfg.body.emplace_back(maya::Turn::PlainText{
@@ -2007,6 +2010,7 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     if (msg.fork_note) {
         cfg.glyph      = ui::mark::forked;              // ⑃
         cfg.label      = "Forked";
+        cfg.from_user  = false;
         cfg.rail_color = status_info;
         cfg.meta       = timestamp_hh_mm(msg.timestamp);
         cfg.body.emplace_back(maya::Turn::PlainText{
@@ -2031,6 +2035,7 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     if (msg.smart_routing) {
         cfg.glyph      = ui::mark::brain;          // 🧠
         cfg.label      = "Smart Mode";
+        cfg.from_user  = false;
         cfg.rail_color = accent;                       // purple/accent axis
         cfg.meta       = timestamp_hh_mm(msg.timestamp);
 
@@ -2196,6 +2201,7 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
 
         cfg.glyph      = ui::mark::books;          // 📚
         cfg.label      = "Retrieved context";
+        cfg.from_user  = false;
         // Blue rail: this is a CONTEXT / reference turn (status_info axis),
         // which also lifts the whole card out of the flat muted gray.
         cfg.rail_color = status_info;

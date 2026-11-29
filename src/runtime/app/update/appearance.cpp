@@ -298,8 +298,13 @@ namespace {
             if (p.shape == "classic") p.shape.clear();   // the default writes nothing
         }
         maya::look::set_shape(p.shape);
-        // Frames are drawn into built Elements, so the settled ones rebuild.
-        return true;
+        // A filled shape changes row HEIGHTS (no rail box, panels in place
+        // of a card frame), so like density and compact turns it is
+        // forward-only: turns already settled -- whose rows may be in the
+        // terminal's scrollback -- keep the shape they were built with, and
+        // new turns use the new one. Rebuilding them would rewrite rows
+        // above the scrollback seam.
+        return false;
     }
     else if (f.id == pn::kApMotion)     p.motion      = static_cast<up::Motion>(idx());
     else if (f.id == pn::kApScrollback) {
