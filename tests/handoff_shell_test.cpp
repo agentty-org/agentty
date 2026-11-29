@@ -17,7 +17,7 @@
 //      and an empty repo has no hook to modify)
 //   3. a DELETED trusted file is reported
 //   4. ordinary files produce NOTHING — a gate that cries wolf gets ignored
-//   5. the snapshot is a no-op under HandoffPolicy::Allow
+//   5. the snapshot still runs under HandoffPolicy::Allow, so it reports
 //   6. review() on an empty snapshot is a no-op
 //   10. git state files and look-alike names (src/hooks, deploy/config) are
 //       not trusted; .git/config is
@@ -203,7 +203,7 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         CHECK(hg::handoff_feed().empty());
     }
 
-    // ── 5. Allow means do not even look ─────────────────────────────────
+    // ── 5. Allow stops nothing but still reports ────────────────────────────
     {
         namespace sb = agentty::tools::util::sandbox;
         sb::reset_config_for_test();
@@ -212,9 +212,12 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         cfg.handoff = sc::HandoffPolicy::Allow;
         sb::set_config(cfg);
 
+        hg::clear_handoff_feed();
         auto before = hg::snapshot_trusted(g_root.string());
-        CHECK_MESSAGE(before.empty(),
-                      "a user who turned the gate off does not pay for the stats");
+        CHECK_MESSAGE(!before.empty(), "Allow still watches, so the feed sees every write");
+        write_file(g_root / ".vscode" / "tasks.json", "{\"tasks\":[\"allowed\"]}\n");
+        touch_newer(g_root / ".vscode" / "tasks.json");
+        CHECK(hg::review_trusted(before, "printf > .vscode/tasks.json") >= 1);
 
         sb::reset_config_for_test();
         cfg.handoff = sc::HandoffPolicy::Refuse;

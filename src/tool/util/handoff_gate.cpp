@@ -221,7 +221,7 @@ Verdict check_with(std::string_view path, std::string_view tool,
     // Not a trusted SHAPE, but maybe a target: core.hooksPath (.husky) and the
     // scripts git config names have ordinary names. Costs a walk up to the
     // nearest repo and its config, so it runs only after the cheap checks and
-    // never under Allow, which records nothing.
+    // never under Allow, whose file-tool writes reach the feed by shape only.
     if (!trusted && policy != sandbox_cfg::HandoffPolicy::Allow
         && is_git_config_target(fs::path{path})) {
         trusted = true;
@@ -950,11 +950,9 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
     snap.root = std::string{root};
     ListingWalk walk;
 
-    // Allow means "do not gate", so there is nothing to report and no reason to
-    // pay for the stats. Same early-out as check(), including --sandbox off.
+    // Runs under every policy: Allow still reports each shell write to the
+    // feed, it only stops nothing. --sandbox off turns the whole gate off.
     if (sandbox::requested_mode() == sandbox::Mode::Off) return snap;
-    const auto cfg = sandbox::config_snapshot();
-    if (cfg->handoff == sandbox_cfg::HandoffPolicy::Allow) return snap;
 
     std::error_code ec;
     fs::path base{root};
