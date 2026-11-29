@@ -79,8 +79,7 @@ enum class TrustKind : std::uint8_t {
     EditorTask,     // .vscode/tasks.json, launch.json -- host runs these
     GitConfig,      // .git/config, hooks/, fsmonitor -- git runs these
     Interpreter,    // venv/bin/python, node_modules/.bin -- discovery runs these
-    ShellInit,      // .envrc, .bashrc, activate scripts
-    BuildScript,    // Makefile, package.json scripts, build.rs
+    ShellInit,      // .envrc, .bashrc, venv activate scripts
     DaemonSocket,   // docker.sock and friends -- a second execution env
     SessionStart,   // autostart, systemd user units, WM config -- run at login
     // Appended, never inserted: the values are compared, not persisted, but
@@ -101,8 +100,6 @@ enum class TrustKind : std::uint8_t {
             return "an interpreter or entry point -- tool discovery executes these";
         case TrustKind::ShellInit:
             return "shell init -- runs on your next shell in this directory";
-        case TrustKind::BuildScript:
-            return "a build script -- runs on the next build";
         case TrustKind::DaemonSocket:
             return "a privileged daemon -- it can act outside the sandbox entirely";
         case TrustKind::SessionStart:

@@ -702,7 +702,7 @@ to see what the agent is authoring.
 ### Paths the gate covers
 
 Editor tasks, git config and hooks, venv interpreters, shell and login init,
-build scripts, daemon sockets, and **other agents' config**: a project
+daemon sockets, and **other agents' config**: a project
 `.mcp.json` or `~/.claude.json` (Claude Code), `.codex/`, `.gemini/`,
 `.junie/`. Each of those names commands the other agent starts, outside any
 sandbox of ours, the next time it opens the folder.

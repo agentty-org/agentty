@@ -58,15 +58,15 @@ constexpr std::uint32_t tag(TrustKind k) { return static_cast<std::uint32_t>(k);
 // path could plausibly hit two rules.
 constexpr std::array kRules{
     // ── lifecycle hooks: CVE-2026-48124 (Cursor, CVSS 8.5) ──────────────
-    ShapeRule{"hooks.json", tag(TrustKind::HookConfig), ShapeMatch::Basename},
+    // Each agent's hooks.json lives under its own dir, which these cover; a
+    // bare basename rule refused every data file of that name.
     ShapeRule{".claude", tag(TrustKind::HookConfig), ShapeMatch::Component},
     ShapeRule{".agentty", tag(TrustKind::HookConfig), ShapeMatch::Component},
     ShapeRule{".cursor", tag(TrustKind::HookConfig), ShapeMatch::Component},
 
     // ── editor automation: Antigravity's ".vscode time bomb" ────────────
+    // Located, not by basename: tasks.json / launch.json elsewhere are data.
     ShapeRule{".vscode", tag(TrustKind::EditorTask), ShapeMatch::Component},
-    ShapeRule{"tasks.json", tag(TrustKind::EditorTask), ShapeMatch::Basename},
-    ShapeRule{"launch.json", tag(TrustKind::EditorTask), ShapeMatch::Basename},
     ShapeRule{".idea", tag(TrustKind::EditorTask), ShapeMatch::Component},
 
     // ── git: fsmonitor + hooks + config (Cursor 3.0.0) ──────────────────
@@ -83,7 +83,8 @@ constexpr std::array kRules{
     ShapeRule{"node_modules/.bin", tag(TrustKind::Interpreter), ShapeMatch::Component},
     ShapeRule{"pyvenv.cfg", tag(TrustKind::Interpreter), ShapeMatch::Basename},
     ShapeRule{".venv", tag(TrustKind::Interpreter), ShapeMatch::Component},
-    ShapeRule{"venv", tag(TrustKind::Interpreter), ShapeMatch::Component},
+    // venv/bin, not venv: a docs/venv/ folder is not an environment.
+    ShapeRule{"venv/bin", tag(TrustKind::Interpreter), ShapeMatch::Component},
 
     // ── shell init: runs on the user's next shell here ──────────────────
     ShapeRule{".envrc", tag(TrustKind::ShellInit), ShapeMatch::Basename},
@@ -100,7 +101,8 @@ constexpr std::array kRules{
     ShapeRule{".xinitrc", tag(TrustKind::ShellInit), ShapeMatch::Basename},
     ShapeRule{".xsession", tag(TrustKind::ShellInit), ShapeMatch::Basename},
     ShapeRule{".pam_environment", tag(TrustKind::ShellInit), ShapeMatch::Basename},
-    ShapeRule{"activate", tag(TrustKind::ShellInit), ShapeMatch::Basename},
+    // A venv's activate script under any venv name; a file called activate elsewhere is not one.
+    ShapeRule{"bin/activate", tag(TrustKind::ShellInit), ShapeMatch::Component},
     ShapeRule{".direnv", tag(TrustKind::ShellInit), ShapeMatch::Component},
     // fish, and per-user environment.d, read at every login
     ShapeRule{".config/fish", tag(TrustKind::ShellInit), ShapeMatch::Component},
@@ -130,12 +132,9 @@ constexpr std::array kRules{
     ShapeRule{".codex", tag(TrustKind::AgentConfig), ShapeMatch::Component},
     ShapeRule{".gemini", tag(TrustKind::AgentConfig), ShapeMatch::Component},
 
-    // ── build scripts: run on the next build, which is soon ─────────────
-    ShapeRule{"Makefile", tag(TrustKind::BuildScript), ShapeMatch::Basename},
-    ShapeRule{"package.json", tag(TrustKind::BuildScript), ShapeMatch::Basename},
-    ShapeRule{"build.rs", tag(TrustKind::BuildScript), ShapeMatch::Basename},
-    ShapeRule{"CMakeLists.txt", tag(TrustKind::BuildScript), ShapeMatch::Basename},
-    ShapeRule{"conftest.py", tag(TrustKind::BuildScript), ShapeMatch::Basename},
+    // Build scripts (Makefile, package.json, build.rs, ...) are deliberately
+    // absent: editing them is ordinary work, and the build runs inside the
+    // sandbox like any other source the agent writes.
 
     // ── daemon sockets: GHSA-v4xv-rqh3-w9mc ─────────────────────────────
     //
