@@ -9,6 +9,7 @@
 #include "agtest.hpp"
 
 #include "agentty/tool/util/sandbox.hpp"
+#include "agentty/tool/util/fs_helpers.hpp"   // set_workspace_root: a posture over a fixture repo
 #include "agentty/tool/util/sandbox_broker.hpp"   // blocked_feed: file denials
 #include "agentty/domain/sandbox_config.hpp"   // Config's default backend
 #include "agentty/provider/prompt.hpp"          // default_system_prompt — the sandbox stanza
@@ -174,6 +175,38 @@ TEST_CASE("sandbox: agentty's own git does not run a repo's fsmonitor or hooks o
     (void)ag::run_git_confined(r, {"add", "-A"}, 4096, std::chrono::seconds{10});
     CHECK_FALSE(fs::exists(marker));
     fs::remove_all(repo, ec);
+}
+
+TEST_CASE("sandbox: only refuse makes trusted files read-only for commands") {
+    // Warn is defined as Allow plus a report, so a shell write under Warn must
+    // land (and be reported by review_trusted), not fail with EROFS.
+    namespace fs = std::filesystem;
+    namespace tu = agentty::tools::util;
+    const fs::path ws = fs::temp_directory_path() /
+        ("agentty_warn_posture_" + std::to_string(static_cast<long long>(::getpid())));
+    std::error_code ec;
+    fs::create_directories(ws / ".git" / "hooks", ec);
+    { std::ofstream(ws / ".git" / "HEAD") << "ref: refs/heads/master\n"; }
+    { std::ofstream(ws / ".git" / "config") << "[core]\n"; }
+    { std::ofstream(ws / ".git" / "hooks" / "pre-commit") << "#!/bin/sh\n"; }
+    const fs::path old_ws = tu::workspace_root();
+    tu::set_workspace_root(::agentty::IoAccess::grant(), fs::canonical(ws, ec));
+
+    auto ro_for = [](sandbox_cfg::HandoffPolicy h) {
+        ag::reset_config_for_test();
+        sandbox_cfg::Config c;
+        c.configured = true;
+        c.handoff = h;
+        ag::set_config(c);
+        return ag::claybin_posture_for_test().handoff_ro.size();
+    };
+    CHECK(ro_for(sandbox_cfg::HandoffPolicy::Refuse) > 0);
+    CHECK(ro_for(sandbox_cfg::HandoffPolicy::Warn) == 0);
+    CHECK(ro_for(sandbox_cfg::HandoffPolicy::Allow) == 0);
+
+    tu::set_workspace_root(::agentty::IoAccess::grant(), old_ws);
+    ag::reset_config_for_test();
+    fs::remove_all(ws, ec);
 }
 #endif
 
