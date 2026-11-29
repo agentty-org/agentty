@@ -554,6 +554,34 @@ TEST_CASE("rehydrate bounds a LATER oversized run") {
     CHECK(m.ui.frozen.size() > 0);
 }
 
+TEST_CASE("a run split on rehydrate is still ONE turn") {
+    // Switching to a thread rehydrates it, and an oversized run is split
+    // into per-sub-turn blocks so the trim can shed them. Each block used
+    // to be built as a whole Turn -- its own "✦ Model · turn N" header and
+    // an inter-turn gap -- so one long turn came back as dozens of turns,
+    // all numbered the same.
+    Model m;
+    m.d.current.id = agentty::ThreadId{"splitone"};
+    Message u; u.role = Role::User; u.text = "do a huge refactor";
+    m.d.current.messages.push_back(std::move(u));
+    for (int e = 0; e < 60; ++e) {
+        Message a; a.role = Role::Assistant;
+        a.text = "step " + std::to_string(e);
+        a.tool_calls.push_back(settled_edit("s" + std::to_string(e)));
+        m.d.current.messages.push_back(std::move(a));
+    }
+    m.s.phase = agentty::phase::Idle{};
+    agentty::app::detail::rehydrate_frozen(m);
+    REQUIRE(m.ui.frozen.size() > 4);   // it really was split
+
+    const auto txt = render_dump(m);
+    // The trim may shed the oldest pieces (the headed one among them), so
+    // the header shows at most once -- never once per piece.
+    REQUIRE(count_occurrences(txt, "step ") > 4);   // several pieces kept
+    CHECK_MESSAGE(count_occurrences(txt, "Opus") <= 1,
+                  "a split run repeated its turn header");
+}
+
 TEST_CASE("output elided tool row estimate matches render") {
     Model m;
     m.d.current.id = agentty::ThreadId{"bashcap"};

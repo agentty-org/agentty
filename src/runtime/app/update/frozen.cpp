@@ -763,16 +763,26 @@ std::size_t build_blocks(const Model& m, std::size_t from, std::size_t to,
                 for (std::size_t sub = i; sub < run_end; ++sub) {
                     auto scfg = ui::turn_config_for_assistant_run(
                         sub, sub + 1, turn_num, m);
-                    // Spaced like the same sub-turns in one Turn body: a
-                    // filled shape stacks panel straight onto panel.
-                    if (sub > i && maya::Conversation::gap_between(prev_panel, scfg.opens_with_panel()))
-                        push(gap_row(), static_cast<std::size_t>(gap_rows()),
-                             /*sep=*/true, sep_key("gap"));
+                    // ONE turn, cut into blocks for the trim: only the first
+                    // carries the header. The rest continue it -- no repeated
+                    // "✦ Model · turn N", no inter-turn divider -- and open
+                    // with the same gap the body would have had between these
+                    // slots in one Turn (none where the filled shape stacks
+                    // panel on panel).
+                    if (sub > i) {
+                        scfg.continuation = true;
+                        scfg.gap_above = maya::Conversation::gap_between(
+                            prev_panel, scfg.opens_with_panel());
+                    }
                     prev_panel = scfg.closes_with_panel();
                     // Keyed on the SUB-RANGE, so each block caches
                     // independently and a later whole-run build cannot
-                    // collide with a split one.
-                    scfg.hash_id = ui::assistant_run_hash_id(m, sub, sub + 1);
+                    // collide with a split one; continuation pieces render
+                    // differently from a headed build of the same range.
+                    scfg.hash_id = maya::CacheIdBuilder{}
+                        .add(ui::assistant_run_hash_id(m, sub, sub + 1).hash())
+                        .add(static_cast<std::uint64_t>(sub > i ? 1 + scfg.gap_above : 0))
+                        .build();
                     const std::uint64_t h = scfg.hash_id.hash();
                     push(maya::Turn{std::move(scfg)}.build(),
                          estimate_run_rows(m, sub, sub + 1), false, h);
