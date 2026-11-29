@@ -394,8 +394,9 @@ struct SandboxPane {
     // from fields that only approximate it.
     HostFacts facts;
 
-    // A save has landed on disk but the LIVE boundary is still the one this
-    // process started with. Drives the "applies on restart" footer.
+    // The rows describe a boundary other than the one this process is running.
+    // Derived on every reprice (restart_pending()), not latched on save, so it
+    // clears when the rows are put back to the session's settings.
     //
     // Needed because this pane's save is the one place in agentty where
     // saving does not take effect: the sandbox policy is sealed at startup
@@ -404,7 +405,7 @@ struct SandboxPane {
     // wall that is not up until they relaunch -- which is the exact class of
     // lie this pane exists to prevent, just pointed at the future instead of
     // the present.
-    bool saved_pending_restart = false;
+    bool restart_pending = false;
 };
 
 // (visual_parts for this pane lives in panel/visual_parts.hpp, alongside
@@ -458,6 +459,12 @@ enum class EngineStatus : std::uint8_t {
 [[nodiscard]] std::string restart_outcome(const sandbox_cfg::Config& cfg,
                                           const HostFacts& facts,
                                           const Preview& preview);
+
+// Do the rows ask for a boundary other than `running`, the sealed one? The
+// `configured` flag is bookkeeping, not boundary, so it is ignored: a session
+// on the shipped default and rows that spell out the same values are equal.
+[[nodiscard]] bool restart_pending(const sandbox_cfg::Config& rows,
+                                   const sandbox_cfg::Config& running);
 
 // One line describing what is ACTUALLY confining commands right now, derived
 // only from `facts` -- it cannot see the selection, so it cannot be talked
