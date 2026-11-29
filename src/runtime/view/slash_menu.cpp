@@ -11,6 +11,8 @@
 
 #include <maya/core/render_context.hpp>
 #include <maya/widget/agentty/completion_menu.hpp>
+#include <maya/widget/agentty/composer.hpp>
+#include <maya/widget/agentty/status_bar.hpp>
 
 #include "agentty/runtime/slash.hpp"
 #include "agentty/runtime/view/palette.hpp"
@@ -65,14 +67,14 @@ maya::Element slash_menu(const Model& m) {
     const auto rows = slash::menu_rows(m, cat);
     if (rows.empty()) return maya::Element{};
 
-    // Fit above the composer. Below the menu sit the composer (4 rows of
-    // chrome + its text), the status bar (3) and the layout padding (2);
-    // the menu's own border + "more" line take 3, the hint 2 more. On a
-    // short terminal the hint goes first, then rows, down to 3 rows.
+    // Fit above the composer. Below the menu sit the composer (its chrome
+    // + its text), the status bar and the layout padding (2); the menu's
+    // own border + "more" line take 3, the hint 2 more. On a short
+    // terminal the hint goes first, then rows, down to 3 rows.
     const int term_rows = maya::have_render_context() ? maya::available_height() : 40;
-    const int composer_rows = 4 + std::max(1, static_cast<int>(
+    const int composer_rows = maya::Composer::chrome_rows() + std::max(1, static_cast<int>(
         std::ranges::count(m.ui.composer.text, '\n')) + 1);
-    const int room = term_rows - composer_rows - 5 - 3;
+    const int room = term_rows - composer_rows - (maya::StatusBar::rows() + 2) - 3;
     const bool show_hint = room >= 8;
     const int max_rows = std::clamp(room - (show_hint ? 2 : 0), 3, 8);
 

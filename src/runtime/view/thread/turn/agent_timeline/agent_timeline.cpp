@@ -765,6 +765,13 @@ maya::AgentTimeline::Config agent_timeline_config(std::span<const ToolUse> tool_
             animate = sz.height.value <= H - 12;
         }
         if (!animate) cfg.frame = -1;
+        // The duration cell sits on the same header row as the spinner and is
+        // fixed-width (format_duration pads to 6), so wherever the glyph may
+        // spin the clock may tick too: a running call shows how long it has
+        // been going, not a blank where the time will land.
+        if (animate)
+            for (std::size_t i = 0; i < tool_calls.size() && i < cfg.events.size(); ++i)
+                if (!tool_calls[i].is_terminal()) cfg.events[i].elapsed_seconds = tool_elapsed(tool_calls[i]);
     }
 
     // Panel-level cache key for an ALL-TERMINAL batch. Settled tool bytes

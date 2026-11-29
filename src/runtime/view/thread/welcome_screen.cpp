@@ -2,6 +2,8 @@
 
 #include <maya/core/render_context.hpp>
 #include <maya/widget/agentty/model_badge.hpp>
+#include <maya/widget/agentty/composer.hpp>
+#include <maya/widget/agentty/status_bar.hpp>
 
 #include "agentty/domain/model_name.hpp"
 #include "agentty/runtime/view/helpers.hpp"
@@ -80,10 +82,12 @@ maya::WelcomeScreen::Config welcome_screen_config(const Model& m) {
     // ended one row above the terminal's bottom edge — the gap under the
     // composer. Each term below is one visible band, countable on screen:
     constexpr int kOuterPadding = 1;   // AppLayout padding(1), top only
-    constexpr int kComposerRows = 5;   // border + input + rule + meta + border
-    constexpr int kStatusRows   = 3;   // rule + status line + rule
+    // border + input + (rule) + meta + border; the rule is absent on fill
+    const int kComposerRows = maya::Composer::chrome_rows() + 1;
+    // rule + status line + rule; one bare line on fill
+    const int kStatusRows   = maya::StatusBar::rows();
     constexpr int kWelcomeGap   = 1;   // blank row between welcome and composer
-    constexpr int kIdleChromeRows =
+    const int kIdleChromeRows =
         kOuterPadding + kComposerRows + kStatusRows + kWelcomeGap;
     const int term_rows = maya::available_height();
     if (term_rows > 0)

@@ -88,14 +88,10 @@ Shape and it applies live.
 
 | Shape | Looks like |
 |-------|-----------|
-| classic | rounded frames, a heavy rail (the default) |
-| heavy | bold frames everywhere |
-| sharp | square corners, thin lines |
-| retro | double lines |
-| ascii | `+-|`, for fonts without box drawing |
-| **gui** | **no lines at all**: tool cards, the composer and panels are filled panels with soft half-block edges, the turn rail and status bar are solid bars, number gutters are blank |
+| stroke | lines: rounded frames, a heavy rail (the default) |
+| **fill** | **no lines at all**: tool cards, the composer and panels are filled panels with soft half-block edges, the turn rail and status bar are solid bars, number gutters are blank |
 
-`gui` is drawn by `BorderStyle::Card` (maya core): the box is filled with
+`fill` is drawn by `BorderStyle::Card` (maya core): the box is filled with
 the surface it sits on, tinted toward its accent, and its edge is
 half-blocks of that fill. Where colours can't be measured (no RGB theme and
 the terminal never reported its background) it falls back to rounded frames.
@@ -104,8 +100,10 @@ the terminal never reported its background) it falls back to rounded frames.
 keeps its geometry, so all shapes render every surface in exactly the same
 rows. Switching never moves the screen, and the scrollback ledger stays
 valid. What is already in scrollback keeps its old frames (appearance is
-forward-only). `ui_snapshots` pins each shape (`shape-*`).
+forward-only). `ui_snapshots` pins each shape (`chrome` is stroke, `shape-fill*` is fill).
 
+Settings saved under the retired names still load: `gui` reads as fill,
+and the old line styles (classic, heavy, sharp, retro, ascii) read as stroke.
 To add a shape, add a row to `kShapes`; the picker lists it automatically.
 
 ## Examples: restyling by editing the folder only

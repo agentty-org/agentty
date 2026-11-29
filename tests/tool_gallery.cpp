@@ -935,7 +935,7 @@ static void render_all_panels(int cols) {
             auto& f = o->pane.form;
             for (std::size_t k = 0; k < f.fields.size(); ++k)
                 if (f.fields[k].id == "shape") f.cursor = static_cast<int>(k);
-            f.focus = agentty::form::focus::Choosing{.highlighted = 3};
+            f.focus = agentty::form::focus::Choosing{.highlighted = 1};   // fill
         }
         show("appearance \xc2\xb7 dropdown", m);
     }

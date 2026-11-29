@@ -38,16 +38,12 @@ all-panels|--all-panels
 agents|--agents
 viewer-agent|--viewer-agent
 native|--kind typical edit grep
-shape-heavy|--chrome
-shape-sharp|--chrome
-shape-retro|--chrome
-shape-ascii|--chrome
-shape-gui|--chrome
-shape-gui-cards|--kind typical bash edit grep
-shape-gui-run|--run
-shape-gui-reasoning|--reasoning
+shape-fill|--chrome
+shape-fill-cards|--kind typical bash edit grep
+shape-fill-run|--run
+shape-fill-reasoning|--reasoning
 run|--run
-shape-gui-panels|--all-panels
+shape-fill-panels|--all-panels
 '
 fail=0
 tmp=$(mktemp)

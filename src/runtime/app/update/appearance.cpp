@@ -295,7 +295,7 @@ namespace {
             const int i = c->normalized(c->index);
             p.shape = (i >= 0 && i < static_cast<int>(c->ids.size()))
                           ? c->ids[static_cast<std::size_t>(i)] : std::string{};
-            if (p.shape == "classic") p.shape.clear();   // the default writes nothing
+            if (p.shape == "stroke") p.shape.clear();   // the default writes nothing
         }
         maya::look::set_shape(p.shape);
         // A filled shape changes row HEIGHTS (no rail box, panels in place

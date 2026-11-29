@@ -143,8 +143,8 @@ struct Prefs {
 
     Density    density     = Density::Normal;
     // The shape of the chrome: frames, rails, the prompt glyph. A name from
-    // maya::look::kShapes ("classic", "heavy", "sharp", "retro", "ascii").
-    // Empty = classic, so a settings file from before this setting, or a
+    // maya::look::kShapes: "stroke" (lines) or "fill" (filled panels).
+    // Empty = stroke, so a settings file from before this setting, or a
     // shape this build doesn't know, falls back instead of failing.
     std::string shape;
     // Reading measure for assistant prose, in columns. Long lines are hard
