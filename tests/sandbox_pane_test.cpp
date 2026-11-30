@@ -247,6 +247,8 @@ TEST_CASE("sandbox pane: save persists but does NOT touch the live boundary") {
     const auto* o = saved.ui.panel.get<pn::Sandbox>();
     REQUIRE(o != nullptr);
     CHECK(o->pane.restart_pending);
+    // Saved means saved: the footer's "unsaved" marker must be gone.
+    CHECK_FALSE(o->pane.form.dirty);
 }
 
 TEST_CASE("sandbox pane: the restart banner clears when the rows match the session again") {
