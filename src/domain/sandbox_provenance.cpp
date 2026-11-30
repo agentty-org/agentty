@@ -289,6 +289,24 @@ bool git_command_matches(std::string_view command_line, std::string_view rule) {
     return false;
 }
 
+std::string normalize_git_rule(std::string_view v) {
+    std::string out;
+    std::size_t words = 0;
+    for (std::size_t i = 0; i < v.size();) {
+        while (i < v.size() && (v[i] == ' ' || v[i] == '\t')) ++i;
+        const std::size_t s = i;
+        while (i < v.size() && v[i] != ' ' && v[i] != '\t') ++i;
+        if (i == s) break;
+        const auto w = v.substr(s, i - s);
+        if (w.find_first_of("'\";&|()<>$`\\") != std::string_view::npos) return {};
+        if (words == 0 && w != "git") return {};
+        if (!out.empty()) out += ' ';
+        out += w;
+        ++words;
+    }
+    return words >= 2 ? out : std::string{};
+}
+
 namespace {
 
 // Directories never worth walking for a credential file.

@@ -1,4 +1,5 @@
 #include "agentty/io/persistence.hpp"
+#include "agentty/domain/sandbox_provenance.hpp"   // normalize_git_rule: git_guarded on load
 #include "agentty/util/callback.hpp"
 #include "agentty/io/blob_store.hpp"
 #include "agentty/io/thread_log.hpp"
@@ -3493,8 +3494,15 @@ store::Settings load_settings_from_disk() {
             const bool has_env = b.contains("env_scope");
             const bool has_git = b.contains("git_guarded") && b["git_guarded"].is_array();
             if (has_git) {
+                std::vector<std::string> raw;
+                strs("git_guarded", raw);
+                // Same rule as the pane: a hand-edited entry the matcher cannot
+                // compare is dropped, a spacing variant saved in canonical form.
                 c.git_guarded.clear();
-                strs("git_guarded", c.git_guarded);
+                for (const auto& g : raw)
+                    if (auto n = sandbox_cfg::normalize_git_rule(g);
+                        !n.empty() && std::ranges::find(c.git_guarded, n) == c.git_guarded.end())
+                        c.git_guarded.push_back(std::move(n));
             }
             if (!has_env || !has_git) {
                 using P = sandbox_cfg::Posture;

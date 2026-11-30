@@ -150,7 +150,10 @@ TEST_CASE("sandbox: agentty's own git does not run a repo's fsmonitor or hooks o
     // Checked on the unconfined path, the one that runs on the host; the
     // confined path runs it inside the sandbox, which the live checks cover.
     namespace fs = std::filesystem;
-    if (ag::is_active()) return;
+    if (ag::is_active()) {
+        MESSAGE("skipped: a sandbox is active, so agentty's git runs confined");
+        return;
+    }
     const fs::path repo = fs::temp_directory_path() /
         ("agentty_gitspawn_" + std::to_string(static_cast<long long>(::getpid())));
     std::error_code ec;
@@ -162,7 +165,10 @@ TEST_CASE("sandbox: agentty's own git does not run a repo's fsmonitor or hooks o
     {
         std::ofstream cfg(repo / ".git" / "config", std::ios::app);
         cfg << "[core]\n\tfsmonitor = \"touch " << marker.string() << "\"\n";
+        // `-c filter.a=b.clean=` splits at the first '=' and never applies.
+        cfg << "[filter \"a=b\"]\n\tclean = \"touch " << marker.string() << "; cat\"\n";
     }
+    { std::ofstream(repo / ".gitattributes") << "* filter=a=b\n"; }
     fs::create_directories(repo / ".git" / "hooks", ec);
     {
         std::ofstream h(repo / ".git" / "hooks" / "post-index-change");
@@ -230,6 +236,12 @@ TEST_CASE("sandbox: only refuse makes trusted files read-only; git binds follow 
     CHECK(r.hooks == 0);
     CHECK(r.config == 0);
     CHECK(r.anchors == 0);
+
+    // git init leaves only .sample hooks: the dir must still be bound, or a
+    // new hook can be created and git runs it on the host.
+    fs::remove(ws / ".git" / "hooks" / "pre-commit", ec);
+    { std::ofstream(ws / ".git" / "hooks" / "pre-commit.sample") << "#!/bin/sh\n"; }
+    CHECK(ro_for(sandbox_cfg::Config{}).hooks > 0);
 
     tu::set_workspace_root(::agentty::IoAccess::grant(), old_ws);
     ag::reset_config_for_test();

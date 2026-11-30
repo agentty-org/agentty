@@ -277,13 +277,16 @@ struct DegradedWall {
 // `sandbox_root`, when set, is the sandbox's workspace instead of `repo_root`:
 // git runs in `repo_root` (a subdirectory, so its output is relative to it)
 // while the sandbox covers the whole repo, .git included.
+// `trusted`, when it walked `sandbox_root`, is reused instead of a fresh walk,
+// so several calls in a row cost one walk.
 [[nodiscard]] SubprocessResult run_git_confined(
     const std::string& repo_root,
     const std::vector<std::string>& args,
     std::size_t max_bytes,
     std::chrono::seconds timeout,
     const std::vector<std::pair<std::string, std::string>>& env = {},
-    const std::string& sandbox_root = {});
+    const std::string& sandbox_root = {},
+    const handoff::TrustedSnapshot* trusted = nullptr);
 
 // Escape a path for safe interpolation into the macOS sandbox-exec (SBPL)
 // profile string. Exposed for testing the injection-hardening: `\` and `"`
