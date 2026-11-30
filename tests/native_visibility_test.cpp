@@ -150,11 +150,11 @@ namespace {
 // anywhere still fails the sweep.
 [[nodiscard]] bool is_diff_palette(LitColor c) {
     for (const maya::Color& allowed : {
-            maya::diff_palette::add_bg,   maya::diff_palette::add_rail,
-            maya::diff_palette::add_fg,   maya::diff_palette::add_fg_hi,
-            maya::diff_palette::rem_bg,   maya::diff_palette::rem_rail,
-            maya::diff_palette::rem_fg,   maya::diff_palette::rem_fg_hi,
-            maya::diff_palette::hunk_bg,  maya::diff_palette::hunk_fg })
+            maya::diff_palette::add_bg.fallback(),   maya::diff_palette::add_rail.fallback(),
+            maya::diff_palette::add_fg.fallback(),   maya::diff_palette::add_fg_hi.fallback(),
+            maya::diff_palette::rem_bg.fallback(),   maya::diff_palette::rem_rail.fallback(),
+            maya::diff_palette::rem_fg.fallback(),   maya::diff_palette::rem_fg_hi.fallback(),
+            maya::diff_palette::hunk_bg.fallback(),  maya::diff_palette::hunk_fg.fallback() })
         if (theme::native.resolve(allowed).fg_sgr() == c.fg_sgr()) return true;
     return false;
 }

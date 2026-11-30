@@ -247,6 +247,15 @@ coloured block. For a filled element, either state both sides (see
 `maya::diff_palette`) or use **reverse video** (SGR 7) and let the
 terminal swap its own pair — it is the only party that knows them.
 
+**A diff is green and red in the theme's own green and red.** Under a
+theme that states real colours (every generated scheme), `diff_palette`
+resolves to slots: the band is `DiffAdded` / `DiffRemoved` (the scheme's
+green / red washed over its background), the code on it is `Text`, the rail
+is solid `Success` / `Error` with `InverseText` numbers, and syntax colours
+on the band are the same slots as everywhere else. So a theme switch
+recolours every diff on screen at paint. Only under `native`, which states
+no RGB, does it fall back to its stated pairs.
+
 **Effects that cannot be computed must become no effect.** The reveal
 animation, the diff bands and the status banner each carried their own
 hardcoded RGB, which is a widget overruling the user's palette. Name a
