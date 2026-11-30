@@ -265,6 +265,8 @@ bool current_paths(std::vector<std::string>& out) {
 
 bool in_git_repo(Io) { return repo().in_repo; }
 
+std::string git_toplevel() { return repo().in_repo ? repo().root : std::string{}; }
+
 // Set true once repo() has been forced at least once (by the startup
 // prewarm OR by any earlier blocking caller). The submit path reads this to
 // decide whether in_git_repo() would answer instantly (cache warm) or would

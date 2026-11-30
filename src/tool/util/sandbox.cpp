@@ -1810,7 +1810,9 @@ SubprocessResult run_git_confined(const std::string& repo_root,
                                   const std::vector<std::string>& args,
                                   std::size_t max_bytes,
                                   std::chrono::seconds timeout,
-                                  const std::vector<std::pair<std::string, std::string>>& env) {
+                                  const std::vector<std::pair<std::string, std::string>>& env,
+                                  const std::string& sandbox_root) {
+    const std::string& box = sandbox_root.empty() ? repo_root : sandbox_root;
     std::vector<std::string> git{"git", "-C", repo_root};
     const bool confined = is_active();
     if (!confined) {
@@ -1849,11 +1851,11 @@ SubprocessResult run_git_confined(const std::string& repo_root,
 #if MAYA_OS_LINUX || MAYA_OS_WINDOWS
     if (detected_backend() == Backend::Claybin) {
         opts.command = SubprocessOptions::Argv{git};
-        opts.spawner = [git, env, root = repo_root](const SubprocessOptions&, int out_fd,
+        opts.spawner = [git, env, root = repo_root, box](const SubprocessOptions&, int out_fd,
                                                     int err_fd, int in_fd)
                 -> SubprocessOptions::SpawnedChild {
             return adopt_spawn(claybin_backend::spawn_argv(
-                command_posture(join_argv(git), root, {}, nullptr, root),
+                command_posture(join_argv(git), root, {}, nullptr, box),
                 git, out_fd, err_fd, env, in_fd));
         };
         return Subprocess::run(std::move(opts));
@@ -1866,7 +1868,7 @@ SubprocessResult run_git_confined(const std::string& repo_root,
             for (const auto& [k, v] : env) inner.push_back(k + "=" + v);
         }
         inner.insert(inner.end(), git.begin(), git.end());
-        auto wrapped = wrap_argv_for_exec(inner, repo_root, {}, repo_root);
+        auto wrapped = wrap_argv_for_exec(inner, repo_root, {}, box);
         if (!wrapped) return git_refused("sandbox: " + wrapped.error());
         opts.command = SubprocessOptions::Argv{std::move(*wrapped)};
         return Subprocess::run(std::move(opts));
