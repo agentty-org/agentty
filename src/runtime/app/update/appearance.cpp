@@ -314,7 +314,11 @@ namespace {
             if (p.activity == maya::look::kThinkings[0].name) p.activity.clear();   // default writes nothing
         }
         maya::look::set_thinking(p.activity);
-        return true;   // one live row, never in scrollback: applies at once
+        // No rebuild: the thinking row is drawn fresh every frame and never
+        // reaches scrollback, so publishing is all it takes. Returning true
+        // here re-rendered settled content mid-turn and wiped the turn that
+        // was in flight.
+        return false;
     }
     else if (f.id == pn::kApMotion)     p.motion      = static_cast<up::Motion>(idx());
     else if (f.id == pn::kApScrollback) {
