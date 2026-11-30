@@ -89,11 +89,11 @@ The footer changes with what you type. Type something that looks like an endpoin
 
 ## The status bar
 
-One row at the bottom shows the permission profile, provider, model and current phase (in the [fill shape](#shape), a small tinted card under the composer). When something needs your attention (a retry, an error) it briefly shows a message instead (`▎⚠ <text>` for errors, `▎ <text>` for info), then goes back to the key hints. Switch provider with [[Ctrl+P]] and model with [[Ctrl+/]] without leaving the thread.
+[One row at the bottom](clip:status-bar) shows the permission profile, provider, model and current phase (in the [fill shape](#shape), a small tinted card under the composer). When something needs your attention (a retry, an error) it briefly shows a message instead (`▎⚠ <text>` for errors, `▎ <text>` for info), then goes back to the key hints. Switch provider with [[Ctrl+P]] and model with [[Ctrl+/]] without leaving the thread.
 
 ## Tool widgets
 
-Each tool has its own display instead of raw JSON:
+Each tool has [its own display](clip:tool-widgets) instead of raw JSON:
 
 - **Diffs** are colour-coded, with line numbers taken from the diff's `@@` headers, so they match the file. Numbers are blank across a skipped gap and resume at the next hunk.
 - **Search results** are grouped by file, one match per row, with the file's real line number on the right.
@@ -104,31 +104,31 @@ Each tool has its own display instead of raw JSON:
 
 ## Smooth streaming
 
-Text is shown at a steady pace, so a reply that arrives in big chunks still types out evenly. When a turn ends, any leftover text slides out over a moment. This works over SSH too. Where the terminal supports it, frames use DEC 2026 synchronized output to avoid tearing. Set **Motion** to *off* to turn the animation off.
+Text is shown [at a steady pace](clip:smooth-streaming), so a reply that arrives in big chunks still types out evenly. When a turn ends, any leftover text slides out over a moment. This works over SSH too. Where the terminal supports it, frames use DEC 2026 synchronized output to avoid tearing. Set **Motion** to [*off*](clip:motion-off) to turn the animation off.
 
 ## Appearance
 
-[[Ctrl+K]] → **Appearance** opens a form with seventeen settings. Changes apply right away and are saved to your user config (not the project's), since things like a light terminal are about you, not the repo.
+[[Ctrl+K]] → **Appearance** opens [a form with seventeen settings](clip:appearance). Changes apply right away and are saved to your user config (not the project's), since things like a light terminal are about you, not the repo.
 
 | Setting | Options |
 |---|---|
-| Language | the interface language |
+| [Language](clip:lang-ja) | the interface language ([日本語](clip:lang-ja), [Deutsch](clip:lang-de)…) |
 | Scheme | `native` + 615 built-ins, in a fuzzy browser |
-| Colors | auto / truecolor / 256 / 16 / mono |
+| Colors | auto / truecolor / 256 / [16](clip:colors-16) / [mono](clip:colors-mono) |
 | Background | auto / dark / light |
-| Density | compact (10 rows) / normal (14) / roomy (20) / tall (28): how tall panels get |
-| Shape | stroke / fill: lines or filled panels ([below](#shape)) |
-| Thinking animation | twenty styles for the row above the composer ([below](#thinking-animation)) |
-| Prose width | 0–200 columns (0 = no cap) |
-| Compact turns | on / off |
-| Thread preview | on / off: the card above the [[Ctrl+J]] list showing the highlighted thread |
+| Density | [compact](clip:density-compact) (10 rows) / normal (14) / roomy (20) / [tall](clip:density-tall) (28): how tall panels get |
+| Shape | [stroke](clip:shape-stroke) / [fill](clip:shape-fill): lines or filled panels ([below](#shape)) |
+| Thinking animation | [twenty styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
+| [Prose width](clip:prose-width) | 0–200 columns (0 = no cap) |
+| [Compact turns](clip:compact-turns) | on / off |
+| Thread preview | [on](clip:thread-list) / [off](clip:thread-preview-off): the card above the [[Ctrl+J]] list showing the highlighted thread |
 | Codex & Claude sessions | on / off: list [those sessions](/docs/switching) in [[Ctrl+J]] |
-| Motion | full / reduced / off |
+| Motion | [full](clip:smooth-streaming) / reduced / [off](clip:motion-off) |
 | Scrollback | auto / tiny / small / big / full: how much history is redrawn on open and resize ([below](#scrollback)) |
-| Syntax highlighting | on / off |
-| Tool output | collapsed / preview / full |
-| Thinking | shown / collapsed / hidden |
-| Timestamps | off / relative / absolute |
+| Syntax highlighting | [on](clip:syntax-on) / [off](clip:syntax-off) |
+| Tool output | [collapsed](clip:tool-output-collapsed) / [preview](clip:tool-output-preview) / [full](clip:tool-output-full) |
+| Thinking | [shown](clip:reasoning-shown) / [collapsed](clip:reasoning-collapsed) / [hidden](clip:reasoning-hidden) |
+| Timestamps | off / [relative](clip:timestamps-relative) / [absolute](clip:timestamps-absolute) |
 
 When Colors or Background is `auto`, the form shows what was detected, so you can check it before overriding.
 
