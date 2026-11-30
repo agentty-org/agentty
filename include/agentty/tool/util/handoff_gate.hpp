@@ -51,6 +51,7 @@
 #include <vector>
 
 #include "agentty/domain/sandbox_provenance.hpp"
+#include "agentty/domain/sandbox_config.hpp"   // Config: the git switches
 
 namespace agentty::tools::util::handoff {
 
@@ -77,9 +78,22 @@ struct Verdict {
 [[nodiscard]] Verdict check(std::string_view path, std::string_view tool);
 
 // Decide using an explicit policy instead of the live config. The testable
-// seam, and the one the parity tests drive.
+// seam, and the one the parity tests drive. Git guards are taken as on.
 [[nodiscard]] Verdict check_with(std::string_view path, std::string_view tool,
                                  sandbox_cfg::HandoffPolicy policy);
+
+// The same, against a whole config: `handoff` decides trusted files, the
+// git_* switches decide git paths.
+[[nodiscard]] Verdict check_with(std::string_view path, std::string_view tool,
+                                 const sandbox_cfg::Config& cfg);
+
+// A shell command line against the guarded git commands (Config::git_guarded),
+// before it runs. Refused (and recorded to the feed) when any entry matches;
+// sandbox_cfg::git_command_matches says what a match is. Off under
+// --sandbox off, like check().
+[[nodiscard]] Verdict check_git_command(std::string_view command_line, std::string_view tool);
+[[nodiscard]] Verdict check_git_command_with(std::string_view command_line, std::string_view tool,
+                                             const sandbox_cfg::Config& cfg);
 
 // Is `path` inside agentty's own per-user config (util::trust_roots():
 // ~/.agentty, the approval and credential stores wherever they were moved,
@@ -217,5 +231,25 @@ struct TrustedSnapshot {
 // already on disk, so refusing would be theatre; the honest outcome is a loud,
 // attributable event. `tool` names the caller for the message.
 std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool);
+
+// The same, also listing in `undoable` each file this call CREATED inside an
+// existing git dir (a hook, commondir, config.worktree, info/attributes):
+// what the user's Undo may delete. A new repository is never listed; a
+// modified or deleted file is not either, as there is no old copy to restore.
+std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool,
+                           std::vector<std::string>& undoable);
+
+// Is `path` a file inside a git dir (any depth of .git/modules/<n>, or a bare
+// repo), so Undo may act on it? Pure path shape, plus the bare-repo probe.
+[[nodiscard]] bool in_git_dir(std::string_view path);
+
+// The git review card's Undo: delete each of `paths` that is still a regular
+// file (not a link) whose resolved path is inside a git dir. A process left
+// running could have swapped a dir for a link since the review.
+struct GitUndo {
+    std::vector<std::string> removed;   // gone, or already absent
+    std::vector<std::string> failed;    // refused or could not be deleted
+};
+[[nodiscard]] GitUndo undo_git_files(std::vector<std::string> paths);
 
 }  // namespace agentty::tools::util::handoff

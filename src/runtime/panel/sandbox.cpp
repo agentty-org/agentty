@@ -185,6 +185,12 @@ EngineStatus engine_status(const sandbox_cfg::Config& cfg, const HostFacts& fact
                                         : EngineStatus::AppliesOnRestart;
 }
 
+bool restart_pending(const sandbox_cfg::Config& rows, const sandbox_cfg::Config& running) {
+    auto a = rows, b = running;
+    a.configured = b.configured = false;
+    return !(a == b);
+}
+
 std::string restart_outcome(const sandbox_cfg::Config& cfg,
                             const HostFacts& facts,
                             const Preview& preview) {
@@ -555,15 +561,47 @@ form::Form build_sandbox_form(const sandbox_cfg::Config& cfg,
     // process; this one governs what the agent may hand to the host to run
     // later -- the escape class in Pillar's July 2026 series, where the agent
     // never broke out and did not need to.
-    form.fields.push_back(header("Trust handoff"));
+    form.fields.push_back(header("Host Handoff"));
     form.fields.push_back(choice(
-        kSbHandoff, "Agent writes host-executed files",
-        "hooks, .vscode tasks, git config, venv interpreters. the sandbox "
-        "cannot see this \xe2\x80\x94 the file runs later, outside it.",
+        kSbHandoff, "Trusted files",
+        "editor tasks, agent hooks, venv interpreters, shell init. the sandbox "
+        "cannot see this \xe2\x80\x94 the file runs later, outside it. git is below.",
         {"refuse", "warn", "allow"}, static_cast<int>(cfg.handoff),
         {"the write fails with a message telling the agent what to do instead",
-         "the write happens and is recorded in the feed below",
-         "no gate \xc2\xb7 the shape every escape in Pillar's 2026 series used"}));
+         "allowed like allow \xc2\xb7 every write refuse would block is recorded in the feed below",
+         "no gate \xc2\xb7 every write still lands in the feed below"}));
+
+    // Git, decided by these rows alone whatever Trusted files says: git runs
+    // what its repository names, so each guard is its own on/off.
+    form.fields.push_back(toggle(
+        kSbGitHooks, "Git hooks read-only",
+        ".git/hooks, submodule hooks and core.hooksPath (.husky)",
+        cfg.git_hooks_ro,
+        "on: a hook cannot be added or changed \xc2\xb7 git runs hooks on commit and checkout",
+        "off: the agent may write hooks your next commit runs, outside the sandbox"));
+    form.fields.push_back(toggle(
+        kSbGitConfig, "Git config read-only",
+        "config, config.worktree, info/attributes and the programs they name",
+        cfg.git_config_ro,
+        "on: fsmonitor, filters, sshCommand and credential helpers cannot be set",
+        "off: the agent may point git at a program it runs on your next git command"));
+    form.fields.push_back(toggle(
+        kSbGitPinDirs, "Pin git dirs",
+        "each .git is a mount point, so `mv .git` cannot carry the guards above off",
+        cfg.git_pin_dirs,
+        "on: renaming or moving a git dir fails",
+        "off: a git dir can be moved out from under its read-only parts"));
+    form.fields.push_back(toggle(
+        kSbGitRepos, "Report new repositories",
+        "a git dir created during a command, with a live hook or config targets",
+        cfg.git_report_repos,
+        "on: recorded in the feed below \xc2\xb7 it is unguarded until the next command",
+        "off: a repository a command creates goes unreported"));
+    form.fields.push_back(
+        list_row(kSbGitGuarded, "Guarded git commands",
+                 "refused before they run \xc2\xb7 exact words, git's own options skipped "
+                 "\xc2\xb7 a guard on intent, the switches above are the wall",
+                 cfg.git_guarded.size(), "command"));
 
     // Built by hand, not by form::Builder, so apply the same start rule
     // build() does: the cursor begins on a real row, never a header.
@@ -646,6 +684,11 @@ sandbox_cfg::Config read_sandbox_form(const form::Form& f,
     cfg.close_inherited_fds = toggle_of(kSbCloseFds, base.close_inherited_fds);
     cfg.handoff = static_cast<sandbox_cfg::HandoffPolicy>(
         choice_of(kSbHandoff, static_cast<int>(base.handoff)));
+    cfg.git_hooks_ro     = toggle_of(kSbGitHooks, base.git_hooks_ro);
+    cfg.git_config_ro    = toggle_of(kSbGitConfig, base.git_config_ro);
+    cfg.git_pin_dirs     = toggle_of(kSbGitPinDirs, base.git_pin_dirs);
+    cfg.git_report_repos = toggle_of(kSbGitRepos, base.git_report_repos);
+    cfg.git_guarded      = base.git_guarded;   // a list row: the editor writes it
 
     // The POSTURE row is deliberately NOT read back here.
     //
@@ -731,6 +774,8 @@ form::Field list_entry_number(std::string_view id, std::string label,
     return text_field(id, std::move(label), std::move(help), {});
 }
 
+using sandbox_cfg::normalize_git_rule;
+
 // A portable env var name, `[A-Za-z_][A-Za-z0-9_]*`, optionally ending in
 // ONE parenthesised alphanumeric group: Windows names a few of its own that
 // way (PROGRAMFILES(X86), COMMONPROGRAMFILES(ARM)). `FOO()`, `A)(B` and
@@ -794,6 +839,12 @@ void renumber_sandbox_list(SandboxListPane& p) {
             } else if (p.kind == SandboxListPane::ListKind::Name) {
                 if (!is_env_name(v))
                     bad = "not a variable name \xc2\xb7 dropped on close";
+            } else if (p.kind == SandboxListPane::ListKind::Git) {
+                const auto n = normalize_git_rule(v);
+                if (n.empty())
+                    bad = "needs `git` and a subcommand \xc2\xb7 dropped on close";
+                else if (n != v)
+                    hint = "saved as " + n;
             }
         }
         if (f.error != bad) f.error = std::move(bad);
@@ -819,6 +870,8 @@ form::Field list_add_row(std::string_view id, SandboxListPane::ListKind kind) {
             return list_entry_text(id, "+", "type a host \xc2\xb7 github.com or *.github.com");
         case SandboxListPane::ListKind::Name:
             return list_entry_text(id, "+", "type a variable name \xc2\xb7 MKLROOT");
+        case SandboxListPane::ListKind::Git:
+            return list_entry_text(id, "+", "type a git command \xc2\xb7 git remote add");
         case SandboxListPane::ListKind::Path:
         default:
             return list_entry_text(id, "+", "type a path");
@@ -898,6 +951,8 @@ std::vector<std::string> read_sandbox_list(const SandboxListPane& p) {
             if (!ne.value.empty()) out.push_back(std::move(ne.value));
         } else if (p.kind == SandboxListPane::ListKind::Name) {
             if (is_env_name(v)) out.push_back(std::move(v));
+        } else if (p.kind == SandboxListPane::ListKind::Git) {
+            if (auto n = normalize_git_rule(v); !n.empty()) out.push_back(std::move(n));
         } else {
             out.push_back(std::move(v));
         }

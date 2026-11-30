@@ -79,15 +79,20 @@ enum class TrustKind : std::uint8_t {
     EditorTask,     // .vscode/tasks.json, launch.json -- host runs these
     GitConfig,      // .git/config, hooks/, fsmonitor -- git runs these
     Interpreter,    // venv/bin/python, node_modules/.bin -- discovery runs these
-    ShellInit,      // .envrc, .bashrc, activate scripts
-    BuildScript,    // Makefile, package.json scripts, build.rs
+    ShellInit,      // .envrc, .bashrc, venv activate scripts
     DaemonSocket,   // docker.sock and friends -- a second execution env
     SessionStart,   // autostart, systemd user units, WM config -- run at login
     // Appended, never inserted: the values are compared, not persisted, but
     // there is no reason to renumber the ones above.
     AgentConfig,    // .mcp.json, .codex/, .gemini/ -- another agent runs these
     OwnConfig,      // agentty's own settings, approvals and credentials
+    GitHook,        // .git/hooks/*, core.hooksPath -- git runs these on commit, checkout, ...
 };
+
+// Git paths are governed by the git switches, never by HandoffPolicy.
+[[nodiscard]] constexpr bool is_git_kind(TrustKind k) noexcept {
+    return k == TrustKind::GitConfig || k == TrustKind::GitHook;
+}
 
 [[nodiscard]] constexpr std::string_view explain(TrustKind k) noexcept {
     switch (k) {
@@ -101,8 +106,6 @@ enum class TrustKind : std::uint8_t {
             return "an interpreter or entry point -- tool discovery executes these";
         case TrustKind::ShellInit:
             return "shell init -- runs on your next shell in this directory";
-        case TrustKind::BuildScript:
-            return "a build script -- runs on the next build";
         case TrustKind::DaemonSocket:
             return "a privileged daemon -- it can act outside the sandbox entirely";
         case TrustKind::SessionStart:
@@ -112,9 +115,29 @@ enum class TrustKind : std::uint8_t {
         case TrustKind::OwnConfig:
             return "agentty's own config -- it decides what agentty trusts and how this "
                    "sandbox is built";
+        case TrustKind::GitHook:
+            return "a git hook -- git runs it on your next commit, checkout or push";
     }
     return "";
 }
+
+// Which git kind a path inside a git dir is: hooks/ (any depth below it) is
+// GitHook, anything else GitConfig. Only meaningful for a path that already
+// matched a git shape.
+[[nodiscard]] TrustKind git_kind_of(std::string_view path);
+
+// Does the shell command line run the guarded `rule` (e.g. "git config",
+// "git remote add")? Exact tokens: at command position (start, or after
+// ; & | && || ( or a newline), `git` (or a path ending in /git), then git's
+// own global options (-C dir, -c k=v, --git-dir=..., ...), then the rule's
+// remaining words in order. A guard on intent, not a wall: `sh -c "$x"`
+// or an alias gets past it, and the read-only binds are the protection.
+[[nodiscard]] bool git_command_matches(std::string_view command_line, std::string_view rule);
+
+// A guarded git command, normalised: single spaces, starting with `git` and at
+// least one more word. Empty when it is not one. Quotes and shell operators are
+// refused, because the matcher compares plain words.
+[[nodiscard]] std::string normalize_git_rule(std::string_view v);
 
 // An agent-authored write to something the host trusts. The thing worth
 // interrupting a user for.

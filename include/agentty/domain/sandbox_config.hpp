@@ -539,6 +539,18 @@ struct Config {
     // handoff is the shape of a known escape class, so the answer starts at no.
     HandoffPolicy handoff = HandoffPolicy::Refuse;
 
+    // -- Git (Host handoff) --
+    //
+    // Git runs programs its repository names (hooks, fsmonitor, filters), so
+    // these decide git on their own; `handoff` never applies to a git path.
+    bool git_hooks_ro = true;      // .git/hooks, submodule hooks, core.hooksPath
+    bool git_config_ro = true;     // config, config.worktree, info/attributes, their targets
+    bool git_pin_dirs = true;      // each git dir a mount point: `mv .git` fails
+    bool git_report_repos = true;  // report a repository created during a command
+    // Commands refused before they run, matched token by token at command
+    // position (see git_command_matches). Defaults to Balanced's standard.
+    std::vector<std::string> git_guarded{"git config"};
+
     // Defaulted equality, so the Sandbox pane can ask "is the saved policy
     // different from the one actually enforcing?" and answer honestly.
     //

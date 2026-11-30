@@ -50,6 +50,11 @@ struct Case {
 
 const std::vector<Case>& cases() {
     static const std::vector<Case> v = {
+        {pn::Kind::GitReview, "git review card",
+         [](Model& m) {
+             m.d.pending_git_review = Model::Domain::PendingGitReview{
+                 {ToolCallId{"s"}}, "echo x > .git/commondir", {"/r/.git/commondir"}};
+         }},
         {pn::Kind::Question, "question picker",
          [](Model& m) {
              m.d.pending_question = Model::Domain::PendingQuestion{

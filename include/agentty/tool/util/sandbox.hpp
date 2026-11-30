@@ -265,6 +265,29 @@ struct DegradedWall {
     std::size_t max_bytes,
     std::chrono::seconds timeout);
 
+// agentty's OWN git calls (file signals, checkpoints): `git <args>` over the
+// repo at `repo_root`. A repository's config can name programs git runs
+// (core.fsmonitor, filters, diff drivers), so these never run unconfined
+// while a sandbox exists: confined with `repo_root` standing in for the
+// workspace, so a repo above the workspace stays writable and its hooks and
+// config stay read-only. No denial note and no blocked-feed records: the
+// output is parsed, and a refusal here is agentty's, not the agent's.
+// Without a sandbox, runs on the host with every program-naming key agentty
+// can override turned off. `env` adds variables (GIT_INDEX_FILE).
+// `sandbox_root`, when set, is the sandbox's workspace instead of `repo_root`:
+// git runs in `repo_root` (a subdirectory, so its output is relative to it)
+// while the sandbox covers the whole repo, .git included.
+// `trusted`, when it walked `sandbox_root`, is reused instead of a fresh walk,
+// so several calls in a row cost one walk.
+[[nodiscard]] SubprocessResult run_git_confined(
+    const std::string& repo_root,
+    const std::vector<std::string>& args,
+    std::size_t max_bytes,
+    std::chrono::seconds timeout,
+    const std::vector<std::pair<std::string, std::string>>& env = {},
+    const std::string& sandbox_root = {},
+    const handoff::TrustedSnapshot* trusted = nullptr);
+
 // Escape a path for safe interpolation into the macOS sandbox-exec (SBPL)
 // profile string. Exposed for testing the injection-hardening: `\` and `"`
 // are backslash-escaped; a path containing a control character (which SBPL
@@ -308,10 +331,12 @@ struct DegradedWall {
 // compiled posture when claybin is the backend -- same read/write paths,
 // masks and extra roots as spawn_shell -- and the legacy fixed profile when
 // sandbox-exec is. Error (never the bare argv) when no profile can be made:
-// the caller must fail closed.
+// the caller must fail closed. `workspace` overrides workspace_root() for the
+// posture (agentty's own git over a repo above the workspace).
 [[nodiscard]] std::expected<std::vector<std::string>, std::string>
 wrap_argv_for_exec(const std::vector<std::string>& argv, std::string_view cwd,
-                   const std::vector<std::string>& extra_roots = {});
+                   const std::vector<std::string>& extra_roots = {},
+                   std::string_view workspace = {});
 #endif
 
 // Testing hook: the REAL claybin posture this process would build from the

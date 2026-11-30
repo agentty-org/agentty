@@ -281,6 +281,7 @@ set(AGENTTY_RUNTIME_NOMAIN_SOURCES
     src/runtime/view/thread/turn/agent_timeline/tool_body_preview.cpp
     src/runtime/view/thread/turn/agent_timeline/agent_timeline.cpp
     src/runtime/view/thread/turn/permission.cpp
+    src/runtime/view/thread/turn/git_review.cpp
     src/runtime/view/thread/turn/question.cpp
     src/runtime/view/thread/turn/turn.cpp
     src/runtime/view/thread/welcome_screen.cpp

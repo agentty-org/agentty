@@ -194,16 +194,76 @@ agentty refuses those writes by default and tells the model to write the content
 
 The files it guards:
 
-- **Editor and agent config:** `.vscode`, `.idea`, `.cursor`, `.claude`, `.agentty`, `.codex`, `.gemini`, `hooks.json`
-- **git:** `.git/config`, `.git/hooks`, `.git/info/attributes`, and what `.git/config` points at inside your project: the `core.hooksPath` folder (`.husky`, `.githooks`), and the scripts named by `core.fsmonitor`, `core.sshCommand`, `filter.*`, `diff.*.textconv` and `credential.helper`
-- **Shell start-up:** `.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.zshenv`, `.xprofile`, `.xinitrc`, `.envrc`, `.config/fish`, `.config/environment.d`, virtualenv `activate`
+- **Editor and agent config:** `.vscode`, `.idea`, `.cursor`, `.claude`, `.agentty`, `.codex`, `.gemini`
+- **git:** `.git/config`, `.git/hooks`, `.git/info/attributes`, and what `.git/config` points at inside your project. These follow their own rows, not this one: see [Git](#git) below.
+- **Shell start-up:** `.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.zshenv`, `.xprofile`, `.xinitrc`, `.envrc`, `.config/fish`, `.config/environment.d`, a virtualenv's `bin/activate`
 - **Login session:** `.config/autostart`, `.config/systemd`, and window-manager config (Hyprland, Sway, i3, Plasma)
-- **Executables found on `PATH`:** `.local/bin`, `node_modules/.bin`, virtualenv interpreters
-- **Build scripts:** `Makefile`, `package.json`, `build.rs`, and similar
+- **Executables found on `PATH`:** `.local/bin`, `node_modules/.bin`, virtualenv interpreters (`.venv`, `venv/bin`)
+
+Build scripts (`Makefile`, `package.json`, `build.rs`) are not on the list: editing them is ordinary work, and the build they drive runs inside the sandbox.
 
 Where it can, the sandbox also mounts the existing ones read-only, so the write fails with `EROFS`. Where it can't (a host without user namespaces), the write is still detected and reported.
 
-git's own state (`HEAD`, `index`, `packed-refs`, the commit message) stays writable, so `commit`, `add`, `checkout`, `rebase` and `stash` work under every preset. What doesn't work is changing the config itself: `git config` and `git remote add` fail, on purpose.
+Shell writes to these files are recorded in the feed under every setting, `allow` included. Adding a path under **Also writable** doesn't lift `refuse` for it; set Trusted files to `warn` or `allow` instead.
+
+## Git
+
+git runs programs its repository names: hooks on commit and checkout, `core.fsmonitor` on almost every command, clean and smudge filters, diff drivers, `core.sshCommand` and credential helpers. They run outside the sandbox, the next time **you** run git. So git has its own rows under **Host Handoff**, and Trusted files never decides a git path.
+
+### The four switches
+
+All four are on in every posture.
+
+| Row | What it covers |
+| --- | --- |
+| **Git hooks read-only** | `.git/hooks`, each submodule's hooks, and the `core.hooksPath` folder (`.husky`, `.githooks`) |
+| **Git config read-only** | `config`, `config.worktree` and `info/attributes` in every git dir, and the scripts inside your project that the config names |
+| **Pin git dirs** | each git dir stays where it is, so `mv .git` fails and can't carry the config away from its read-only parts. Under `hardened` and `airgapped`, a nested repository's folder is pinned too |
+| **Report new repositories** | a git dir created during a command, with a live hook or a config that names a program, is recorded in the feed. It has no protection until the next command, when the rows above cover it |
+
+With a switch on, the file tools refuse the write and tell the model to put the content somewhere inert and ask you, and a shell write fails with `EROFS`. With it off, the write lands and is still recorded in the feed. **Also writable** doesn't lift a switch; turn the switch off.
+
+The same rules cover submodules (`.git/modules/<name>`), linked worktrees, and bare repositories under any name: a folder with `HEAD`, `objects` and `refs` is a git dir to git, whatever it is called.
+
+git's own state (`HEAD`, `index`, refs, `packed-refs`, the commit message) stays writable, so `commit`, `add`, `checkout`, `rebase` and `stash` work under every posture.
+
+### Guarded git commands
+
+The last row lists commands that are refused before they run:
+
+| Posture | Guarded by default |
+| --- | --- |
+| `permissive`, `balanced` | `git config` |
+| `hardened`, `airgapped` | `git config`, `git lfs install`, `git submodule`, `git clone --recurse-submodules`, `git init --template`, `git clone --template`, `git remote add`, `git remote set-url` |
+
+- **Matched as words, where a command starts.** `git config` matches `git -C sub config user.name x` and `sudo env git config ...`, but not `echo git config`. git's own options (`-C`, `-c`, `--git-dir`) are skipped. An option in an entry, like `--recurse-submodules`, matches anywhere in the command.
+- **The `git_*` tools are checked too,** as the command they amount to: `git_branch` with `action: create` is `git branch create`.
+- **Entries** start with `git` and a subcommand. Quotes and shell operators are refused.
+- **Your additions** stay when you switch postures and never turn the pane `custom`. Removing a standard entry does.
+
+This is a guard on intent, not a wall: an alias or `sh -c "$cmd"` gets past it. The read-only switches are what stop the write.
+
+### The git review card
+
+When a shell command creates a file inside an existing git dir (a new hook, or a `commondir` that points git at another repository), agentty holds the result before the model sees it and asks you:
+
+- [[y]] keeps the files, and the result goes to the model.
+- [[n]] or [[Esc]] deletes the files the command created, and tells the model the operation is prohibited and was undone.
+
+Nothing else runs while the card is up. Quitting answers it as Undo. Switching threads or cancelling the turn drops the card and leaves the files; the feed still has them. The card appears under every Trusted files setting.
+
+Undo deletes only regular files still inside a git dir. A symlink, or a path that now resolves somewhere else, is left in place and named in the report. Some changes are only reported, not offered on the card:
+
+- a git file the command **modified or deleted**: there is no copy to restore
+- a **new repository** (`git init` or `git clone` in a subfolder): that is ordinary work
+
+Only the interactive session shows the card. In `task` subagents, `agentty run` and `mcp serve`, these writes are recorded in the feed, and the read-only switches still apply.
+
+### agentty's own git
+
+agentty runs git itself: `status` and `log` for the `@` picker, and checkpoints before each turn. These run inside the sandbox too, over the whole repository even when you started agentty in a subfolder, so a planted config can't use agentty to run a program on your machine. With the sandbox off, agentty switches off what git lets it switch off for one command: fsmonitor, hooks, filter drivers, signature checks and external diff. That narrows what runs; it isn't a wall.
+
+Restoring a checkpoint can't bring back a file that is read-only in the sandbox and has changed since, such as a hook in `.husky/`, or `.vscode/tasks.json` under `refuse`.
 
 ## What it doesn't stop
 

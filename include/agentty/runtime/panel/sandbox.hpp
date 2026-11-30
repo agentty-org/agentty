@@ -94,6 +94,12 @@ inline constexpr std::string_view kSbMaskDepth   = "mask_scan_depth";
 // The row that defends the escape class nobody else defends. See
 // domain/sandbox_provenance.hpp for why it is its own control.
 inline constexpr std::string_view kSbHandoff     = "handoff";
+// Host Handoff's git rows: one switch per guard, and the guarded commands.
+inline constexpr std::string_view kSbGitHooks    = "git_hooks_ro";
+inline constexpr std::string_view kSbGitConfig   = "git_config_ro";
+inline constexpr std::string_view kSbGitPinDirs  = "git_pin_dirs";
+inline constexpr std::string_view kSbGitRepos    = "git_report_repos";
+inline constexpr std::string_view kSbGitGuarded  = "git_guarded";
 
 // ── The live wall report ────────────────────────────────────────────────
 //
@@ -256,7 +262,9 @@ struct SandboxListPane {
     //         the proxy uses (netproxy::normalize_host_entry), so what the
     //         editor accepts is exactly what is enforced
     //   Name  an environment variable name, letters, digits and _ only
-    enum class ListKind : std::uint8_t { Path, Port, Host, Name };
+    //   Git   a git command, `git` then its words; whitespace collapsed so two
+    //         spellings of one command are one entry
+    enum class ListKind : std::uint8_t { Path, Port, Host, Name, Git };
     ListKind kind = ListKind::Path;
     [[nodiscard]] bool numeric() const noexcept { return kind == ListKind::Port; }
 
@@ -386,8 +394,9 @@ struct SandboxPane {
     // from fields that only approximate it.
     HostFacts facts;
 
-    // A save has landed on disk but the LIVE boundary is still the one this
-    // process started with. Drives the "applies on restart" footer.
+    // The rows describe a boundary other than the one this process is running.
+    // Derived on every reprice (restart_pending()), not latched on save, so it
+    // clears when the rows are put back to the session's settings.
     //
     // Needed because this pane's save is the one place in agentty where
     // saving does not take effect: the sandbox policy is sealed at startup
@@ -396,7 +405,7 @@ struct SandboxPane {
     // wall that is not up until they relaunch -- which is the exact class of
     // lie this pane exists to prevent, just pointed at the future instead of
     // the present.
-    bool saved_pending_restart = false;
+    bool restart_pending = false;
 };
 
 // (visual_parts for this pane lives in panel/visual_parts.hpp, alongside
@@ -450,6 +459,12 @@ enum class EngineStatus : std::uint8_t {
 [[nodiscard]] std::string restart_outcome(const sandbox_cfg::Config& cfg,
                                           const HostFacts& facts,
                                           const Preview& preview);
+
+// Do the rows ask for a boundary other than `running`, the sealed one? The
+// `configured` flag is bookkeeping, not boundary, so it is ignored: a session
+// on the shipped default and rows that spell out the same values are equal.
+[[nodiscard]] bool restart_pending(const sandbox_cfg::Config& rows,
+                                   const sandbox_cfg::Config& running);
 
 // One line describing what is ACTUALLY confining commands right now, derived
 // only from `facts` -- it cannot see the selection, so it cannot be talked

@@ -18,6 +18,9 @@
 #include <maya/runtime.hpp>
 
 #include "agentty/tool/util/fs_helpers.hpp"
+#include "agentty/tool/util/handoff_gate.hpp"   // TrustedSnapshot: one walk for both git calls
+#include "agentty/tool/util/sandbox.hpp"   // run_git_confined: status runs the repo's fsmonitor
+#include "agentty/workspace/checkpoint.hpp"   // git_toplevel: the sandbox covers the whole repo
 #include "agentty/tool/util/subprocess.hpp"
 
 #if MAYA_OS_LINUX
@@ -311,15 +314,23 @@ maya::snapshot<GitTags>& git_status_map() { static maya::snapshot<GitTags> m; re
 void build_git_signals() {
     const auto root = tools::util::project_root();
     if (root.empty()) return;
+    // The sandbox covers the whole repo: project_root() may be a subdirectory
+    // (launched in build/), and a sandbox rooted there cannot see the .git
+    // above it. git still runs in `root`, so paths stay relative to it.
+    const std::string box = workspace::git_toplevel();
+    // One walk of the sandbox root for both calls below, not one each.
+    tools::util::handoff::TrustedSnapshot walked;
+    if (tools::util::sandbox::is_active())
+        walked = tools::util::handoff::snapshot_trusted(box.empty() ? root.string() : box);
     std::unordered_map<std::string, GitTag> tags;
 
     // 1. Working-tree status. NEWLINE-separated (NOT -z: the subprocess
     //    scrubber eats NUL bytes), quotePath off so unicode paths survive.
     //    Porcelain v1 XY columns: X=index, Y=worktree.
-    auto st = tools::util::run_argv_s(
-        {"git", "-C", root.string(), "-c", "core.quotePath=false",
-         "status", "--porcelain", "--untracked-files=all"},
-        512 * 1024, std::chrono::seconds{8});
+    auto st = tools::util::sandbox::run_git_confined(
+        root.string(), {"-c", "core.quotePath=false",
+                        "status", "--porcelain", "--untracked-files=all"},
+        512 * 1024, std::chrono::seconds{8}, {}, box, &walked);
     if (st.started && st.exit_code == 0) {
         std::istringstream in(st.output);
         std::string line;
@@ -341,10 +352,10 @@ void build_git_signals() {
     // 2. Recent-commit touch history: files changed in the last ~20 commits
     //    are part of the current line of work even when clean now. Weaker
     //    than a live dirty status — only tag files not already flagged.
-    auto touched = tools::util::run_argv_s(
-        {"git", "-C", root.string(), "-c", "core.quotePath=false",
-         "log", "--name-only", "--pretty=format:", "-n", "20"},
-        1024 * 1024, std::chrono::seconds{8});
+    auto touched = tools::util::sandbox::run_git_confined(
+        root.string(), {"-c", "core.quotePath=false",
+                        "log", "--name-only", "--pretty=format:", "-n", "20"},
+        1024 * 1024, std::chrono::seconds{8}, {}, box, &walked);
     if (touched.started && touched.exit_code == 0) {
         std::istringstream in(touched.output);
         std::string line;

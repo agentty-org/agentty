@@ -265,6 +265,10 @@ struct LoopBreak {
 // (AcpPermissionAsk). `option_id` empty = cancel. Off the UI thread.
 [[nodiscard]] Cmd answer_acp_permission(std::string ask_id, std::string option_id);
 
+// The git review card's Undo: delete exactly `paths` (files a shell call
+// created inside a git dir) off the UI thread; dispatches GitReviewUndone.
+[[nodiscard]] Cmd undo_git_review(ToolCallId id, std::vector<std::string> paths);
+
 // Write a discovered ACP agent to acp-agents.json; dispatches AcpAgentAdded.
 [[nodiscard]] Cmd add_acp_agent(::agentty::provider::AcpAgentSpec spec, std::string label);
 

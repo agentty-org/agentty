@@ -100,9 +100,38 @@ void remember(const sandbox_cfg::TrustHandoff& h) {
 }  // namespace
 
 namespace {
-// Is `path` a file the nearest repo's git config makes git run? Defined
-// beside the config parser below.
-[[nodiscard]] bool is_git_config_target(const fs::path& path);
+// Is `path` a file the nearest repo's git config makes git run, and as what
+// (a core.hooksPath hook, or another named program)? Defined beside the
+// config parser below.
+[[nodiscard]] std::optional<sandbox_cfg::TrustKind> git_config_target_kind(const fs::path& path);
+
+// Is `path` inside a git dir that is not named .git (a bare repo under any
+// name: HEAD, objects/, refs/), and if so what part? hooks/ is GitHook;
+// config, config.worktree and info/attributes are GitConfig; the rest is state.
+[[nodiscard]] std::optional<sandbox_cfg::TrustKind> bare_git_kind(const fs::path& path) {
+    std::error_code ec;
+    fs::path p = fs::weakly_canonical(path, ec);
+    if (ec) p = path;
+    std::vector<fs::path> below;   // components between the candidate dir and the file
+    fs::path d = p.parent_path();
+    below.push_back(p.filename());
+    for (int up = 0; up < 6 && !d.empty() && d != d.root_path(); ++up) {
+        std::error_code e1, e2, e3;
+        if (d.filename() != ".git" && fs::is_regular_file(d / "HEAD", e1)
+            && fs::is_directory(d / "objects", e2) && fs::is_directory(d / "refs", e3)) {
+            const auto& first = below.back();
+            if (first == "hooks") return sandbox_cfg::TrustKind::GitHook;
+            if (below.size() == 1 && (first == "config" || first == "config.worktree"))
+                return sandbox_cfg::TrustKind::GitConfig;
+            if (below.size() == 2 && first == "info" && below.front() == "attributes")
+                return sandbox_cfg::TrustKind::GitConfig;
+            return std::nullopt;
+        }
+        below.push_back(d.filename());
+        d = d.parent_path();
+    }
+    return std::nullopt;
+}
 
 [[nodiscard]] bool within(const fs::path& p, const fs::path& root) {
     if (p == root) return true;
@@ -175,6 +204,15 @@ Verdict check_own_removal(std::string_view path, std::string_view tool) {
 
 Verdict check_with(std::string_view path, std::string_view tool,
                    sandbox_cfg::HandoffPolicy policy) {
+    sandbox_cfg::Config cfg;
+    cfg.handoff = policy;
+    return check_with(path, tool, cfg);
+}
+
+Verdict check_with(std::string_view path, std::string_view tool,
+                   const sandbox_cfg::Config& cfg) {
+    const auto policy = cfg.handoff;
+
     // Before the handoff policy, and not subject to it: see is_own_config.
     if (is_own_config(path)) return refuse_own(path, tool);
 
@@ -220,12 +258,16 @@ Verdict check_with(std::string_view path, std::string_view tool,
 
     // Not a trusted SHAPE, but maybe a target: core.hooksPath (.husky) and the
     // scripts git config names have ordinary names. Costs a walk up to the
-    // nearest repo and its config, so it runs only after the cheap checks and
-    // never under Allow, which records nothing.
-    if (!trusted && policy != sandbox_cfg::HandoffPolicy::Allow
-        && is_git_config_target(fs::path{path})) {
-        trusted = true;
-        kind = sandbox_cfg::TrustKind::GitConfig;
+    // nearest repo and its config, so it runs only after the cheap checks,
+    // and only while a git guard that would act on it is on.
+    if (!trusted && (cfg.git_hooks_ro || cfg.git_config_ro)) {
+        if (const auto k = git_config_target_kind(fs::path{path})) {
+            trusted = true;
+            kind = *k;
+        } else if (const auto b = bare_git_kind(fs::path{path})) {
+            trusted = true;
+            kind = *b;
+        }
     }
 
     if (!trusted) {
@@ -251,6 +293,22 @@ Verdict check_with(std::string_view path, std::string_view tool,
     remember(h);
 
     const auto why = sandbox_cfg::explain(kind);
+
+    // Git is decided by its own switches, never by the handoff policy: a guard
+    // on refuses, a guard off lets the write land (still recorded above).
+    if (sandbox_cfg::is_git_kind(kind)) {
+        const bool guarded = kind == sandbox_cfg::TrustKind::GitHook ? cfg.git_hooks_ro
+                                                                     : cfg.git_config_ro;
+        AGT_LOG(Tool, Info, "sandbox.handoff", "{} {} ({}) git guard={}",
+                guarded ? "REFUSED" : "allowed", logx::body(std::string{path}), why,
+                guarded ? "on" : "off");
+        if (!guarded) return v;
+        v.allowed = false;
+        v.reason = "refused: " + std::string{why} + ". Git runs this outside the "
+            "sandbox. Write the content somewhere inert and ask the user to wire "
+            "it up, or turn the git guard off under Host Handoff in the Sandbox pane.";
+        return v;
+    }
 
     // Logged at every outcome, allow included, for the same reason the broker
     // logs allows: the trail is what makes the boundary teachable. The path is
@@ -283,7 +341,7 @@ Verdict check_with(std::string_view path, std::string_view tool,
         "refused: " + std::string{why} + ". The sandbox confines this process, "
         "but a file the host later executes escapes it by being run outside. "
         "Write the content somewhere inert and ask the user to wire it up, or "
-        "change Trust handoff in the Sandbox pane.";
+        "change Trusted files under Host Handoff in the Sandbox pane.";
     return v;
 }
 
@@ -305,7 +363,36 @@ Verdict check(std::string_view path, std::string_view tool) {
 
     // Reads the SEALED config, so the policy cannot change under a running
     // turn -- the same guarantee every other wall here has.
-    return check_with(path, tool, sandbox::config_snapshot()->handoff);
+    return check_with(path, tool, *sandbox::config_snapshot());
+}
+
+Verdict check_git_command_with(std::string_view command_line, std::string_view tool,
+                               const sandbox_cfg::Config& cfg) {
+    Verdict v;
+    for (const auto& rule : cfg.git_guarded) {
+        if (!sandbox_cfg::git_command_matches(command_line, rule)) continue;
+        v.allowed = false;
+        v.is_handoff = true;
+        v.kind = sandbox_cfg::TrustKind::GitConfig;
+        sandbox_cfg::TrustHandoff h;
+        h.kind = v.kind;
+        h.write.path = rule;
+        h.write.command = std::string{tool};
+        h.write.at_ms = now_ms();
+        remember(h);
+        AGT_LOG(Tool, Info, "sandbox.handoff", "REFUSED guarded git command `{}` via {}",
+                rule, std::string{tool});
+        v.reason = "refused: `" + rule + "` is a guarded git command (Host Handoff in the "
+            "Sandbox pane). It can make git run programs outside the sandbox. Show the "
+            "user the exact command and let them run it.";
+        return v;
+    }
+    return v;
+}
+
+Verdict check_git_command(std::string_view command_line, std::string_view tool) {
+    if (sandbox::requested_mode() == sandbox::Mode::Off) return {};
+    return check_git_command_with(command_line, tool, *sandbox::config_snapshot());
 }
 
 std::vector<sandbox_cfg::TrustHandoff> handoff_feed() {
@@ -329,8 +416,7 @@ namespace {
 // is only the bulk that cannot plausibly contain a trusted path we care about
 // -- build output and dependency trees. node_modules is skipped despite
 // `node_modules/.bin` being a trusted shape: walking it costs more than the
-// detection is worth, and a .bin shim is reached through package.json, which
-// IS watched.
+// detection is worth.
 constexpr std::string_view kSkipDirs[] = {
     "node_modules", "target", "build", "dist", "out", "__pycache__",
     ".mypy_cache", ".pytest_cache", ".cache", ".next", ".gradle", ".tox",
@@ -361,10 +447,11 @@ constexpr std::string_view kSkipDirs[] = {
 // Everything a host tool actually RUNS from .git lives in one of these.
 constexpr std::string_view kGitWatch[] = {"hooks", "info"};
 
-// The files directly in a git dir that git reads as configuration. The rest
-// (HEAD, index, packed-refs, COMMIT_EDITMSG, ORIG_HEAD, ...) is state git
-// rewrites by renaming a lock file over it, which a read-only bind breaks.
-constexpr std::string_view kGitWatchFiles[] = {"config", "config.worktree"};
+// The files directly in a git dir that git reads as configuration, or that
+// redirect git to another one (commondir names the dir whose config it reads).
+// The rest (HEAD, index, packed-refs, COMMIT_EDITMSG, ORIG_HEAD, ...) is state
+// git rewrites by renaming a lock file over it, which a read-only bind breaks.
+constexpr std::string_view kGitWatchFiles[] = {"config", "config.worktree", "commondir"};
 
 // Is `p` inside a git dir, and if so is it a part we care about? `is_dir`
 // says whether p itself is a directory: a FILE directly in the git dir is
@@ -440,6 +527,10 @@ struct Listing {
     fs::file_time_type mtime{};
     std::size_t entries = 0;
     bool has_cmake_cache = false;
+    // HEAD (a file), objects/ and refs/ directly inside: git's own test for a
+    // git dir, so a bare repository under any name is one (iter.ca, "buried
+    // bare repos"). Only meaningful for a dir not named .git.
+    bool git_shaped = false;
     std::vector<Sub> dirs;
     std::vector<File> trusted;   // trusted-shaped files, git noise dropped
 };
@@ -525,18 +616,22 @@ ListingPtr list_dir(ListingWalk& walk, const fs::path& dir) {
     l->mtime = mtime;
     fs::directory_iterator it{dir, fs::directory_options::skip_permission_denied, ec};
     if (ec) return std::nullopt;
+    bool head = false, objects = false, refs = false;
     while (it != fs::directory_iterator{}) {
         const fs::directory_entry& e = *it;
         ++l->entries;
         std::error_code tec;
         if (e.is_directory(tec)) {
             const fs::path& p = e.path();
+            if (p.filename() == "objects") objects = true;
+            if (p.filename() == "refs") refs = true;
             l->dirs.push_back({p.filename().string(), e.is_symlink(tec),
                                git_noise(p, true) || agentty_noise(p),
                                is_trusted_dir(p.string())});
         } else {
             const fs::path& p = e.path();
             if (p.filename() == "CMakeCache.txt") l->has_cmake_cache = true;
+            if (p.filename() == "HEAD" && e.is_regular_file(tec)) head = true;
             std::string ps = p.string();
             sandbox_cfg::TrustKind kind{};
             if (sandbox_cfg::is_host_trusted(ps, &kind) && !git_noise(p))
@@ -549,6 +644,11 @@ ListingPtr list_dir(ListingWalk& walk, const fs::path& dir) {
             return maya::shared<Listing>::make(std::move(built));   // partial: never cached
         }
     }
+    l->git_shaped = head && objects && refs && dir.filename() != ".git";
+    // A bare repo's object store and refs are state, like .git's: never walked.
+    if (l->git_shaped)
+        for (auto& s : l->dirs)
+            if (s.name != "hooks" && s.name != "info") s.noise = true;
     auto frozen = maya::shared<Listing>::make(std::move(built));
     if (fs::file_time_type::clock::now() - mtime >= kRacyWindow)
         walk.fresh.insert_or_assign(std::move(key), frozen);
@@ -862,16 +962,17 @@ struct NearestRepo { fs::path git_dir; fs::path worktree; };
     return out;
 }
 
-bool is_git_config_target(const fs::path& path) {
+std::optional<sandbox_cfg::TrustKind> git_config_target_kind(const fs::path& path) {
+    using K = sandbox_cfg::TrustKind;
     std::error_code ec;
     const fs::path target = fs::weakly_canonical(path, ec);
-    if (ec || target.empty()) return false;
+    if (ec || target.empty()) return std::nullopt;
     const auto repo = nearest_repo(target.parent_path());
-    if (!repo) return false;
+    if (!repo) return std::nullopt;
     for (const fs::path& cfg : repo_configs(repo->git_dir)) {
         const ResolvedTargets t = resolve_git_targets(cfg, repo->git_dir, repo->worktree);
-        if (std::ranges::find(t.files, target) != t.files.end()) return true;
-        if (std::ranges::find(t.includes, target) != t.includes.end()) return true;
+        if (std::ranges::find(t.files, target) != t.files.end()) return K::GitConfig;
+        if (std::ranges::find(t.includes, target) != t.includes.end()) return K::GitConfig;
         // A hooks dir: every file in it, or only hook names when the dir is
         // ordinary source the snapshot would not pin whole either.
         const fs::path parent = target.parent_path();
@@ -882,9 +983,9 @@ bool is_git_config_target(const fs::path& path) {
              it.increment(ec))
             ++entries;
         if (entries <= kMaxPinnedDirFiles || is_git_hook_name(target.filename().string()))
-            return true;
+            return K::GitHook;
     }
-    return false;
+    return std::nullopt;
 }
 
 // Directories that are small, entirely trusted and worth guaranteeing, so the
@@ -901,11 +1002,12 @@ constexpr std::string_view kPriorityDirs[] = {
 // sub-package, and every real layout keeps these near the root.
 constexpr int kShallowDepth = 3;
 
-struct ShallowHit { fs::path path; bool link = false; };
+struct ShallowHit { fs::path path; bool link = false; bool bare = false; };
 
 // Every priority-named dir within kShallowDepth of `base`, by the walk's skip
-// rules. The snapshot and review() both find git dirs through this, so the
-// dirs one anchors and the other compares cannot drift apart.
+// rules, plus every git-shaped dir (a bare repo under any name). The snapshot
+// and review() both find git dirs through this, so the dirs one anchors and
+// the other compares cannot drift apart.
 [[nodiscard]] std::vector<ShallowHit> shallow_scan(ListingWalk& walk, const fs::path& base) {
     std::vector<ShallowHit> out;
     std::vector<std::pair<fs::path, int>> stack{{base, 0}};
@@ -917,6 +1019,10 @@ struct ShallowHit { fs::path path; bool link = false; };
         if (!lp) continue;
         const Listing* l = &**lp;
         if (depth > 0 && l->has_cmake_cache) continue;
+        if (depth > 0 && l->git_shaped) {
+            out.push_back({dir, false, true});
+            continue;
+        }
         seen += l->entries;
         for (const auto& s : l->dirs) {
             fs::path p = dir / s.name;
@@ -931,14 +1037,34 @@ struct ShallowHit { fs::path path; bool link = false; };
     return out;
 }
 
-// Every `.git` dir the shallow scan finds under `root`, sorted. review() runs
-// it again after a command that may have moved them; the listing cache is
-// keyed by mtime, and a rename bumps the parent's.
+// The submodule git dirs under one git dir: modules/<name>, and theirs in turn.
+// git runs their hooks and config like the top one's, so review() must see a
+// new one appear (a recursive clone writes them; CVE-2024-32002, -2025-48384).
+void submodule_git_dirs(const fs::path& git_dir, std::vector<std::string>& out, int depth = 0) {
+    if (depth > 4) return;
+    std::error_code ec;
+    for (fs::directory_iterator it{git_dir / "modules", fs::directory_options::skip_permission_denied, ec};
+         !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+        std::error_code e1, e2;
+        if (!it->is_directory(e1) || it->is_symlink(e2)) continue;
+        const fs::path m = it->path();
+        if (fs::is_regular_file(m / "HEAD", e1)) out.push_back(m.string());
+        submodule_git_dirs(m, out, depth + 1);
+    }
+}
+
+// Every git dir the shallow scan finds under `root` (.git, bare repos under
+// any name, and their submodule git dirs), sorted. review() runs it again
+// after a command that may have moved them; the listing cache is keyed by
+// mtime, and a rename bumps the parent's.
 [[nodiscard]] std::vector<std::string> scan_git_dirs(const fs::path& root) {
     ListingWalk walk;
     std::vector<std::string> out;
     for (const auto& h : shallow_scan(walk, root))
-        if (h.path.filename() == ".git" && !h.link) out.push_back(h.path.string());
+        if ((h.bare || h.path.filename() == ".git") && !h.link) {
+            out.push_back(h.path.string());
+            submodule_git_dirs(h.path, out);
+        }
     std::ranges::sort(out);
     return out;
 }
@@ -951,11 +1077,9 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
     snap.root = std::string{root};
     ListingWalk walk;
 
-    // Allow means "do not gate", so there is nothing to report and no reason to
-    // pay for the stats. Same early-out as check(), including --sandbox off.
+    // Runs under every policy: Allow still reports each shell write to the
+    // feed, it only stops nothing. --sandbox off turns the whole gate off.
     if (sandbox::requested_mode() == sandbox::Mode::Off) return snap;
-    const auto cfg = sandbox::config_snapshot();
-    if (cfg->handoff == sandbox_cfg::HandoffPolicy::Allow) return snap;
 
     std::error_code ec;
     fs::path base{root};
@@ -1041,6 +1165,7 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
     // Directories the priority pass walked in full. The general walk below
     // skips them, or it records their roots twice and walks .git again.
     std::unordered_set<std::string> walked;
+    std::vector<fs::path> bare_dirs;
     {
         // Find the priority directories with a SHALLOW scan (they live at or
         // near the workspace root in every real layout), then walk each fully.
@@ -1052,10 +1177,41 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
                 targets.push_back(std::move(p));
         }
         for (auto& h : shallow_scan(walk, base)) {
-            if (h.path.filename() == ".git" && !h.link) snap.git_dirs.push_back(h.path.string());
+            if ((h.bare || h.path.filename() == ".git") && !h.link) {
+                snap.git_dirs.push_back(h.path.string());
+                submodule_git_dirs(h.path, snap.git_dirs);
+            }
+            if (h.bare) bare_dirs.push_back(h.path);
             targets.push_back(std::move(h.path));
         }
         std::ranges::sort(snap.git_dirs);
+        // Every git dir's hooks/ is pinned whole, not only one holding a live
+        // hook: git init leaves only .sample files, and a new hook is the escape.
+        for (const auto& g : snap.git_dirs) {
+            if (std::ranges::find(bare_dirs, fs::path{g}) != bare_dirs.end()) continue;
+            const fs::path hooks = fs::path{g} / "hooks";
+            if (std::error_code hec; fs::is_directory(hooks, hec)
+                && !fs::is_symlink(fs::symlink_status(hooks, hec)))
+                snap.pinned_dirs.push_back(hooks.string());
+        }
+        // A bare repo's config and hooks match no shape rule (its dir is not
+        // .git), so record them by position: they are what git runs there.
+        for (const auto& b : bare_dirs) {
+            for (const char* f : {"config", "config.worktree"})
+                if (std::error_code bec; fs::is_regular_file(b / f, bec))
+                    record((b / f).string(), sandbox_cfg::TrustKind::GitConfig);
+            const fs::path hooks = b / "hooks";
+            std::error_code hec;
+            if (!fs::is_directory(hooks, hec) || fs::is_symlink(fs::symlink_status(hooks, hec)))
+                continue;
+            snap.roots.push_back(hooks.string());
+            snap.pinned_dirs.push_back(hooks.string());
+            for (fs::directory_iterator it{hooks, fs::directory_options::skip_permission_denied, hec};
+                 !hec && it != fs::directory_iterator{}; it.increment(hec))
+                if (std::error_code fec; it->is_regular_file(fec)
+                    && it->path().extension() != ".sample")
+                    record(it->path().string(), sandbox_cfg::TrustKind::GitHook);
+        }
         // Uncapped. Pruning .git/objects and friends is what keeps it cheap.
         for (const auto& t : targets) {
             std::vector<fs::path> st{t};
@@ -1129,7 +1285,8 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
             const bool main = dir.filename() == ".git";
             const bool sub = dir.parent_path().filename() == "modules"
                 && std::ranges::find(dir, fs::path{".git"}) != dir.end();
-            if (main || sub) configs.emplace_back(p, dir);
+            const bool bare = std::ranges::find(bare_dirs, dir) != bare_dirs.end();
+            if (main || sub || bare) configs.emplace_back(p, dir);
         }
         // Inside the workspace, re-rooted onto `base`. `allow_git` admits paths
         // under a git dir, which an include may legitimately be.
@@ -1174,7 +1331,7 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
                 else large_dir = true;
                 for (const auto& f : files)
                     if (whole || is_git_hook_name(f.filename().string()))
-                        record(f.string(), sandbox_cfg::TrustKind::GitConfig);
+                        record(f.string(), sandbox_cfg::TrustKind::GitHook);
             }
         }
         last_large_hook_dir().store(large_dir);
@@ -1218,15 +1375,61 @@ namespace {
 
 }  // namespace
 
+bool in_git_dir(std::string_view path) {
+    const fs::path p{path};
+    for (const auto& c : p)
+        if (c == ".git") return true;
+    return bare_git_kind(p).has_value();
+}
+
+GitUndo undo_git_files(std::vector<std::string> paths) {
+    GitUndo u;
+    for (auto& p : paths) {
+        std::error_code ec;
+        const auto st = fs::symlink_status(p, ec);
+        if (st.type() == fs::file_type::not_found) { u.removed.push_back(std::move(p)); continue; }
+        const fs::path real = ec ? fs::path{} : fs::canonical(p, ec);
+        if (ec || st.type() != fs::file_type::regular
+            || real.filename() != fs::path{p}.filename()
+            || !in_git_dir(real.string())
+            || !fs::remove(real, ec) || ec)
+            u.failed.push_back(std::move(p));
+        else
+            u.removed.push_back(std::move(p));
+    }
+    return u;
+}
+
+namespace {
+std::size_t review_impl(const TrustedSnapshot& before, std::string_view tool,
+                        std::vector<std::string>* undoable);
+}  // namespace
+
 std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool) {
+    return review_impl(before, tool, nullptr);
+}
+
+std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool,
+                           std::vector<std::string>& undoable) {
+    return review_impl(before, tool, &undoable);
+}
+
+namespace {
+std::size_t review_impl(const TrustedSnapshot& before, std::string_view tool,
+                        std::vector<std::string>* undoable) {
     if (before.empty()) return 0;
+    // A created file inside an existing git dir is what Undo may delete.
+    const auto created = [&](const std::string& p) {
+        if (undoable && in_git_dir(p) && std::ranges::find(*undoable, p) == undoable->end())
+            undoable->push_back(p);
+    };
 
     std::size_t recorded = 0;
 
     // A new git dir has no protection until the next spawn, so one that git
     // would act on is reported here. A git dir moved or deleted needs no
     // report of its own: its config is an entry, reported below as deleted.
-    if (!before.roots.empty()) {
+    if (!before.roots.empty() && sandbox::config_snapshot()->git_report_repos) {
         const auto& was = before.git_dirs;
         const auto now = scan_git_dirs(before.roots.front());
         const auto report = [&](const std::string& p, const char* what) {
@@ -1301,6 +1504,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
         h.write.created = !e.existed;
         remember(h);
         ++recorded;
+        if (!e.existed) created(e.path);
 
         AGT_LOG(General, Warn, "handoff",
                 "{} a host-trusted path outside the gate: {} ({})",
@@ -1326,16 +1530,18 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
         for (; !dec && dit != fs::directory_iterator{}; dit.increment(dec)) {
             std::error_code fec;
             if (!dit->is_regular_file(fec) || fec) continue;
+            if (dit->path().extension() == ".sample") continue;   // git never runs one
             const std::string p = dit->path().string();
             if (std::ranges::binary_search(known, p)) continue;
             sandbox_cfg::TrustHandoff h;
-            h.kind = sandbox_cfg::TrustKind::GitConfig;
+            h.kind = sandbox_cfg::TrustKind::GitHook;
             h.write.path = p;
             h.write.command = std::string{tool};
             h.write.at_ms = now_ms();
             h.write.created = true;
             remember(h);
             ++recorded;
+            created(p);
             AGT_LOG(General, Warn, "handoff",
                     "created a file in a git hook dir outside the gate: {}", p);
         }
@@ -1350,7 +1556,9 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
             std::error_code fec;
             if (dit->is_regular_file(fec) && !fec) {
                 const std::string p = dit->path().string();
-                if (!std::ranges::binary_search(known, p)) {
+                const bool pinned = std::ranges::find(before.pinned_dirs,
+                    dit->path().parent_path().string()) != before.pinned_dirs.end();
+                if (!pinned && !std::ranges::binary_search(known, p)) {
                     sandbox_cfg::TrustKind kind{};
                     if (sandbox_cfg::is_host_trusted(p, &kind) && !git_noise(dit->path())) {
                         sandbox_cfg::TrustHandoff h;
@@ -1361,6 +1569,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
                         h.write.created = true;
                         remember(h);
                         ++recorded;
+                        created(p);
 
                         AGT_LOG(General, Warn, "handoff",
                                 "created a host-trusted path outside the gate: {} ({})",
@@ -1381,5 +1590,6 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
     }
     return recorded;
 }
+}  // namespace
 
 }  // namespace agentty::tools::util::handoff

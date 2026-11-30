@@ -246,7 +246,46 @@ TEST_CASE("sandbox pane: save persists but does NOT touch the live boundary") {
     // "sandbox: active" on a host that cannot sandbox.
     const auto* o = saved.ui.panel.get<pn::Sandbox>();
     REQUIRE(o != nullptr);
-    CHECK(o->pane.saved_pending_restart);
+    CHECK(o->pane.restart_pending);
+    // Saved means saved: the footer's "unsaved" marker must be gone.
+    CHECK_FALSE(o->pane.form.dirty);
+}
+
+TEST_CASE("sandbox pane: the restart banner clears when the rows match the session again") {
+    // Derived, not latched: a save that is then undone must stop claiming a
+    // restart is needed, or the banner is noise the user learns to ignore.
+    sandbox_cfg::Config live;
+    live.configured = true;
+    live.memory_mb  = 512;
+    install(live);
+
+    Model m = opened();
+    CHECK_FALSE(pane(m).pane.restart_pending);
+
+    const int mem = row_of(pane(m).pane.form, pn::kSbMemoryMb);
+    REQUIRE(mem >= 0);
+    auto set_mem = [&](std::int64_t v) {
+        num_at(m.ui.panel.get<pn::Sandbox>()->pane.form, mem).value = v;
+        auto [next, _] = app::update(std::move(m), Msg{SandboxRefreshPreview{}});
+        m = std::move(next);
+    };
+
+    set_mem(2048);
+    CHECK(pane(m).pane.restart_pending);
+
+    set_mem(512);
+    CHECK_FALSE(pane(m).pane.restart_pending);
+}
+
+TEST_CASE("sandbox pane: a never-configured session matches explicit default rows") {
+    // `configured` is bookkeeping: the shipped default running and rows that
+    // spell the same values describe one boundary, so no restart is pending.
+    sandbox_cfg::Config shipped;
+    sandbox_cfg::Config spelled = shipped;
+    spelled.configured = true;
+    CHECK_FALSE(pn::restart_pending(spelled, shipped));
+    spelled.memory_mb += 1;
+    CHECK(pn::restart_pending(spelled, shipped));
 }
 
 TEST_CASE("sandbox config: the policy is sealed after the first install") {
@@ -800,7 +839,9 @@ TEST_CASE("sandbox pane: the posture row writes every other row") {
     REQUIRE(std::get<form::field::Choice>(
         pane(m).pane.form.fields[static_cast<std::size_t>(p)].value).index == want);
 
-    const auto out = pn::read_sandbox_form(pane(m).pane.form, cfg);
+    // On `working`, as the reducer does: a preset also writes git_guarded, a
+    // list that lives outside the form, so the stale `cfg` would read Balanced's.
+    const auto out = pn::read_sandbox_form(pane(m).pane.form, pane(m).pane.working);
     // The preset wrote the OTHER rows, which is the whole point.
     CHECK(out.syscall_mode == sandbox_cfg::SyscallMode::Strict);
     CHECK(out.memory_mb == 8192);

@@ -16,10 +16,14 @@
 #include "agentty/domain/sandbox_config.hpp"
 #include "agentty/io/persistence.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <unistd.h>
+
+#include <nlohmann/json.hpp>
 
 namespace fs = std::filesystem;
 namespace sb = agentty::sandbox_cfg;
@@ -87,6 +91,11 @@ std::string diff(const sb::Config& a, const sb::Config& b) {
     f("env_keep", a.env_keep == b.env_keep);
     f("mask_scan_depth", a.mask_scan_depth == b.mask_scan_depth);
     f("handoff", a.handoff == b.handoff);
+    f("git_hooks_ro", a.git_hooks_ro == b.git_hooks_ro);
+    f("git_config_ro", a.git_config_ro == b.git_config_ro);
+    f("git_pin_dirs", a.git_pin_dirs == b.git_pin_dirs);
+    f("git_report_repos", a.git_report_repos == b.git_report_repos);
+    f("git_guarded", a.git_guarded == b.git_guarded);
     f("configured", a.configured == b.configured);
     if (d.empty() && !(a == b)) d = " <a field this diff does not list -- add it>";
     return d;
@@ -180,4 +189,72 @@ TEST_CASE("sandbox presets: the user's own lists do not knock a preset to Custom
         CHECK(sb::detect_posture(chosen) == p);
         CHECK(sb::detect_posture(reload(chosen)) == p);
     }
+}
+
+TEST_CASE("sandbox presets: the user's own git commands carry across presets") {
+    // Extras survive a switch away and back; a preset's own entries do not
+    // follow you out of it; dropping a standard entry reads Custom.
+    // evidence: witnesses (every ordered pair of presets, one extra entry)
+    for (auto from : kPresets) {
+        for (auto to : kPresets) {
+            CAPTURE(name(from));
+            CAPTURE(name(to));
+            auto start = sb::apply_posture(sb::Config{}, from);
+            start.git_guarded.push_back("git commit");
+            REQUIRE(sb::detect_posture(start) == from);
+            const auto there = sb::apply_posture(start, to);
+            CHECK(sb::detect_posture(there) == to);
+            CHECK(std::ranges::find(there.git_guarded, std::string{"git commit"})
+                  != there.git_guarded.end());
+            const auto back = sb::apply_posture(there, from);
+            CHECK(back.git_guarded == start.git_guarded);
+        }
+    }
+    auto c = sb::apply_posture(sb::Config{}, sb::Posture::Balanced);
+    c.git_guarded = {"git commit", "git reset"};   // no `git config`
+    CHECK(sb::detect_posture(c) == sb::Posture::Custom);
+    c = sb::apply_posture(sb::Config{}, sb::Posture::Hardened);
+    c.git_hooks_ro = false;
+    CHECK(sb::detect_posture(c) == sb::Posture::Custom);
+}
+
+TEST_CASE("sandbox presets: a settings file from before the git section keeps its preset") {
+    // Hardened saved by an older agentty has no git keys; it must load as
+    // Hardened with Hardened's command list, not as Custom.
+    TmpHome home;
+    for (auto p : kPresets) {
+        CAPTURE(name(p));
+        const auto chosen = sb::apply_posture(sb::Config{}, p);
+        (void)reload(chosen);
+        const fs::path file = home.dir / "settings.json";
+        REQUIRE(fs::exists(file));
+        nlohmann::json j;
+        { std::ifstream in(file); in >> j; }
+        for (auto k : {"git_guarded", "git_hooks_ro", "git_config_ro", "git_pin_dirs",
+                       "git_report_repos"})
+            j["sandbox"].erase(k);
+        { std::ofstream out(file); out << j.dump(); }
+        const auto back = persistence::load_settings(::agentty::IoAccess::grant()).sandbox;
+        INFO("differs:" << diff(chosen, back));
+        CHECK(sb::detect_posture(back) == p);
+        CHECK(back.git_guarded == chosen.git_guarded);
+    }
+}
+
+TEST_CASE("sandbox presets: hand-edited guarded git commands load as the pane would save them") {
+    // A spacing variant matches like its canonical form; an entry the matcher
+    // cannot compare (not git, a quote) is dropped, and duplicates collapse.
+    TmpHome home;
+    (void)reload(sb::apply_posture(sb::Config{}, sb::Posture::Balanced));
+    const fs::path file = home.dir / "settings.json";
+    REQUIRE(fs::exists(file));
+    nlohmann::json j;
+    { std::ifstream in(file); in >> j; }
+    j["sandbox"]["git_guarded"] = {"git  config", "\tgit commit ", "GIT reset",
+                                    "git 'push'", "git", "git config"};
+    { std::ofstream out(file); out << j.dump(); }
+    const auto back = persistence::load_settings(::agentty::IoAccess::grant()).sandbox;
+    const std::vector<std::string> want{"git config", "git commit"};
+    CHECK(back.git_guarded == want);
+    CHECK(sb::detect_posture(back) == sb::Posture::Balanced);
 }

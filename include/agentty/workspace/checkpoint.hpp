@@ -27,6 +27,12 @@ namespace agentty::workspace {
 // the first call (repo-ness doesn't change mid-session).
 [[nodiscard]] bool in_git_repo(Io);
 
+// The enclosing repo's top-level directory, empty outside a repo. Cached with
+// in_git_repo(). agentty's own git runs confined with THIS as the sandbox
+// root: the project root can be a subdirectory, and a sandbox rooted there
+// cannot see the .git above it.
+[[nodiscard]] std::string git_toplevel();
+
 // Non-blocking variant for the UI/reducer thread. Returns the cached answer
 // only if repo discovery has ALREADY been forced (by prewarm_repo_info() or
 // an earlier blocking caller); returns nullopt when the cache is still cold,

@@ -68,6 +68,11 @@ using rename_thread = maya::pure_fx<RenameThread, "rename_thread">;
 struct WriteFile { std::string path; std::string contents; bool remove = false; };
 using write_file = maya::pure_fx<WriteFile, "write_file">;
 
+/// Quit with the git review card up: Undo, as Esc would. An effect, not a
+/// task, so it runs on the loop thread before the quit that ends the pool.
+struct RemoveGitFiles { std::vector<std::string> paths; };
+using remove_git_files = maya::pure_fx<RemoveGitFiles, "remove_git_files">;
+
 /// Persist the settings record.
 ///
 /// Write-behind at the store: this returns immediately and the record

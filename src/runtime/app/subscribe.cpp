@@ -198,6 +198,23 @@ std::optional<Msg> on_permission(const KeyEvent& ev) {
     return std::nullopt;
 }
 
+// The git review card: a plain `y` allows, `n` (or Esc, via the escape
+// guarantee) undoes, the keys maya's Permission widget shows. Every other key
+// is swallowed, so a stray keystroke can neither answer it nor start anything.
+std::optional<Msg> on_git_review(const KeyEvent& ev) {
+    if (auto* cp = std::get_if<CharKey>(&ev.key)) {
+        const char32_t c = cp->codepoint;
+        // ^C stays quittable, as on the permission card.
+        if (c == 0x03 || (ev.mods.ctrl && (c == U'c' || c == U'C'))) return Quit{};
+        if (ev.mods.ctrl || ev.mods.alt || ev.mods.super_ || c < 0x20) return std::nullopt;
+        switch (c) {
+            case 'y': case 'Y': return GitReviewAllow{};
+            case 'n': case 'N': return GitReviewUndo{};
+        }
+    }
+    return std::nullopt;
+}
+
 // The question picker, sharing the keyboard with the composer below it.
 // The composer is the free-text answer: printable keys type there, and Enter
 // with text in it sends that text as the answer. With the composer empty the
@@ -1500,6 +1517,7 @@ std::optional<Msg> on_key(const Model& m, const KeyEvent& ev) {
                 switch (active_panel) {
                     case OK::Login:          return on_login(m.ui.login, ev);
                     case OK::Permission:     return on_permission(ev);
+                    case OK::GitReview:      return on_git_review(ev);
                     case OK::Question:
                         // Unclaimed keys edit the composer: it is the answer box.
                         if (auto r = on_question(m, ev)) return r;

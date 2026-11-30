@@ -156,6 +156,9 @@ void reprice(pn::Sandbox& o) {
     // HERE, with the preview that was just built from the same cfg, so the
     // verdict and the walls it is judging cannot disagree.
     o.pane.restart_note = pn::restart_outcome(cfg, o.pane.facts, o.pane.preview);
+    // Against the SEALED policy, which is what this process enforces; it
+    // clears by itself when the rows return to it.
+    o.pane.restart_pending = pn::restart_pending(cfg, sb::config());
 }
 
 // Rebuild the rows from a config, keeping the user's place in the list --
@@ -209,13 +212,6 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
                                    : sb::config();
             o.pane.form = pn::build_sandbox_form(seed, facts);
             o.pane.working = seed;
-
-            // Already-saved-this-session is worth carrying into the reopened
-            // pane, so the "applies on restart" footer does not vanish just
-            // because the overlay closed and came back.
-            o.pane.saved_pending_restart =
-                m.d.persisted.sandbox.configured &&
-                !(m.d.persisted.sandbox == sb::config());
 
             (void)form::focus_row(o.pane.form, e.focus);
             reprice(o);
@@ -365,7 +361,7 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
             // NOT from sb::config() -- the live policy is the old one and
             // reprojecting off it would throw the edit away.
             reproject(*o, cfg);
-            o->pane.saved_pending_restart = true;
+            o->pane.form.dirty = false;   // just saved: don't say "unsaved"
             return persist_settings(m);
         },
 
@@ -423,6 +419,12 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
                 title = "Custom variables";
                 help  = "additional variable names a command sees unless the "
                         "environment is host \xc2\xb7 the value is passed as you have it";
+            } else if (e.row_id == pn::kSbGitGuarded) {
+                src = &cfg.git_guarded;
+                title = "Guarded git commands";
+                help  = "refused before they run \xc2\xb7 `git remote add` matches "
+                        "`git -C x remote add origin u` \xc2\xb7 the preset's own "
+                        "entries keep it from reading Custom";
             } else {
                 return Cmd::none();   // not a list row
             }
@@ -430,9 +432,10 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
             pn::SandboxList ed;
             using K = pn::SandboxListPane::ListKind;
             const bool names = e.row_id == pn::kSbEnvKeep;
+            const bool git   = e.row_id == pn::kSbGitGuarded;
             ed.pane = pn::build_sandbox_list(e.row_id, std::move(title), std::move(help), *src,
                                              ports ? K::Port : hosts ? K::Host
-                                             : names ? K::Name : K::Path);
+                                             : names ? K::Name : git ? K::Git : K::Path);
             // Remember the pane we came from so Esc returns to it rather than
             // closing the overlay stack -- the same WithFrom stash every other
             // nested pane uses.
@@ -780,6 +783,8 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
                 cfg.deny_paths = values;
             } else if (row_id == pn::kSbEnvKeep) {
                 cfg.env_keep = values;
+            } else if (row_id == pn::kSbGitGuarded) {
+                cfg.git_guarded = values;
             } else if (row_id == pn::kSbHosts) {
                 cfg.allow_hosts = values;   // already canonical + deduped
             }
