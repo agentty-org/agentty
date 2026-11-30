@@ -250,8 +250,10 @@ terminal swap its own pair — it is the only party that knows them.
 **A diff is green and red in the theme's own green and red,** and code is
 coloured in the theme's own palette. Both are derived roles of the theme
 (§3.4), so a theme switch recolours every diff and code block on screen at
-paint. Only under `native`, which states no RGB, does `diff_palette` fall
-back to its stated pairs.
+paint. Under `native`, which states no RGB, a diff uses the terminal's own
+green and red: bands computed from the palette the terminal reported at
+startup (OSC 10/11/4), or plain green / red text when it reported none.
+No colour of maya's is painted under native.
 
 **Effects that cannot be computed must become no effect.** Under native a
 blend against a palette colour snaps to the nearer end instead of guessing

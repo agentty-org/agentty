@@ -568,7 +568,11 @@ row being blank keeps the top padding row byte-aligned across the
 commit), clamps to the paint-recorded prefix (a block sealed this
 cycle but not yet painted through the ledger cannot shed rows — the
 provability gate; the next trim catches it), and backs off rather
-than leave a separator at the front.
+than leave a separator at the front. It also backs off until the last
+dropped block is a separator: the filled shape stacks a panel straight
+onto a panel with no gap between them, and a drop that ended on the
+first panel's edge would strand that edge against the padding row and
+re-emit the whole frame into scrollback.
 
 **Where it's called.** The trim Cmd is issued from the same
 reducer steps that grow `m.ui.frozen` — primarily after

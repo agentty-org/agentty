@@ -46,6 +46,12 @@ maya::WelcomeScreen::Config welcome_screen_config(const Model& m) {
         cfg.starters_title = {};
         cfg.starters       = {};
     }
+    // First run: the welcome says which theme is in force and where to
+    // change it (worded in maya; agentty passes the data).
+    if (first_run) {
+        cfg.theme_hint = true;
+        cfg.theme_name = m.d.ui().theme;
+    }
     cfg.hint_intro     = "type to begin";
     // Full keybinding map (was previously in the bottom status bar's
     // ShortcutRow, which has been retired — the status row now serves

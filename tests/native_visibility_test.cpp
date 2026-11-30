@@ -138,26 +138,10 @@ namespace {
 // in the frame was computed from bytes that were not channels. Returning
 // the offenders rather than a bool keeps the failure message able to name
 // a row and column, which is what made the original diagnosis quick.
-// The diff palette is the ONE set of literals allowed under native.
-//
-// A diff owns both sides of its pair on purpose (maya::diff_palette): green
-// means added, red means removed, and that is content rather than themed
-// chrome — the same exemption syntax highlighting gets. Stating both sides
-// is also the only way to guarantee contrast when the user's palette is
-// unreadable to us, which is exactly what native makes it.
-//
-// Listed explicitly rather than skipped by region, so a NEW literal
-// anywhere still fails the sweep.
-[[nodiscard]] bool is_diff_palette(LitColor c) {
-    for (const maya::Color& allowed : {
-            maya::diff_palette::add_bg.fallback(),   maya::diff_palette::add_rail.fallback(),
-            maya::diff_palette::add_fg.fallback(),   maya::diff_palette::add_fg_hi.fallback(),
-            maya::diff_palette::rem_bg.fallback(),   maya::diff_palette::rem_rail.fallback(),
-            maya::diff_palette::rem_fg.fallback(),   maya::diff_palette::rem_fg_hi.fallback(),
-            maya::diff_palette::hunk_bg.fallback(),  maya::diff_palette::hunk_fg.fallback() })
-        if (theme::native.resolve(allowed).fg_sgr() == c.fg_sgr()) return true;
-    return false;
-}
+// No exemptions. Diffs under native use the terminal's own green and red
+// (computed from its reported palette, or the ANSI names when it reported
+// none), so not one cell may paint an RGB value maya chose.
+[[nodiscard]] bool is_diff_palette(LitColor) { return false; }
 
 std::vector<std::string> truecolor_cells(Model& m, int w = 100, int h = 400) {
     auto root = maya::AppLayout{{
@@ -232,6 +216,9 @@ std::vector<std::string> invisible_cells(Model& m, int w = 100, int h = 400) {
 
             const LitColor fg = theme::native.resolve(*st.fg);
             const LitColor bg = theme::native.resolve(*st.bg);
+            // The terminal's own background is no band at all: whatever ink
+            // sits on it is the terminal's normal text, readable by design.
+            if (bg.kind() == maya::ColorKind::Default) continue;
             // Compare the BYTES that reach the terminal, not the slots.
             // Two different slot names can be one colour after resolution,
             // which is exactly the bug.
@@ -419,22 +406,13 @@ TEST_CASE("native: no widget anywhere paints truecolor") {
     m.d.current.messages.push_back(std::move(a));
     m.s.phase = phase::Idle{};
 
-    // The diff bands are ON under native, and that is deliberate.
-    //
-    // They were briefly turned off here, on the theory that native owns no
-    // canvas so nothing may fill. Wrong call: green-means-added is forty
-    // years of muscle memory, and dropping the band threw away the whole
-    // visual language of a diff to fix an ink problem.
-    //
-    // A diff is CONTENT, not themed chrome — the same exemption syntax
-    // highlighting gets. It owns BOTH sides of its pair (maya's
-    // diff_palette), which is the only way to guarantee contrast when we
-    // cannot read the user's palette. That is why it is truecolor even
-    // here, and why the sweep below exempts it.
-    CHECK(maya::ToolBodyPreview::diff_bands_ok_for_test(),
-          "a 256-colour terminal must get diff bands — they are content, "
-          "not chrome, and diff_palette states both sides so contrast does "
-          "not depend on a palette we cannot read");
+    // Under native a diff is the terminal's OWN green and red. With no
+    // reported palette (this test: nothing probed), there are no bands to
+    // compute, so added / removed lines are ANSI green / red text, and no
+    // cell may paint truecolor. (With a reported palette the bands are
+    // computed from the terminal's own colours, still nothing of ours.)
+    CHECK(!maya::ToolBodyPreview::diff_bands_ok_for_test(),
+          "native with no reported palette: no band to compute, green/red text");
 
     // The status banner in each of its three kinds — the crimson/amber/
     // indigo palette that was hardcoded until this commit. The kind is

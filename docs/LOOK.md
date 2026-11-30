@@ -88,8 +88,8 @@ Shape and it applies live.
 
 | Shape | Looks like |
 |-------|-----------|
-| stroke | lines: square frames, a heavy rail (the default) |
-| **fill** | **no lines at all**: tool cards, the composer and the status bar are filled panels with soft half-block edges, the turn rail is a solid bar, number gutters are blank |
+| stroke | lines: square frames, a heavy rail |
+| **fill** (the default) | **no lines at all**: tool cards, the composer and the status bar are filled panels with soft half-block edges, the turn rail is a solid bar, number gutters are blank |
 
 `fill` is drawn by `BorderStyle::Card` (maya core): the box is filled with
 the surface it sits on, tinted toward its accent, and its edge is

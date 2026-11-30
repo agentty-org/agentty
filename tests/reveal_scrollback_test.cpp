@@ -293,6 +293,10 @@ struct TermEmu {
         while (j < n && b[j] >= '0' && b[j] <= '9') {
             param = param * 10 + (b[j] - '0'); have_param = true; ++j;
         }
+        // Further params (`ESC[22;39m`, `ESC[38:2::r:g:bm`): only the first
+        // matters to the cursor ops below, but they must be consumed, or the
+        // tail prints as glyphs and shifts every row after it.
+        while (j < n && ((b[j] >= '0' && b[j] <= '9') || b[j] == ';' || b[j] == ':')) ++j;
         if (j >= n) return n;
         char final = b[j];
         const int p = have_param ? param : 0;

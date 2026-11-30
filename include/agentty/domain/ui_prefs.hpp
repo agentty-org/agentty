@@ -122,7 +122,8 @@ enum class Timestamps : std::uint8_t { Off, Relative, Absolute };
 // ── The whole of it ──────────────────────────────────────────────────────
 
 struct Prefs {
-    ThemeName  theme;                              // empty = native
+    // The scheme. Empty = native, the default: the terminal's own palette.
+    ThemeName  theme;
     ColorTier  tier        = ColorTier::Auto;
     Polarity   polarity    = Polarity::Auto;
 
@@ -143,10 +144,10 @@ struct Prefs {
 
     Density    density     = Density::Normal;
     // The shape of the chrome: frames, rails, the prompt glyph. A name from
-    // maya::look::kShapes: "stroke" (lines) or "fill" (filled panels).
-    // Empty = stroke, so a settings file from before this setting, or a
-    // shape this build doesn't know, falls back instead of failing.
-    std::string shape;
+    // maya::look::kShapes: "stroke" (lines) or "fill" (filled panels, the
+    // default). An empty or unknown name falls back to stroke, so a settings
+    // file a newer build wrote still loads.
+    std::string shape = "fill";
     // What the row above the composer shows while the model works and
     // nothing has arrived yet. A name from maya::look::kThinkings ("tape",
     // "wave", "matrix", ...). Empty = the tape; an unknown name falls back.

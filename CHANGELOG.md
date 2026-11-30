@@ -5,6 +5,13 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Fill is the default shape, and the first-run welcome screen says how
+  to change the theme** (^K → Settings → Appearance). The theme stays
+  `native`.
+- **Under `native`, diffs use the terminal's own green and red.** Bands are
+  computed from the colours the terminal reports at startup; with none
+  reported, a diff is green / red text. No fixed RGB is painted anywhere
+  under native any more.
 - **Lean tool profile for small and local models.** The full built-in tool
   set costs ~14k tokens of schemas on every request, and small models pick
   tools worse the more they are offered. Lean sends eight core tools with

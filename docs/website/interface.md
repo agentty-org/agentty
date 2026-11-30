@@ -142,8 +142,8 @@ Colour changes repaint everything. **Layout** changes (density, shape, prose wid
 
 | Shape | Looks like |
 |---|---|
-| **[stroke](clip:shape-stroke)** (default) | square-cornered lines: framed tool cards, a dashed rule in the composer, a heavy rail down each turn |
-| **[fill](clip:shape-fill)** | no lines at all: tool cards, the composer and the status bar are filled panels with soft half-block edges, tinted toward their colour; the turn rail is a solid bar |
+| **[stroke](clip:shape-stroke)** | square-cornered lines: framed tool cards, a dashed rule in the composer, a heavy rail down each turn |
+| **[fill](clip:shape-fill)** (default) | no lines at all: tool cards, the composer and the status bar are filled panels with soft half-block edges, tinted toward their colour; the turn rail is a solid bar |
 
 Both lay out in the same rows, so switching never moves the screen. In fill, a running tool's card shows how long it has been running next to its name (`● Shell  4.2s  cd …`), and the status bar is its own small card under the composer, tinted by what the model is doing. Fill needs real colours to tint with: under `native` with a terminal that doesn't report its background, cards fall back to square lines.
 
@@ -191,8 +191,12 @@ When you open a thread or resize the window, agentty redraws the conversation in
 
 *auto* reads your terminal's scrollback setting: tmux's `history-limit`, zellij, GNU screen, kitty, WezTerm, Alacritty, foot, Ghostty, Konsole, xfce4-terminal, GNOME Terminal, Windows Terminal, the Windows console, iTerm2, Terminal.app and VS Code. If the setting isn't in the config, it uses that terminal's default. An unknown terminal gets 5,000 rows. The config is read in the background, so startup isn't slowed. `AGENTTY_REPLAY_ROWS` overrides every level (`0` turns the redraw off).
 
-### Why `native` is the default
+### The default theme: `native`
+
+agentty starts in `native`, with the **fill** shape. The first time you run it, the welcome screen says how to change the theme: [[Ctrl+K]] → Settings → Appearance, where 615 schemes are one keypress away.
 
 `native` uses only your terminal's own foreground, background and the 16 ANSI colours **you** set up. It never uses a fixed RGB value. So it looks right on light, dark, 16-colour and monochrome terminals, and your own palette (Catppuccin, Gruvbox, your own) shows through.
 
-The catch: agentty can't read those 16 colours, so a few effects that need to know a colour's brightness are simpler. Filled elements use reverse video, and blends it can't compute are left out. If you'd rather agentty use a full palette, pick one of the 615 in the browser.
+Diffs follow it too: added lines in your terminal's green, removed in its red. If the terminal reports its colours at startup (most modern ones do), the diff bands are computed from them, the same way a scheme's are, and the text on them is lifted until it reads. If it reports nothing, a diff is your palette's green and red text with no band.
+
+The catch: without a reported palette agentty can't measure colours, so a few effects that need to know a colour's brightness are simpler. Filled elements use reverse video, and blends it can't compute are left out.

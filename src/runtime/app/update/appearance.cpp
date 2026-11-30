@@ -294,8 +294,9 @@ namespace {
         if (const auto* c = std::get_if<form::field::Choice>(&f.value)) {
             const int i = c->normalized(c->index);
             p.shape = (i >= 0 && i < static_cast<int>(c->ids.size()))
-                          ? c->ids[static_cast<std::size_t>(i)] : std::string{};
-            if (p.shape == "stroke") p.shape.clear();   // the default writes nothing
+                          ? c->ids[static_cast<std::size_t>(i)] : std::string{"fill"};
+            // The settings writer omits a value equal to Prefs{}'s default,
+            // so the default shape writes nothing on its own.
         }
         maya::look::set_shape(p.shape);
         // A filled shape changes row HEIGHTS (no rail box, panels in place
