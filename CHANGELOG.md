@@ -24,7 +24,7 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   `str_replace`, `str_replace_editor`, `execute_command`, `run_command`,
   `ls`, `list_files` and more run the matching agentty tool.
 - **Shapes (Appearance → Shape).** Two looks for every frame, rail and
-  prompt: **stroke** (square-cornered lines, the default) and **fill**, which draws
+  prompt: **stroke** (square-cornered lines) and **fill** (the default), which draws
   no lines at all: tool cards, the composer and the status bar become
   filled panels with soft half-block edges, the turn rail a solid bar. It
   switches live, and both lay out in the same rows, so the screen never
