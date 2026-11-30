@@ -159,9 +159,9 @@ Your own `~/.agentty` servers and remote HTTP/SSE servers never need approval. W
 
 Every enabled plugin tool is always **callable**. What changes is whether its schema is sent with every request (**loaded**) or found by the model when it needs it (**on demand**).
 
-- **Always loaded:** agentty's own tools, pinned tools (`tools.pin`), and any tool the conversation has already used or found.
+- **Always loaded:** agentty's own tools (only the core eight under the [lean tool profile](/docs/tools#tool-profiles-small-and-local-models), which small and local models get by default), pinned tools (`tools.pin`), and any tool the conversation has already used or found.
 - **Loaded if it fits:** the other plugin tools, while their schemas take up to 10% of the model's context and the provider's limit allows (OpenAI-style providers take at most 128 tools per request).
-- **On demand:** the rest. The model gets a `tool_search` tool, finds what it needs by describing the task (any language, typos are fine, or `select:<name>`), and a found tool stays loaded for the rest of the conversation.
+- **On demand:** the rest, and under lean also the built-ins outside the core eight. The model gets a `tool_search` tool, finds what it needs by describing the task (any language, typos are fine, or `select:<name>`), and a found tool stays loaded for the rest of the conversation.
 
 On Anthropic, on-demand tools use the API's own deferred loading, so finding one doesn't break the prompt cache. Elsewhere a found tool is added to the end of the tool list, which keeps the cached part of the request the same.
 

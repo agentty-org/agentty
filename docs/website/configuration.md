@@ -20,6 +20,7 @@ Your settings live in `~/.agentty/settings.json` (under `$AGENTTY_HOME` if you s
 | Compaction depth | [[Ctrl+K]] → *Compaction depth* (see [Providers](/docs/providers#1m-context-models) for when to raise it on a 1M-context model) |
 | Appearance (theme, colours, density, shape, thinking animation…) | [[Ctrl+K]] → **Appearance** ([details](/docs/interface#appearance), [every animation](/docs/interface#thinking-animation)) |
 | Smart Mode toggles | [[Ctrl+S]] |
+| Tool profile (`"tool_profile"`: auto, lean, full) | [[Ctrl+K]] → Settings → Tool profile, or `AGENTTY_TOOL_PROFILE` for one run ([details](/docs/tools#tool-profiles-small-and-local-models)) |
 | Web search (`"web_search"`) | [[Ctrl+K]] → Settings → Web Search ([below](#web-search)) |
 | Paste (`"paste"`) | Settings → Paste, or `agentty paste config` ([below](#paste)) |
 | Automatic thread names (`"auto_title"`) | Settings → **Chat names** |
