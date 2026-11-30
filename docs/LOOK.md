@@ -93,7 +93,7 @@ Shape and it applies live.
 
 `fill` is drawn by `BorderStyle::Card` (maya core): the box is filled with
 the surface it sits on, tinted toward its accent, and its edge is
-half-blocks of that fill (`▄ ▐ ▌ ▀`). The corners are left blank: quadrant
+blocks of that fill (`▄` on top, `▀` below, `█` at the sides), corners included, so it is square. No quadrant
 glyphs (`▗▖▘▝`) are cut at a different pixel than half blocks in some
 terminals (kitty), which left a 1px notch at every corner. Where colours
 can't be measured (no RGB theme and the terminal never reported its
