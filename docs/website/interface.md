@@ -89,7 +89,7 @@ The footer changes with what you type. Type something that looks like an endpoin
 
 ## The status bar
 
-One row at the bottom shows the permission profile, provider, model and current phase. When something needs your attention (a retry, an error) it briefly shows a message instead (`▎⚠ <text>` for errors, `▎ <text>` for info), then goes back to the key hints. Switch provider with [[Ctrl+P]] and model with [[Ctrl+/]] without leaving the thread.
+One row at the bottom shows the permission profile, provider, model and current phase (in the [fill shape](#shape), a small tinted card under the composer). When something needs your attention (a retry, an error) it briefly shows a message instead (`▎⚠ <text>` for errors, `▎ <text>` for info), then goes back to the key hints. Switch provider with [[Ctrl+P]] and model with [[Ctrl+/]] without leaving the thread.
 
 ## Tool widgets
 
@@ -108,7 +108,7 @@ Text is shown at a steady pace, so a reply that arrives in big chunks still type
 
 ## Appearance
 
-[[Ctrl+K]] → **Appearance** opens a form with fifteen settings. Changes apply right away and are saved to your user config (not the project's), since things like a light terminal are about you, not the repo.
+[[Ctrl+K]] → **Appearance** opens a form with seventeen settings. Changes apply right away and are saved to your user config (not the project's), since things like a light terminal are about you, not the repo.
 
 | Setting | Options |
 |---|---|
@@ -117,6 +117,8 @@ Text is shown at a steady pace, so a reply that arrives in big chunks still type
 | Colors | auto / truecolor / 256 / 16 / mono |
 | Background | auto / dark / light |
 | Density | compact (10 rows) / normal (14) / roomy (20) / tall (28): how tall panels get |
+| Shape | stroke / fill: lines or filled panels ([below](#shape)) |
+| Thinking animation | twenty styles for the row above the composer ([below](#thinking-animation)) |
 | Prose width | 0–200 columns (0 = no cap) |
 | Compact turns | on / off |
 | Thread preview | on / off: the card above the [[Ctrl+J]] list showing the highlighted thread |
@@ -132,7 +134,47 @@ When Colors or Background is `auto`, the form shows what was detected, so you ca
 
 The theme browser previews live: moving through the list restyles the transcript, [[Enter]] keeps the theme, [[Esc]] goes back to the one you started with. Typing filters by fuzzy match: `gvd` finds Gruvbox Dark.
 
-Colour changes repaint everything. **Layout** changes (density, prose width, compact turns) only apply to new output, because rows already in your scrollback belong to the terminal.
+Colour changes repaint everything. **Layout** changes (density, shape, prose width, compact turns) only apply to new output, because rows already in your scrollback belong to the terminal.
+
+### Shape
+
+**Shape** decides what the frames around everything are made of.
+
+| Shape | Looks like |
+|---|---|
+| **stroke** (default) | rounded lines: framed tool cards, a dashed rule in the composer, a heavy rail down each turn |
+| **fill** | no lines at all: tool cards, the composer and the status bar are filled panels with soft half-block edges, tinted toward their colour; the turn rail is a solid bar |
+
+Both lay out in the same rows, so switching never moves the screen. In fill, a running tool's card shows how long it has been running next to its name (`● Shell  4.2s  cd …`), and the status bar is its own small card under the composer, tinted by what the model is doing. Fill needs real colours to tint with: under `native` with a terminal that doesn't report its background, cards fall back to rounded lines.
+
+### Thinking animation
+
+While the model works and nothing has arrived yet, one row above the composer says so. **Thinking animation** picks what that row looks like. All twenty are drawn live at **[agentty.org/thinking](/thinking)**.
+
+| Style | What moves |
+|---|---|
+| **tape** (default) | a hex dump scrolling past, the word cracked out of the bytes |
+| shimmer | a band of light sweeping along the word |
+| spinner | the braille spinner `⠋⠙⠹` |
+| dots | an ellipsis filling and emptying |
+| aurora | the theme's colours drifting through the word |
+| wave | a sine of blocks `▁▂▃▅▇` rolling by |
+| trace | a sine drawn in braille dots |
+| bars | an equalizer, each bar on its own beat |
+| ember | low flames in the theme's warm colours |
+| scanner | a light sweeping back and forth with a trail |
+| flow | an indeterminate progress bar |
+| pulse | a heart monitor drawing its beat |
+| comet | a comet crossing the row, trailing dust |
+| pong | a ball bouncing between two walls |
+| ripple | rings spreading from the middle |
+| stars | a strip of night sky, twinkling |
+| matrix | digital rain in the theme's green |
+| decrypt | the word cracked out of noise, then scrambled away |
+| typewriter | the word typed, held, deleted, the next one typed |
+| quiet | nothing moves: a muted *thinking…* |
+
+Every style uses the current model's accent and your theme's colours, so it changes with both. Each stays one row: on a narrow terminal it drops its art first, then the elapsed time, and keeps the word. Each redraws only when its next frame is due, so an idle agentty still sleeps. **Motion** *off* stops them all. The setting is stored as `"activity"` under `"ui"` in `settings.json`; an unknown name falls back to the tape.
 
 ### Scrollback
 

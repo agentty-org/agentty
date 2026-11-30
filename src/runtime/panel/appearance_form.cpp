@@ -228,6 +228,17 @@ form::Form build_appearance_form(const up::Prefs& p, const up::Detected& d) {
         const std::string cur{maya::look::kShapes[maya::look::shape_index(p.shape)].name};
         b.choice(std::string{kApShape}, "Shape", std::move(labels), std::move(ids), cur,
                  "the frames, rails and prompt around everything");
+
+        // The row above the composer while the model works. Ids are the
+        // style names (maya look/thinking.hpp), as for Shape.
+        std::vector<std::string> alabels, aids;
+        for (const auto& t : maya::look::kThinkings) {
+            alabels.push_back(std::string{t.name} + " \xc2\xb7 " + std::string{t.blurb});
+            aids.emplace_back(t.name);
+        }
+        const std::string acur{maya::look::kThinkings[maya::look::thinking_index(p.activity)].name};
+        b.choice(std::string{kApActivity}, "Thinking animation", std::move(alabels), std::move(aids),
+                 acur, "what shows above the composer while the model works");
     }
     // A reading measure. 0 is a real value here — "no cap" — so it is a
     // Number rather than a Choice: the useful settings are a continuum

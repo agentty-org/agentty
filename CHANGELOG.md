@@ -5,12 +5,30 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Shapes (Appearance → Shape).** Pick what every frame, rail and prompt
-  looks like: classic, heavy, sharp, retro, ascii, or **gui**, which draws
-  no lines at all: tool cards, the composer and panels become filled
-  panels with soft edges, the turn rail and status bar solid bars. It
-  switches live, and every shape lays out in exactly the same rows, so the
-  screen never jumps.
+- **Shapes (Appearance → Shape).** Two looks for every frame, rail and
+  prompt: **stroke** (rounded lines, the default) and **fill**, which draws
+  no lines at all: tool cards, the composer and the status bar become
+  filled panels with soft half-block edges, the turn rail a solid bar. It
+  switches live, and both lay out in the same rows, so the screen never
+  jumps. A saved `gui` loads as fill; the older line styles load as stroke.
+- **Thinking animations (Appearance → Thinking animation).** Twenty styles
+  for the row above the composer while the model works: the hex tape
+  (default), shimmer, spinner, dots, aurora, wave, trace, bars, ember,
+  scanner, flow, pulse, comet, pong, ripple, stars, matrix, decrypt,
+  typewriter and quiet. They take the model's accent and your theme's
+  colours, shed their art before their word on a narrow terminal, and
+  sleep between frames. See them all at <https://agentty.org/thinking>.
+- **A running tool shows how long it has been running** next to its name
+  in the fill shape (`● Shell  4.2s  cd …`), ticking with the spinner.
+
+### Fixed
+- Fill cards no longer have a 1px notch at each corner in kitty (the
+  corners were quadrant glyphs, cut at a different pixel than the edges).
+- The bottom-right cell of the screen no longer goes blank after a full
+  redraw under tmux.
+- `jaal: slow update` / `jaal: fault` lines no longer print into a
+  full-screen maya app's frame; they are held and printed on exit.
+- Durations past a minute read `1m05s`, never `1m5s` or `1m60s`.
 
 ## [0.9.66] - 2026-11-28
 

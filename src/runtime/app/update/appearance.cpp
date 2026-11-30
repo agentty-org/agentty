@@ -306,6 +306,16 @@ namespace {
         // above the scrollback seam.
         return false;
     }
+    else if (f.id == pn::kApActivity) {
+        if (const auto* c = std::get_if<form::field::Choice>(&f.value)) {
+            const int i = c->normalized(c->index);
+            p.activity = (i >= 0 && i < static_cast<int>(c->ids.size()))
+                             ? c->ids[static_cast<std::size_t>(i)] : std::string{};
+            if (p.activity == maya::look::kThinkings[0].name) p.activity.clear();   // default writes nothing
+        }
+        maya::look::set_thinking(p.activity);
+        return true;   // one live row, never in scrollback: applies at once
+    }
     else if (f.id == pn::kApMotion)     p.motion      = static_cast<up::Motion>(idx());
     else if (f.id == pn::kApScrollback) {
         // Listed Auto-first, which isn't enum order: map by id, as kApLang does.

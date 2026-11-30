@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>agentty: thinking animations</title>
+<meta name="description" content="Every animation agentty can show above the composer while the model works, drawn live. Pick one in Appearance → Thinking animation.">
+<style>
+:root{color-scheme:dark;--bg:#100f0f;--soft:#1c1b1a;--line:#343331;--hair:#282726;--fg:#cecdc3;--dim:#b7b5ac;--mut:#878580;--acc:#ce5d97;
+--c-primary:#4385be;--c-info:#3aa99f;--c-success:#879a39;--c-warning:#d0a215;--c-error:#d14d41;--c-secondary:#8b7ec8;
+--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;--gut:24px}
+:root[data-theme=light]{color-scheme:light;--bg:#fffcf0;--soft:#f2f0e5;--line:#dad8ce;--hair:#e6e4d9;--fg:#100f0f;--dim:#403e3c;--mut:#6f6e69;--acc:#a02f6f;
+--c-primary:#205ea6;--c-info:#24837b;--c-success:#66800b;--c-warning:#ad8301;--c-error:#af3029;--c-secondary:#5e409d}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){color-scheme:light;--bg:#fffcf0;--soft:#f2f0e5;--line:#dad8ce;--hair:#e6e4d9;--fg:#100f0f;--dim:#403e3c;--mut:#6f6e69;--acc:#a02f6f;
+--c-primary:#205ea6;--c-info:#24837b;--c-success:#66800b;--c-warning:#ad8301;--c-error:#af3029;--c-secondary:#5e409d}}
+@media (min-width:721px){:root{--gut:40px}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13.5px/1.7 var(--mono);-webkit-font-smoothing:antialiased}
+::selection{background:var(--fg);color:var(--bg)}
+a{color:var(--fg);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--acc) 70%,transparent);text-underline-offset:3px}
+a:hover{color:var(--acc);text-decoration-color:var(--acc)}
+.top{display:flex;align-items:center;gap:8px;height:52px;padding:0 24px 0 var(--gut);border-bottom:1px solid var(--hair);font-weight:700}
+.top a{color:var(--fg);text-decoration:none;display:flex;align-items:center;gap:8px}
+.top i{font-style:normal;color:var(--acc)}
+.top span{color:var(--mut);font-weight:400;font-size:12px}
+main{max-width:calc(96ch + var(--gut) + 24px);padding:46px 24px 80px var(--gut)}
+h1{font-size:20px;line-height:1.3;margin:0 0 10px}
+.lead{color:var(--dim);margin:0 0 24px;max-width:84ch}
+.lead code,.how code{color:var(--fg);background:var(--soft);padding:1px 5px}
+.bar{display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin:0 0 30px;color:var(--mut);font-size:12px}
+.chips{display:flex;gap:6px;align-items:center}
+.chip{width:18px;height:18px;border:1px solid var(--line);cursor:pointer;padding:0}
+.chip[aria-pressed=true]{outline:2px solid var(--fg);outline-offset:1px}
+.bar label{display:flex;gap:8px;align-items:center;cursor:pointer}
+input[type=range]{accent-color:var(--acc);width:140px}
+.grid{display:grid;gap:22px}
+.s{border-left:2px solid var(--line);padding:2px 0 2px 16px}
+.s:hover{border-left-color:var(--acc)}
+.s h2{font-size:13.5px;margin:0;display:flex;gap:12px;align-items:baseline}
+.s h2 b{color:var(--acc)}
+.s h2 span{color:var(--mut);font-weight:400}
+.s h2 em{font-style:normal;color:var(--mut);font-weight:400;font-size:11px;border:1px solid var(--line);padding:0 6px}
+.term{margin-top:8px;background:var(--soft);padding:10px 0;overflow:hidden;white-space:pre;font:14px/1.45 var(--mono);letter-spacing:0}
+.term .row{display:block;height:1.45em}
+.b{font-weight:700}.i{font-style:italic}
+.how{margin-top:44px;color:var(--dim);max-width:84ch}
+.how h2{font-size:15px;color:var(--fg);margin:0 0 8px}
+</style>
+<header class="top"><a href="/"><i>▎</i>agentty</a><span>/ thinking</span></header>
+<main>
+<h1>Thinking animations</h1>
+<p class="lead">While the model works and nothing has arrived yet, one row above the composer says so. These are every style it can take, drawn live the way agentty draws them: same glyphs, same cadence, colours taken from the model's accent and your theme. Pick one in <code>Ctrl+K</code> → <b>Appearance</b> → <b>Thinking animation</b>.</p>
+<div class="bar">
+  <div class="chips" id="accents" aria-label="model accent"><span>accent</span></div>
+  <label>width <input type="range" id="width" min="24" max="80" value="72"> <span id="wv">72</span> cols</label>
+  <label><input type="checkbox" id="detail" checked> elapsed time</label>
+</div>
+<div class="grid" id="grid"></div>
+<section class="how">
+<h2>How they behave</h2>
+<p>Each style is one row and never wider than the terminal gives it. Drag the width down: the art goes first, then the elapsed time, and the word stays. Each style only redraws when its next frame is due, so an idle agentty still sleeps, and <b>Motion</b> <i>off</i> stops them all. The setting is saved as <code>"activity"</code> under <code>"ui"</code> in <code>settings.json</code>. More in <a href="/docs/interface#thinking-animation">Interface → Thinking animation</a>.</p>
+</section>
+</main>
+<script>
+"use strict";
+// Mirrors maya/include/maya/widget/agentty/thinking.hpp. Keep the list and
+// the cadences in step with kThinkings.
+const WORDS = ["pondering","weighing","tracing","reasoning","composing","sifting","mulling","untangling","sketching","probing"];
+const WORD_MS = 3200;
+const ACCENTS = ["--acc","--c-primary","--c-info","--c-success","--c-warning","--c-secondary"];
+let accentVar = "--acc";
+
+// ── colour ────────────────────────────────────────────────────────────────
+let C = {};
+function readColours(){
+  const cs = getComputedStyle(document.documentElement);
+  const get = v => hex(cs.getPropertyValue(v).trim());
+  C = {bg:get("--soft"), mut:get("--mut"), fg:get("--fg"), acc:get(accentVar),
+       primary:get("--c-primary"), info:get("--c-info"), success:get("--c-success"),
+       warning:get("--c-warning"), error:get("--c-error"), secondary:get("--c-secondary"), accent:get("--acc")};
+}
+function hex(s){ s=s.replace("#",""); return [0,2,4].map(i=>parseInt(s.slice(i,i+2),16)); }
+function mix(a,b,t){ t=Math.max(0,Math.min(1,t)); return a.map((x,i)=>Math.round(x+(b[i]-x)*t)); }
+const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+// ── deterministic noise (visual only) ─────────────────────────────────────
+function hash(x){ x = (x|0) + 0x9e3779b9|0; x = Math.imul(x ^ (x>>>16), 0x85ebca6b); x = Math.imul(x ^ (x>>>13), 0xc2b2ae35); return (x ^ (x>>>16))>>>0; }
+const unit = x => hash(x) / 4294967296;
+
+// ── a row of one-column cells that refuses to grow past its width ─────────
+class Row{
+  constructor(cap){ this.cap=Math.max(0,cap); this.cells=[]; }
+  get room(){ return this.cap - this.cells.length; }
+  put(g, col, bold, ital){
+    const glyphs=[...g];
+    if (glyphs.length > this.room) return false;
+    for (const ch of glyphs) this.cells.push([ch, col, bold, ital]);
+    return true;
+  }
+  gap(n){ for(let i=0;i<n;i++) this.put(" ", null); }
+  html(){
+    let out="", run=null, buf="";
+    const key = c => c[1]?css(c[1])+(c[2]?"b":"")+(c[3]?"i":""):"";
+    const flush = () => { if(!buf) return;
+      if (!run || !run[1]) out += esc(buf);
+      else out += `<span style="color:${css(run[1])}"${run[2]||run[3]?` class="${run[2]?"b ":""}${run[3]?"i":""}"`:""}>${esc(buf)}</span>`;
+      buf=""; };
+    for (const c of this.cells){ if (!run || key(c)!==key(run)){ flush(); run=c; } buf+=c[0]; }
+    flush(); return out || " ";
+  }
+}
+const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+
+function artCols(f, lo, hi){ const left = f.width - 2 - f.word.length - 2; return left < lo ? 0 : Math.min(hi, left); }
+function detail(r, f){
+  if (!f.detail || r.room < 3 + f.detail.length) return;
+  r.put(" · ", C.mut, false, true); r.put(f.detail, C.mut, false, true);
+}
+function tail(r, f, col, bold, lead=2){
+  if (r.room < lead + f.word.length) return;
+  r.gap(lead); r.put(f.word, col ?? C.fg, bold); detail(r, f);
+}
+const BLOCKS = ["▁","▂","▃","▄","▅","▆","▇","█"];
+
+// ── the styles ────────────────────────────────────────────────────────────
+const S = {};
+S.tape = f => {
+  const r = new Row(f.width); r.gap(2);
+  const scroll = Math.floor(f.now/140), n = Math.max(0, Math.min(17, Math.floor((f.width - 2 - 8 - 2 - 2 - 9) / 4)));
+  const word = f.word, cycle = 26, base = Math.floor(scroll / cycle) * cycle + 6;
+  const sweep = Math.floor(f.now/90) % Math.max(1,n);
+  const byteAt = p => {
+    for (const s of [base, base - cycle]) if (p >= s && p < s + word.length) {
+      const li = p - s, enter = s + n - 1 - scroll;   // column it entered at
+      const locked = (f.now - (s - n + 1) * 140) / 110 > li;
+      return [locked ? word.charCodeAt(li) : hash(p*7 + Math.floor(f.now/60)) & 255, locked ? 1 : 2];
+    }
+    return [(hash(p) ^ (hash(p*13 + Math.floor(f.now/60)) & 3)) & 255, 0];
+  };
+  if (n >= 4) {
+    r.put("0x" + (0x7fff - Math.floor(f.now/1000)*3 & 0xffff).toString(16).padStart(4,"0"), C.mut); r.gap(2);
+    const bytes = []; for (let c=0;c<n;c++) bytes.push(byteAt(scroll + c));
+    bytes.forEach(([b,role],c) => {
+      const col = role===1 ? C.acc : c===sweep ? C.fg : mix(C.bg, C.mut, .75);
+      r.put(b.toString(16).padStart(2,"0"), col, role===1); if (c+1<n) r.gap(1);
+    });
+    r.gap(2); r.put("|", C.mut);
+    bytes.forEach(([b,role]) => r.put(b>=32&&b<127?String.fromCharCode(b):".", role===1?C.acc:mix(C.bg,C.mut,.6), role===1));
+    r.put("|", C.mut);
+    detail(r, {...f, detail: f.detail ? " " + f.detail : ""});
+  } else { r.put(f.word, C.fg); detail(r,f); }
+  return r;
+};
+S.shimmer = f => {
+  const r = new Row(f.width); r.gap(2);
+  const ww=f.word.length, band=((f.now/70) % (ww+10)) - 5, base=mix(C.mut,C.acc,.55);
+  [...f.word].forEach((ch,i) => { const k=Math.max(0,1-Math.abs(i-band)/3); r.put(ch, k>0?mix(base,C.fg,k):base, k>.6); });
+  r.put("…", C.mut); detail(r,f); return r;
+};
+S.spinner = f => {
+  const F=["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"];
+  const r = new Row(f.width); r.gap(2); r.put(F[Math.floor(f.now/80)%10], C.acc, true); tail(r,f,C.fg,false,1); return r;
+};
+S.dots = f => {
+  const r = new Row(f.width); r.gap(2); r.put(f.word, C.fg);
+  const n = Math.floor(f.now/380)%4; for (let i=0;i<3;i++) r.put(i<n?".":" ", C.acc, true);
+  detail(r,f); return r;
+};
+S.aurora = f => {
+  const pal=[C.primary,C.info,C.success,C.warning,C.accent,C.secondary], N=6, t=f.now/900;
+  const at = p => { p=((p%N)+N)%N; const a=Math.floor(p); return mix(pal[a],pal[(a+1)%N],p-a); };
+  const r = new Row(f.width); r.gap(2);
+  const art=artCols(f,6,14), ww=f.word.length;
+  for (let i=0;i<art;i++) r.put("━", mix(C.bg, at(t+i*.25), .35+.65*i/Math.max(1,art-1)));
+  if (art) r.gap(1);
+  [...f.word].forEach((ch,i)=>r.put(ch, at(t+(art+i)*.25), true));
+  for (let i=0;i<art&&r.room>0;i++){ if(!i) r.gap(1); r.put("━", mix(C.bg, at(t+(art+ww+i)*.25), 1-.65*i/Math.max(1,art-1))); }
+  return r;
+};
+S.wave = f => {
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,8,28), t=f.now*.0055;
+  for (let c=0;c<art;c++){ const v=(Math.sin(c*.42-t)+Math.sin(c*.17-t*.6)*.5+1.5)/3, l=Math.max(0,Math.min(7,Math.floor(v*8)));
+    r.put(BLOCKS[l], mix(C.mut,C.acc,l/7)); }
+  tail(r,f); return r;
+};
+S.trace = f => {
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,8,28), t=f.now*.007;
+  const L=[1,2,4,0x40], R=[8,0x10,0x20,0x80];
+  const rowOf = x => Math.max(0,Math.min(3,Math.round((1-(Math.sin(x*.33-t)+1)/2)*3)));
+  for (let c=0;c<art;c++) r.put(String.fromCharCode(0x2800 + (L[rowOf(2*c)]|R[rowOf(2*c+1)])), mix(C.mut,C.acc,.25+.75*c/Math.max(1,art-1)));
+  tail(r,f); return r;
+};
+S.bars = f => {
+  const r = new Row(f.width); r.gap(2); const n=Math.floor((artCols(f,9,23)+1)/2), t=f.now/1000;
+  for (let i=0;i<n;i++){
+    const s1=2.1+unit(i*7+1)*3, s2=3.7+unit(i*7+2)*4, p=unit(i*7+3)*6.283;
+    const v=(Math.sin(t*s1+p)*.6+Math.sin(t*s2+p*1.7)*.4+1)/2, l=Math.max(0,Math.min(7,Math.floor(v*8)));
+    r.put(BLOCKS[l], mix(C.mut,C.acc,.3+.7*l/7)); if (i+1<n) r.gap(1);
+  }
+  tail(r,f); return r;
+};
+S.ember = f => {
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,8,24), tick=Math.floor(f.now/90), k=(f.now%90)/90;
+  for (let c=0;c<art;c++){
+    const a=unit(tick*131+c), b=unit((tick+1)*131+c), centre=1-Math.abs(c-(art-1)/2)/Math.max(1,art/2);
+    const l=Math.max(0,Math.min(7,Math.floor((a+(b-a)*k)*(.35+.65*centre)*8)));
+    r.put(BLOCKS[l], mix(C.error,C.warning,l/7));
+  }
+  tail(r,f); return r;
+};
+S.scanner = f => {
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,10,22);
+  if (art){ const per=2*(art-1), t=Math.floor(f.now/45)%Math.max(1,per), pos=t<art?t:per-t, dir=t<art?1:-1, track=mix(C.bg,C.mut,.6);
+    for (let c=0;c<art;c++){ const be=(pos-c)*dir; let k=0; if(c===pos)k=1; else if(be>0&&be<6)k=.75-be*.13;
+      r.put(c===pos?"■":"━", k>0?mix(track,C.acc,k):track, c===pos); } }
+  tail(r,f); return r;
+};
+S.flow = f => {
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,12,26);
+  if (art){ const seg=Math.max(3,art/3); let p=(f.now/1500)%1; p=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2; const head=p*(art+seg);
+    for (let c=0;c<art;c++){ const d=head-c, k=d>=0&&d<=seg?Math.sin(d/seg*Math.PI):0;
+      r.put(k>.05?"━":"─", k>.05?mix(C.mut,C.acc,k):mix(C.bg,C.mut,.5)); } }
+  tail(r,f); return r;
+};
+S.pulse = f => {
+  const B=["─","─","─","─","─","⎻","⎺","⎽","─","⎼","─","─","─","─","─","─"];
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,12,32);
+  if (art){ const head=Math.floor(f.now/55)%art;
+    for (let c=0;c<art;c++){ const age=(head-c+art)%art, k=1-age/art;
+      r.put(c===head?"●":B[c%16], age===0?C.fg:mix(C.bg,C.acc,k*k), c===head); } }
+  tail(r,f); return r;
+};
+S.comet = f => {
+  const T=["•","∙","∙","·","·","·"]; const r = new Row(f.width); r.gap(2); const art=artCols(f,12,30);
+  if (art){ const head=Math.floor(f.now/38)%(art+10)-2;
+    for (let c=0;c<art;c++){ const be=head-c;
+      if (be===0) r.put("✦", C.fg, true); else if (be>0&&be<=6) r.put(T[be-1], mix(C.bg,C.acc,1-be/7)); else r.put(" ", null); } }
+  tail(r,f); return r;
+};
+S.pong = f => {
+  const r = new Row(f.width); r.gap(2); const art=artCols(f,8,16);
+  if (art){ const inner=art-2; let p=(f.now/1800)%1; p=p<.5?p*2:2-p*2; p=.5-Math.cos(p*Math.PI)/2; const pos=Math.round(p*(inner-1));
+    r.put("▕", C.mut); for (let c=0;c<inner;c++) c===pos?r.put("●",C.acc,true):r.put("·",mix(C.bg,C.mut,.45)); r.put("▏", C.mut); }
+  tail(r,f); return r;
+};
+S.ripple = f => {
+  const K=["○","∘","·"]; const r = new Row(f.width); r.gap(2); let art=artCols(f,9,25); if (art%2===0) art--;
+  if (art>0){ const mid=art>>1, t=Math.floor(f.now/120);
+    for (let c=0;c<art;c++){ const d=Math.abs(c-mid), k=((t-d)%6+6)%6;
+      k<3 ? r.put(K[k], mix(C.bg,C.acc,(1-d/(mid+1))*(1-k*.25))) : r.put(" ",null); } }
+  tail(r,f); return r;
+};
+S.stars = f => {
+  const G=["·","✦","⋆","·","✧","·","˚"]; const r = new Row(f.width); r.gap(2); const art=artCols(f,10,28), t=f.now/1000;
+  for (let c=0;c<art;c++){ const h=c*977+5; if (unit(h)>.42){ r.put(" ",null); continue; }
+    const tw=(Math.sin(t*(1.3+unit(h+1)*2)+unit(h+2)*6.283)+1)/2;
+    r.put(G[hash(h+3)%7], tw>.85?mix(C.acc,C.fg,(tw-.85)/.15):mix(C.bg,C.acc,tw), tw>.9); }
+  tail(r,f); return r;
+};
+S.matrix = f => {
+  const G=[..."ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉ0179Z"]; const r = new Row(f.width); r.gap(2); const art=artCols(f,10,28);
+  for (let c=0;c<art;c++){ const h=c*104729, per=900+Math.floor(unit(h)*1400), ph=((f.now+Math.floor(unit(h+1)*5000))%per)/per;
+    const g=G[hash(h+Math.floor(f.now/(70+Math.floor(unit(h+2)*90))))%G.length];
+    r.put(g, ph<.08?C.fg:mix(C.bg,C.success,Math.pow(1-ph,1.6)), ph<.08); }
+  tail(r,f,C.success,true); return r;
+};
+S.decrypt = f => {
+  const N="!<>-_\\/[]{}=+*^?#%&@$~"; const r = new Row(f.width); r.gap(2); const ww=f.word.length, outAt=f.span-650;
+  [...f.word].forEach((ch,i)=>{ const inn=180+i*75, out=outAt+(ww-1-i)*45;
+    if (f.wordMs>=inn && f.wordMs<out) r.put(ch, f.wordMs<inn+140?C.fg:C.acc, true);
+    else r.put(N[hash(Math.floor(f.now/55)*31+i)%N.length], mix(C.bg,C.mut,.8)); });
+  detail(r,f); return r;
+};
+S.typewriter = f => {
+  const r = new Row(f.width); r.gap(2); const ww=f.word.length, delAt=f.span-ww*35-150;
+  const shown = f.wordMs<delAt ? Math.min(ww,Math.floor(f.wordMs/85)) : Math.max(0, ww-Math.floor((f.wordMs-delAt)/35));
+  r.put(f.word.slice(0,shown), C.fg);
+  const typing = f.wordMs < ww*85 || f.wordMs >= delAt;
+  r.put(typing || Math.floor(f.now/450)%2===0 ? "▌" : " ", C.acc);
+  for (let i=shown;i<ww;i++) r.put(" ",null);
+  detail(r,f); return r;
+};
+S.quiet = f => { const r = new Row(f.width); r.gap(2); r.put("thinking…", C.mut, false, true);
+  if (f.detail && r.room>=3+f.detail.length){ r.put(" · ",C.mut,false,true); r.put(f.detail,C.mut,false,true); } return r; };
+
+const STYLES = [
+  ["tape","a live hex dump, the word cracked out of memory",140],
+  ["shimmer","light sweeping along the word",70],
+  ["spinner","the braille spinner and the word",80],
+  ["dots","the word and a filling ellipsis",380],
+  ["aurora","the theme's colours drifting through the word",60],
+  ["wave","a sine of blocks rolling by",50],
+  ["trace","a sine drawn in braille dots",50],
+  ["bars","an equalizer bouncing to its own beat",60],
+  ["ember","low flames flickering in warm colours",45],
+  ["scanner","a light sweeping back and forth",45],
+  ["flow","an indeterminate progress bar",40],
+  ["pulse","a heart monitor drawing its beat",55],
+  ["comet","a comet crossing with a tail of dust",38],
+  ["pong","a ball bouncing between two walls",40],
+  ["ripple","rings spreading from the middle",120],
+  ["stars","a strip of night sky, twinkling",80],
+  ["matrix","digital rain in the theme's green",50],
+  ["decrypt","the word cracked out of noise",55],
+  ["typewriter","typed, held, deleted, the next one typed",35],
+  ["quiet","nothing moves: a muted word",0],
+];
+
+// ── page ──────────────────────────────────────────────────────────────────
+const grid = document.getElementById("grid"), rows = [];
+for (const [name, blurb] of STYLES){
+  const s = document.createElement("section"); s.className="s"; s.id=name;
+  s.innerHTML = `<h2><b>${name}</b><span>${blurb}</span>${name==="tape"?"<em>default</em>":""}</h2><div class="term"><span class="row"></span></div>`;
+  grid.append(s); rows.push([name, s.querySelector(".row")]);
+}
+const accents = document.getElementById("accents");
+for (const v of ACCENTS){
+  const b = document.createElement("button"); b.className="chip"; b.style.background=`var(${v})`;
+  b.setAttribute("aria-pressed", v===accentVar); b.title = v.replace("--c-","").replace("--acc","accent");
+  b.onclick = () => { accentVar=v; for (const x of accents.querySelectorAll(".chip")) x.setAttribute("aria-pressed", x===b); readColours(); draw(performance.now(), true); };
+  accents.append(b);
+}
+const width = document.getElementById("width"), wv = document.getElementById("wv"), det = document.getElementById("detail");
+width.oninput = () => { wv.textContent = width.value; draw(performance.now(), true); };
+det.onchange = () => draw(performance.now(), true);
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { readColours(); draw(performance.now(), true); });
+
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const t0 = performance.now() - 1200;
+let last = 0;
+function draw(ts, force){
+  if (!force && ts - last < 33) { if (!still) requestAnimationFrame(draw); return; }
+  last = ts;
+  const now = Math.floor(ts - t0), turn = Math.floor(now / WORD_MS);
+  const f = {now, width:+width.value, word: WORDS[hash(turn+1) % WORDS.length], wordMs: now - turn*WORD_MS, span: WORD_MS,
+             detail: det.checked ? (now/1000).toFixed(1)+"s" : ""};
+  for (const [name, el] of rows) el.innerHTML = S[name](f).html();
+  if (!still && !force) requestAnimationFrame(draw);
+}
+readColours();
+draw(performance.now(), true);
+if (!still) requestAnimationFrame(draw);
+</script>
+</html>

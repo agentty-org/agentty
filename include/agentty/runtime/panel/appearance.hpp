@@ -40,6 +40,8 @@ inline constexpr std::string_view kApTier       = "tier";
 inline constexpr std::string_view kApPolarity   = "polarity";
 inline constexpr std::string_view kApDensity    = "density";
 inline constexpr std::string_view kApShape      = "shape";
+// The animation above the composer while the model works.
+inline constexpr std::string_view kApActivity   = "activity";
 inline constexpr std::string_view kApProseWidth = "prose_width";
 inline constexpr std::string_view kApCompact    = "compact_turns";
 inline constexpr std::string_view kApThreadPeek = "thread_preview";

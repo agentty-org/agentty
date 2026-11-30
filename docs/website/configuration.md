@@ -18,7 +18,7 @@ Your settings live in `~/.agentty/settings.json` (under `$AGENTTY_HOME` if you s
 | Reasoning effort, favourite models | the model picker ([[Ctrl+/]]) |
 | Permission profile | [[S-Tab]] |
 | Compaction depth | [[Ctrl+K]] → *Compaction depth* (see [Providers](/docs/providers#1m-context-models) for when to raise it on a 1M-context model) |
-| Appearance (theme, colours, density…) | [[Ctrl+K]] → **Appearance** ([details](/docs/interface#appearance)) |
+| Appearance (theme, colours, density, shape, thinking animation…) | [[Ctrl+K]] → **Appearance** ([details](/docs/interface#appearance), [every animation live](/thinking)) |
 | Smart Mode toggles | [[Ctrl+S]] |
 | Web search (`"web_search"`) | [[Ctrl+K]] → Settings → Web Search ([below](#web-search)) |
 | Paste (`"paste"`) | Settings → Paste, or `agentty paste config` ([below](#paste)) |

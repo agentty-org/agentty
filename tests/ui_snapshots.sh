@@ -44,6 +44,7 @@ shape-fill-run|--run
 shape-fill-reasoning|--reasoning
 run|--run
 shape-fill-panels|--all-panels
+activity|--activity
 '
 fail=0
 tmp=$(mktemp)

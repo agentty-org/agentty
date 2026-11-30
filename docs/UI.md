@@ -387,15 +387,18 @@ the rail, above a turn. Triggered by `Turn::Config::checkpoint_above`
 
 ```cpp
 struct ActivityIndicator::Config {
-    Color       edge_color = Color::cyan();
-    std::string spinner_glyph;
-    std::string label;
+    Color       edge_color;                 // the model's accent
+    std::string detail;                     // "3.4s", or empty
+    std::vector<std::string_view> words;    // rotated, one every 3.2 s
 };
 ```
 
-`▎ ⠋ streaming…` — floats at the bottom of the thread when the model
-is mid-stream and the active turn has no Timeline visible (Timeline
-already carries the in-flight signal).
+One row at the bottom of the thread while the model is working and
+nothing has arrived yet (Timeline already carries the in-flight signal
+once a tool is running). What the row looks like is the user's
+**Thinking animation** (`ui.activity`): the default hex tape, drawn by
+the widget itself, or one of the styles in `look/thinking.hpp`
+(`look::kThinkings`) — see [LOOK.md](LOOK.md#thinking-animations-the-row-above-the-composer).
 
 Adapter: `thread/activity_indicator.cpp::activity_indicator_config(m)`
 returns `optional<ActivityIndicator::Config>` so the bottom slot

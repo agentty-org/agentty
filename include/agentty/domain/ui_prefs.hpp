@@ -147,6 +147,10 @@ struct Prefs {
     // Empty = stroke, so a settings file from before this setting, or a
     // shape this build doesn't know, falls back instead of failing.
     std::string shape;
+    // What the row above the composer shows while the model works and
+    // nothing has arrived yet. A name from maya::look::kThinkings ("tape",
+    // "wave", "matrix", ...). Empty = the tape; an unknown name falls back.
+    std::string activity;
     // Reading measure for assistant prose, in columns. Long lines are hard
     // to track back to the next line's start; 0 means "no cap".
     int        prose_width = 0;
@@ -312,6 +316,7 @@ constexpr void for_each_field(F&& f) {
     f(&Prefs::polarity,         std::string_view{"polarity"});
     f(&Prefs::density,          std::string_view{"density"});
     f(&Prefs::shape,            std::string_view{"shape"});
+    f(&Prefs::activity,         std::string_view{"activity"});
     f(&Prefs::prose_width,      std::string_view{"prose_width"});
     f(&Prefs::compact_turns,    std::string_view{"compact_turns"});
     f(&Prefs::thread_preview,   std::string_view{"thread_preview"});

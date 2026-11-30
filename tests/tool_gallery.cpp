@@ -56,6 +56,7 @@
 #include "agentty/runtime/view/thread/turn/question.hpp"
 
 #include <maya/widget/agentty/look.hpp>
+#include <maya/widget/agentty/activity_indicator.hpp>
 #include <format>
 #include <maya/runtime.hpp>
 #include <maya/core/anim_clock.hpp>
@@ -1239,6 +1240,24 @@ int main(int argc, char** argv) {
         else if (a == "--run") { render_run(cols); return 0; }
         else if (a == "--viewer-agent") { render_viewer_agent(cols); return 0; }
         else if (a == "--bench-thinking") { bench_thinking(cols); return 0; }
+        else if (a == "--activity") {
+            // Every thinking-row style, each at three moments of a frozen
+            // clock, so the snapshot pins motion as well as the look.
+            static constexpr std::string_view kWords[] = {"pondering", "weighing", "tracing"};
+            for (const auto& t : maya::look::kThinkings) {
+                maya::look::set_thinking(t.name);
+                for (const std::int64_t at : {1200LL, 2950LL, 4400LL}) {
+                    maya::testing::freeze_anim_clock(at);
+                    maya::ActivityIndicator::Config ind;
+                    ind.edge_color = maya::Color::slot(maya::ThemeSlot::Accent);
+                    ind.words.assign(std::begin(kWords), std::end(kWords));
+                    ind.detail = "3.4s";
+                    emit_element(std::string{t.name} + " @" + std::to_string(at) + "ms",
+                                 maya::ActivityIndicator{ind}.build(), cols);
+                }
+            }
+            return 0;
+        }
         else if (a == "--viewer") {
             std::vector<std::string> w; std::string k;
             for (int j = i + 1; j < argc; ++j) {

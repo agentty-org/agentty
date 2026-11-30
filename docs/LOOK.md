@@ -89,12 +89,20 @@ Shape and it applies live.
 | Shape | Looks like |
 |-------|-----------|
 | stroke | lines: rounded frames, a heavy rail (the default) |
-| **fill** | **no lines at all**: tool cards, the composer and panels are filled panels with soft half-block edges, the turn rail and status bar are solid bars, number gutters are blank |
+| **fill** | **no lines at all**: tool cards, the composer and the status bar are filled panels with soft half-block edges, the turn rail is a solid bar, number gutters are blank |
 
 `fill` is drawn by `BorderStyle::Card` (maya core): the box is filled with
 the surface it sits on, tinted toward its accent, and its edge is
-half-blocks of that fill. Where colours can't be measured (no RGB theme and
-the terminal never reported its background) it falls back to rounded frames.
+half-blocks of that fill (`▄ ▐ ▌ ▀`). The corners are left blank: quadrant
+glyphs (`▗▖▘▝`) are cut at a different pixel than half blocks in some
+terminals (kitty), which left a 1px notch at every corner. Where colours
+can't be measured (no RGB theme and the terminal never reported its
+background) it falls back to rounded frames.
+
+The status bar is a shape-aware widget: `StatusBar::rows()` and
+`Composer::chrome_rows()` tell a host how many rows the chrome takes in the
+shape in force, so budgets (the welcome screen, the slash menu) never
+hard-code them.
 
 **Monotonic.** Every glyph a shape swaps is one column and every frame
 keeps its geometry, so all shapes render every surface in exactly the same
@@ -105,6 +113,45 @@ forward-only). `ui_snapshots` pins each shape (`chrome` is stroke, `shape-fill*`
 Settings saved under the retired names still load: `gui` reads as fill,
 and the old line styles (classic, heavy, sharp, retro, ascii) read as stroke.
 To add a shape, add a row to `kShapes`; the picker lists it automatically.
+
+## Thinking animations: the row above the composer
+
+`thinking.hpp` (included by `look.hpp`) holds **thinking styles**
+(`look::kThinkings`): what `ActivityIndicator` draws while the model works
+and nothing has arrived. The user picks one in Appearance → Thinking
+animation (stored as `ui.activity`); the host publishes it every frame
+with `look::set_thinking()`.
+
+The default, `tape`, is the hex dump `ActivityIndicator` has always drawn
+(its row has `draw == nullptr`). Every other style is one function
+`Element (*)(const ThinkingFrame&)` plus a cadence:
+
+```cpp
+{"comet", "a comet crossing with a tail of dust", 38, thinking_detail::comet},
+```
+
+A `ThinkingFrame` carries the shared animation clock, the width, the
+model's accent, the current word (rotated every 3.2 s from the host's word
+pool), how far into its turn the word is, and the optional detail
+(`3.4s`). The rules every style keeps:
+
+- **One row, never wider than given.** `Row::put` refuses a glyph that
+  doesn't fit; `art_cols()` gives the art what's left after the word, so a
+  narrow terminal sheds the art, then the detail, and keeps the word.
+- **A pure function of the clock.** No state: every instance moves in
+  lockstep and `testing::freeze_anim_clock` pins a frame.
+- **Wakes only when it changes.** `step_ms` is fed to
+  `anim::keep_animating_after`, so the loop sleeps between frames; a still
+  style (`quiet`) has 0.
+- **Theme colours only.** The accent, `Muted`, `Text`, `Background` and the
+  palette slots; gradients mix measured RGB and fall back to the nearer end
+  when the theme can't be measured.
+
+`tool_gallery --activity` renders every style at three frozen moments;
+the `activity` snapshot in `ui_snapshots` pins them. To add a style, write
+the function and add a row; the picker, the setting and the gallery follow.
+The website draws the same set live at <https://agentty.org/thinking>
+(`docs/website/static/thinking.html`); keep its list in step.
 
 ## Examples: restyling by editing the folder only
 
