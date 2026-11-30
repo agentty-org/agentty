@@ -105,6 +105,34 @@ namespace {
 // config parser below.
 [[nodiscard]] std::optional<sandbox_cfg::TrustKind> git_config_target_kind(const fs::path& path);
 
+// Is `path` inside a git dir that is not named .git (a bare repo under any
+// name: HEAD, objects/, refs/), and if so what part? hooks/ is GitHook;
+// config, config.worktree and info/attributes are GitConfig; the rest is state.
+[[nodiscard]] std::optional<sandbox_cfg::TrustKind> bare_git_kind(const fs::path& path) {
+    std::error_code ec;
+    fs::path p = fs::weakly_canonical(path, ec);
+    if (ec) p = path;
+    std::vector<fs::path> below;   // components between the candidate dir and the file
+    fs::path d = p.parent_path();
+    below.push_back(p.filename());
+    for (int up = 0; up < 6 && !d.empty() && d != d.root_path(); ++up) {
+        std::error_code e1, e2, e3;
+        if (d.filename() != ".git" && fs::is_regular_file(d / "HEAD", e1)
+            && fs::is_directory(d / "objects", e2) && fs::is_directory(d / "refs", e3)) {
+            const auto& first = below.back();
+            if (first == "hooks") return sandbox_cfg::TrustKind::GitHook;
+            if (below.size() == 1 && (first == "config" || first == "config.worktree"))
+                return sandbox_cfg::TrustKind::GitConfig;
+            if (below.size() == 2 && first == "info" && below.front() == "attributes")
+                return sandbox_cfg::TrustKind::GitConfig;
+            return std::nullopt;
+        }
+        below.push_back(d.filename());
+        d = d.parent_path();
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] bool within(const fs::path& p, const fs::path& root) {
     if (p == root) return true;
     auto [r, q] = std::mismatch(root.begin(), root.end(), p.begin(), p.end());
@@ -236,6 +264,9 @@ Verdict check_with(std::string_view path, std::string_view tool,
         if (const auto k = git_config_target_kind(fs::path{path})) {
             trusted = true;
             kind = *k;
+        } else if (const auto b = bare_git_kind(fs::path{path})) {
+            trusted = true;
+            kind = *b;
         }
     }
 
@@ -495,6 +526,10 @@ struct Listing {
     fs::file_time_type mtime{};
     std::size_t entries = 0;
     bool has_cmake_cache = false;
+    // HEAD (a file), objects/ and refs/ directly inside: git's own test for a
+    // git dir, so a bare repository under any name is one (iter.ca, "buried
+    // bare repos"). Only meaningful for a dir not named .git.
+    bool git_shaped = false;
     std::vector<Sub> dirs;
     std::vector<File> trusted;   // trusted-shaped files, git noise dropped
 };
@@ -580,18 +615,22 @@ ListingPtr list_dir(ListingWalk& walk, const fs::path& dir) {
     l->mtime = mtime;
     fs::directory_iterator it{dir, fs::directory_options::skip_permission_denied, ec};
     if (ec) return std::nullopt;
+    bool head = false, objects = false, refs = false;
     while (it != fs::directory_iterator{}) {
         const fs::directory_entry& e = *it;
         ++l->entries;
         std::error_code tec;
         if (e.is_directory(tec)) {
             const fs::path& p = e.path();
+            if (p.filename() == "objects") objects = true;
+            if (p.filename() == "refs") refs = true;
             l->dirs.push_back({p.filename().string(), e.is_symlink(tec),
                                git_noise(p, true) || agentty_noise(p),
                                is_trusted_dir(p.string())});
         } else {
             const fs::path& p = e.path();
             if (p.filename() == "CMakeCache.txt") l->has_cmake_cache = true;
+            if (p.filename() == "HEAD" && e.is_regular_file(tec)) head = true;
             std::string ps = p.string();
             sandbox_cfg::TrustKind kind{};
             if (sandbox_cfg::is_host_trusted(ps, &kind) && !git_noise(p))
@@ -604,6 +643,11 @@ ListingPtr list_dir(ListingWalk& walk, const fs::path& dir) {
             return maya::shared<Listing>::make(std::move(built));   // partial: never cached
         }
     }
+    l->git_shaped = head && objects && refs && dir.filename() != ".git";
+    // A bare repo's object store and refs are state, like .git's: never walked.
+    if (l->git_shaped)
+        for (auto& s : l->dirs)
+            if (s.name != "hooks" && s.name != "info") s.noise = true;
     auto frozen = maya::shared<Listing>::make(std::move(built));
     if (fs::file_time_type::clock::now() - mtime >= kRacyWindow)
         walk.fresh.insert_or_assign(std::move(key), frozen);
@@ -957,11 +1001,12 @@ constexpr std::string_view kPriorityDirs[] = {
 // sub-package, and every real layout keeps these near the root.
 constexpr int kShallowDepth = 3;
 
-struct ShallowHit { fs::path path; bool link = false; };
+struct ShallowHit { fs::path path; bool link = false; bool bare = false; };
 
 // Every priority-named dir within kShallowDepth of `base`, by the walk's skip
-// rules. The snapshot and review() both find git dirs through this, so the
-// dirs one anchors and the other compares cannot drift apart.
+// rules, plus every git-shaped dir (a bare repo under any name). The snapshot
+// and review() both find git dirs through this, so the dirs one anchors and
+// the other compares cannot drift apart.
 [[nodiscard]] std::vector<ShallowHit> shallow_scan(ListingWalk& walk, const fs::path& base) {
     std::vector<ShallowHit> out;
     std::vector<std::pair<fs::path, int>> stack{{base, 0}};
@@ -973,6 +1018,10 @@ struct ShallowHit { fs::path path; bool link = false; };
         if (!lp) continue;
         const Listing* l = &**lp;
         if (depth > 0 && l->has_cmake_cache) continue;
+        if (depth > 0 && l->git_shaped) {
+            out.push_back({dir, false, true});
+            continue;
+        }
         seen += l->entries;
         for (const auto& s : l->dirs) {
             fs::path p = dir / s.name;
@@ -987,14 +1036,34 @@ struct ShallowHit { fs::path path; bool link = false; };
     return out;
 }
 
-// Every `.git` dir the shallow scan finds under `root`, sorted. review() runs
-// it again after a command that may have moved them; the listing cache is
-// keyed by mtime, and a rename bumps the parent's.
+// The submodule git dirs under one git dir: modules/<name>, and theirs in turn.
+// git runs their hooks and config like the top one's, so review() must see a
+// new one appear (a recursive clone writes them; CVE-2024-32002, -2025-48384).
+void submodule_git_dirs(const fs::path& git_dir, std::vector<std::string>& out, int depth = 0) {
+    if (depth > 4) return;
+    std::error_code ec;
+    for (fs::directory_iterator it{git_dir / "modules", fs::directory_options::skip_permission_denied, ec};
+         !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+        std::error_code e1, e2;
+        if (!it->is_directory(e1) || it->is_symlink(e2)) continue;
+        const fs::path m = it->path();
+        if (fs::is_regular_file(m / "HEAD", e1)) out.push_back(m.string());
+        submodule_git_dirs(m, out, depth + 1);
+    }
+}
+
+// Every git dir the shallow scan finds under `root` (.git, bare repos under
+// any name, and their submodule git dirs), sorted. review() runs it again
+// after a command that may have moved them; the listing cache is keyed by
+// mtime, and a rename bumps the parent's.
 [[nodiscard]] std::vector<std::string> scan_git_dirs(const fs::path& root) {
     ListingWalk walk;
     std::vector<std::string> out;
     for (const auto& h : shallow_scan(walk, root))
-        if (h.path.filename() == ".git" && !h.link) out.push_back(h.path.string());
+        if ((h.bare || h.path.filename() == ".git") && !h.link) {
+            out.push_back(h.path.string());
+            submodule_git_dirs(h.path, out);
+        }
     std::ranges::sort(out);
     return out;
 }
@@ -1095,6 +1164,7 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
     // Directories the priority pass walked in full. The general walk below
     // skips them, or it records their roots twice and walks .git again.
     std::unordered_set<std::string> walked;
+    std::vector<fs::path> bare_dirs;
     {
         // Find the priority directories with a SHALLOW scan (they live at or
         // near the workspace root in every real layout), then walk each fully.
@@ -1106,10 +1176,32 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
                 targets.push_back(std::move(p));
         }
         for (auto& h : shallow_scan(walk, base)) {
-            if (h.path.filename() == ".git" && !h.link) snap.git_dirs.push_back(h.path.string());
+            if ((h.bare || h.path.filename() == ".git") && !h.link) {
+                snap.git_dirs.push_back(h.path.string());
+                submodule_git_dirs(h.path, snap.git_dirs);
+            }
+            if (h.bare) bare_dirs.push_back(h.path);
             targets.push_back(std::move(h.path));
         }
         std::ranges::sort(snap.git_dirs);
+        // A bare repo's config and hooks match no shape rule (its dir is not
+        // .git), so record them by position: they are what git runs there.
+        for (const auto& b : bare_dirs) {
+            for (const char* f : {"config", "config.worktree"})
+                if (std::error_code bec; fs::is_regular_file(b / f, bec))
+                    record((b / f).string(), sandbox_cfg::TrustKind::GitConfig);
+            const fs::path hooks = b / "hooks";
+            std::error_code hec;
+            if (!fs::is_directory(hooks, hec) || fs::is_symlink(fs::symlink_status(hooks, hec)))
+                continue;
+            snap.roots.push_back(hooks.string());
+            snap.pinned_dirs.push_back(hooks.string());
+            for (fs::directory_iterator it{hooks, fs::directory_options::skip_permission_denied, hec};
+                 !hec && it != fs::directory_iterator{}; it.increment(hec))
+                if (std::error_code fec; it->is_regular_file(fec)
+                    && it->path().extension() != ".sample")
+                    record(it->path().string(), sandbox_cfg::TrustKind::GitHook);
+        }
         // Uncapped. Pruning .git/objects and friends is what keeps it cheap.
         for (const auto& t : targets) {
             std::vector<fs::path> st{t};
@@ -1183,7 +1275,8 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
             const bool main = dir.filename() == ".git";
             const bool sub = dir.parent_path().filename() == "modules"
                 && std::ranges::find(dir, fs::path{".git"}) != dir.end();
-            if (main || sub) configs.emplace_back(p, dir);
+            const bool bare = std::ranges::find(bare_dirs, dir) != bare_dirs.end();
+            if (main || sub || bare) configs.emplace_back(p, dir);
         }
         // Inside the workspace, re-rooted onto `base`. `allow_git` admits paths
         // under a git dir, which an include may legitimately be.
@@ -1383,7 +1476,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
             const std::string p = dit->path().string();
             if (std::ranges::binary_search(known, p)) continue;
             sandbox_cfg::TrustHandoff h;
-            h.kind = sandbox_cfg::TrustKind::GitConfig;
+            h.kind = sandbox_cfg::TrustKind::GitHook;
             h.write.path = p;
             h.write.command = std::string{tool};
             h.write.at_ms = now_ms();

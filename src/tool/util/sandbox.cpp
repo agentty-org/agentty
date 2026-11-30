@@ -29,6 +29,7 @@
 
 #include <maya/runtime.hpp>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -737,7 +738,9 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
             if (under_mask(g) || fs::is_symlink(fs::symlink_status(g, plec))) continue;
             p.handoff_anchor.push_back(g);
             const std::string wt = fs::path{g}.parent_path().string();
-            if (strict && wt != p.workspace && !under_mask(wt)
+            // Only a .git's parent is a worktree: a submodule or bare git dir's
+            // parent is git state (.git/modules) or ordinary source.
+            if (strict && fs::path{g}.filename() == ".git" && wt != p.workspace && !under_mask(wt)
                 && !fs::is_symlink(fs::symlink_status(wt, plec)))
                 p.handoff_anchor.push_back(wt);
         }
@@ -1762,13 +1765,38 @@ SubprocessResult run_argv(const std::vector<std::string>& argv,
 
 namespace {
 // Program-naming keys a global `-c` can switch off, for the no-sandbox path
-// only. Not complete: filter.<driver>.clean/smudge has no global off switch
-// (each driver is named in the repo's own config), which is why the sandbox,
-// not this list, is the protection.
+// only. Filter drivers have no global switch, so git_filter_overrides also
+// empties every driver the repo's config defines. Still not a wall: the
+// sandbox is the protection, this narrows what runs without one.
 constexpr std::string_view kGitHostOverrides[] = {
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
+    // An implicit bare repo (a dir with HEAD, objects, refs) is refused, so a
+    // repo planted under another name cannot be the one agentty runs git in.
+    "safe.bareRepository=explicit",
 };
+
+// `-c filter.<d>.clean= ...` for every filter driver defined in any config
+// scope. Listing config runs nothing a config names (verified on git 2.56).
+[[nodiscard]] std::vector<std::string> git_filter_overrides(const std::string& repo_root) {
+    std::vector<std::string> out;
+    auto r = run_argv_s({"git", "-C", repo_root, "config", "--name-only",
+                         "--get-regexp", "^filter\\."},
+                        64 * 1024, std::chrono::seconds{5});
+    if (!r.started || r.exit_code != 0) return out;
+    std::set<std::string> drivers;
+    std::istringstream in(r.output);
+    for (std::string line; std::getline(in, line);) {
+        if (const auto dot = line.rfind('.'); dot != std::string::npos && dot > 7)
+            drivers.insert(line.substr(0, dot));   // "filter.<driver>"
+    }
+    for (const auto& d : drivers)
+        for (const char* k : {".clean=", ".smudge=", ".process=", ".required=false"}) {
+            out.emplace_back("-c");
+            out.push_back(d + k);
+        }
+    return out;
+}
 
 [[nodiscard]] SubprocessResult git_refused(std::string why) {
     SubprocessResult r;
@@ -1785,8 +1813,10 @@ SubprocessResult run_git_confined(const std::string& repo_root,
                                   const std::vector<std::pair<std::string, std::string>>& env) {
     std::vector<std::string> git{"git", "-C", repo_root};
     const bool confined = is_active();
-    if (!confined)
+    if (!confined) {
         for (auto kv : kGitHostOverrides) { git.emplace_back("-c"); git.emplace_back(kv); }
+        for (auto& o : git_filter_overrides(repo_root)) git.push_back(std::move(o));
+    }
     git.insert(git.end(), args.begin(), args.end());
 
     if (!confined) {
