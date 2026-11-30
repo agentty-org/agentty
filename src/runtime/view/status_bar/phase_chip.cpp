@@ -104,7 +104,7 @@ maya::PhaseChip::Config phase_chip_config(const Model& m) {
         else                        tool = std::string{running_tool_name(m)};
         verb = tool.empty() ? std::string{"approve?"} : ("approve " + tool);
         if (m.d.pending_question) { glyph = "?"; verb = "answer the question"; }
-        if (m.d.pending_git_review) { glyph = "!"; verb = "review git changes: u undo / a allow"; }
+        if (m.d.pending_git_review) { glyph = "!"; verb = "review git changes: n undo / y allow"; }
     }
     // ── 2. compacting ─────────────────────────────────────────────────
     // Long-running history summarisation. Survives across the synthetic

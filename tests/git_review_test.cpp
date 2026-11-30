@@ -161,6 +161,7 @@ TEST_CASE("git review: the Undo worker deletes only regular files inside a git d
     { std::ofstream(root / "src" / "keep.txt") << "x\n"; }
     // A link inside .git to a file outside it: resolved, it is not in a git dir.
     fs::create_symlink(root / "src" / "keep.txt", root / ".git" / "hooks" / "pre-push", ec);
+    REQUIRE_FALSE(ec);
 
     CHECK(A::tools::util::handoff::in_git_dir((root / ".git" / "commondir").string()));
     CHECK_FALSE(A::tools::util::handoff::in_git_dir((root / "src" / "keep.txt").string()));
