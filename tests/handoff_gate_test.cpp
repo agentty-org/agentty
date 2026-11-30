@@ -157,11 +157,62 @@ TEST_CASE("handoff: refuse actually refuses, and says what to do instead") {
 TEST_CASE("handoff: warn allows the write but still reports it") {
     Fresh fresh;
 
-    auto v = hg::check_with("/work/.git/config", "edit", Policy::Warn);
+    auto v = hg::check_with("/work/.vscode/tasks.json", "edit", Policy::Warn);
     CHECK(v.allowed);          // the write proceeds
     CHECK(v.is_handoff);       // and it is still an event
-    CHECK(v.kind == Kind::GitConfig);
+    CHECK(v.kind == Kind::EditorTask);
     CHECK_FALSE(v.reason.empty());
+}
+
+TEST_CASE("handoff: git paths follow the git switches, never the trusted-files policy") {
+    Fresh fresh;
+
+    // Guards on: refused under every policy, Allow included.
+    for (auto p : {Policy::Refuse, Policy::Warn, Policy::Allow}) {
+        sandbox_cfg::Config c;
+        c.handoff = p;
+        CHECK_FALSE(hg::check_with("/work/.git/config", "edit", c).allowed);
+        CHECK_FALSE(hg::check_with("/work/.git/hooks/pre-commit", "write", c).allowed);
+    }
+
+    // Each switch frees only its own kind, whatever the policy says.
+    sandbox_cfg::Config c;
+    c.handoff = Policy::Refuse;
+    c.git_hooks_ro = false;
+    auto hook = hg::check_with("/work/.git/hooks/pre-commit", "write", c);
+    CHECK(hook.allowed);
+    CHECK(hook.kind == Kind::GitHook);
+    CHECK_FALSE(hg::check_with("/work/.git/config", "edit", c).allowed);
+    c.git_hooks_ro = true;
+    c.git_config_ro = false;
+    CHECK(hg::check_with("/work/.git/config", "edit", c).allowed);
+    CHECK(hg::check_with("/work/.git/modules/lib/hooks/post-checkout", "write", c).kind
+          == Kind::GitHook);
+
+    // Allowed or not, every git write is in the feed.
+    CHECK(hg::handoff_feed().size() >= 3);
+}
+
+TEST_CASE("handoff: guarded git commands are refused before they run") {
+    Fresh fresh;
+    sandbox_cfg::Config c;
+    c.git_guarded = {"git config", "git remote add"};
+    for (auto cmd : {"git config core.fsmonitor x", "git -C sub -c a=b config --add x y",
+                     "cd x && git config user.name y", "FOO=1 /usr/bin/git config x",
+                     "echo hi; git remote add origin u", "sudo -u me git config x"}) {
+        INFO(cmd);
+        CHECK_FALSE(hg::check_git_command_with(cmd, "shell", c).allowed);
+    }
+    for (auto cmd : {"git status", "git commit -m 'git config'", "echo git config",
+                     "git remote -v", "git configure", "grep git config.txt"}) {
+        INFO(cmd);
+        CHECK(hg::check_git_command_with(cmd, "shell", c).allowed);
+    }
+    // An option entry matches as an option, wherever it sits.
+    c.git_guarded = {"git clone --recurse-submodules"};
+    CHECK_FALSE(hg::check_git_command_with("git clone u d --recurse-submodules", "shell", c).allowed);
+    CHECK_FALSE(hg::check_git_command_with("git clone --recurse-submodules=lib u", "shell", c).allowed);
+    CHECK(hg::check_git_command_with("git clone u", "shell", c).allowed);
 }
 
 TEST_CASE("handoff: allow is silent in the verdict but NOT in the feed") {
