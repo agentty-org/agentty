@@ -177,6 +177,16 @@ TEST_CASE("sandbox: agentty's own git does not run a repo's fsmonitor or hooks o
     fs::permissions(repo / ".git" / "hooks" / "post-index-change", fs::perms::owner_all, ec);
     { std::ofstream(repo / "f") << "x\n"; }
 
+    // Prime the driver cache before the `late` driver exists, then define it:
+    // the config's stamp changes, so the next call must look again.
+    (void)ag::run_git_confined(r, {"status", "--porcelain"}, 4096, std::chrono::seconds{10});
+    {
+        std::ofstream cfg(repo / ".git" / "config", std::ios::app);
+        cfg << "[filter \"late\"]\n\tclean = \"touch " << marker.string() << "; cat\"\n";
+    }
+    { std::ofstream(repo / ".gitattributes", std::ios::app) << "g filter=late\n"; }
+    { std::ofstream(repo / "g") << "y\n"; }
+
     (void)ag::run_git_confined(r, {"status", "--porcelain"}, 4096, std::chrono::seconds{10});
     (void)ag::run_git_confined(r, {"add", "-A"}, 4096, std::chrono::seconds{10});
     CHECK_FALSE(fs::exists(marker));
