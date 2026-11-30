@@ -134,6 +134,11 @@ enum class TrustKind : std::uint8_t {
 // or an alias gets past it, and the read-only binds are the protection.
 [[nodiscard]] bool git_command_matches(std::string_view command_line, std::string_view rule);
 
+// A guarded git command, normalised: single spaces, starting with `git` and at
+// least one more word. Empty when it is not one. Quotes and shell operators are
+// refused, because the matcher compares plain words.
+[[nodiscard]] std::string normalize_git_rule(std::string_view v);
+
 // An agent-authored write to something the host trusts. The thing worth
 // interrupting a user for.
 struct TrustHandoff {

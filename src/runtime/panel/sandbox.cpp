@@ -774,26 +774,7 @@ form::Field list_entry_number(std::string_view id, std::string label,
     return text_field(id, std::move(label), std::move(help), {});
 }
 
-// A guarded git command, normalised: single spaces, starting with `git` and at
-// least one more word. Empty when it is not one. Quotes and shell operators are
-// refused, because the matcher compares plain words.
-[[nodiscard]] static std::string normalize_git_rule(std::string_view v) {
-    std::string out;
-    std::size_t words = 0;
-    for (std::size_t i = 0; i < v.size();) {
-        while (i < v.size() && (v[i] == ' ' || v[i] == '\t')) ++i;
-        const std::size_t s = i;
-        while (i < v.size() && v[i] != ' ' && v[i] != '\t') ++i;
-        if (i == s) break;
-        const auto w = v.substr(s, i - s);
-        if (w.find_first_of("'\";&|()<>$`\\") != std::string_view::npos) return {};
-        if (words == 0 && w != "git") return {};
-        if (!out.empty()) out += ' ';
-        out += w;
-        ++words;
-    }
-    return words >= 2 ? out : std::string{};
-}
+using sandbox_cfg::normalize_git_rule;
 
 // A portable env var name, `[A-Za-z_][A-Za-z0-9_]*`, optionally ending in
 // ONE parenthesised alphanumeric group: Windows names a few of its own that

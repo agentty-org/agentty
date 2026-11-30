@@ -447,10 +447,11 @@ constexpr std::string_view kSkipDirs[] = {
 // Everything a host tool actually RUNS from .git lives in one of these.
 constexpr std::string_view kGitWatch[] = {"hooks", "info"};
 
-// The files directly in a git dir that git reads as configuration. The rest
-// (HEAD, index, packed-refs, COMMIT_EDITMSG, ORIG_HEAD, ...) is state git
-// rewrites by renaming a lock file over it, which a read-only bind breaks.
-constexpr std::string_view kGitWatchFiles[] = {"config", "config.worktree"};
+// The files directly in a git dir that git reads as configuration, or that
+// redirect git to another one (commondir names the dir whose config it reads).
+// The rest (HEAD, index, packed-refs, COMMIT_EDITMSG, ORIG_HEAD, ...) is state
+// git rewrites by renaming a lock file over it, which a read-only bind breaks.
+constexpr std::string_view kGitWatchFiles[] = {"config", "config.worktree", "commondir"};
 
 // Is `p` inside a git dir, and if so is it a part we care about? `is_dir`
 // says whether p itself is a directory: a FILE directly in the git dir is
@@ -1184,6 +1185,15 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
             targets.push_back(std::move(h.path));
         }
         std::ranges::sort(snap.git_dirs);
+        // Every git dir's hooks/ is pinned whole, not only one holding a live
+        // hook: git init leaves only .sample files, and a new hook is the escape.
+        for (const auto& g : snap.git_dirs) {
+            if (std::ranges::find(bare_dirs, fs::path{g}) != bare_dirs.end()) continue;
+            const fs::path hooks = fs::path{g} / "hooks";
+            if (std::error_code hec; fs::is_directory(hooks, hec)
+                && !fs::is_symlink(fs::symlink_status(hooks, hec)))
+                snap.pinned_dirs.push_back(hooks.string());
+        }
         // A bare repo's config and hooks match no shape rule (its dir is not
         // .git), so record them by position: they are what git runs there.
         for (const auto& b : bare_dirs) {
@@ -1473,6 +1483,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
         for (; !dec && dit != fs::directory_iterator{}; dit.increment(dec)) {
             std::error_code fec;
             if (!dit->is_regular_file(fec) || fec) continue;
+            if (dit->path().extension() == ".sample") continue;   // git never runs one
             const std::string p = dit->path().string();
             if (std::ranges::binary_search(known, p)) continue;
             sandbox_cfg::TrustHandoff h;
@@ -1497,7 +1508,9 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
             std::error_code fec;
             if (dit->is_regular_file(fec) && !fec) {
                 const std::string p = dit->path().string();
-                if (!std::ranges::binary_search(known, p)) {
+                const bool pinned = std::ranges::find(before.pinned_dirs,
+                    dit->path().parent_path().string()) != before.pinned_dirs.end();
+                if (!pinned && !std::ranges::binary_search(known, p)) {
                     sandbox_cfg::TrustKind kind{};
                     if (sandbox_cfg::is_host_trusted(p, &kind) && !git_noise(dit->path())) {
                         sandbox_cfg::TrustHandoff h;

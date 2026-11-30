@@ -240,3 +240,21 @@ TEST_CASE("sandbox presets: a settings file from before the git section keeps it
         CHECK(back.git_guarded == chosen.git_guarded);
     }
 }
+
+TEST_CASE("sandbox presets: hand-edited guarded git commands load as the pane would save them") {
+    // A spacing variant matches like its canonical form; an entry the matcher
+    // cannot compare (not git, a quote) is dropped, and duplicates collapse.
+    TmpHome home;
+    (void)reload(sb::apply_posture(sb::Config{}, sb::Posture::Balanced));
+    const fs::path file = home.dir / "settings.json";
+    REQUIRE(fs::exists(file));
+    nlohmann::json j;
+    { std::ifstream in(file); in >> j; }
+    j["sandbox"]["git_guarded"] = {"git  config", "\tgit commit ", "GIT reset",
+                                    "git 'push'", "git", "git config"};
+    { std::ofstream out(file); out << j.dump(); }
+    const auto back = persistence::load_settings(::agentty::IoAccess::grant()).sandbox;
+    const std::vector<std::string> want{"git config", "git commit"};
+    CHECK(back.git_guarded == want);
+    CHECK(sb::detect_posture(back) == sb::Posture::Balanced);
+}

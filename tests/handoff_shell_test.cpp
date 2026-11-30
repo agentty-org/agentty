@@ -346,6 +346,27 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         write_file(g_root / ".git" / "index", "y\n");
         touch_newer(g_root / ".git" / "index");
         CHECK(hg::review_trusted(before, "git commit") == 0);
+
+        // commondir redirects git to another dir's config: a new one is a handoff.
+        hg::clear_handoff_feed();
+        before = hg::snapshot_trusted(g_root.string());
+        write_file(g_root / ".git" / "commondir", "../../elsewhere\n");
+        CHECK(hg::review_trusted(before, "echo") == 1);
+        fs::remove(g_root / ".git" / "commondir");
+
+        // A hooks dir holding only samples is pinned, and a new hook in it is
+        // reported once (pinned pass), not again by the root re-scan.
+        write_file(g_root / ".git" / "hooks" / "pre-push.sample", "#!/bin/sh\n");
+        before = hg::snapshot_trusted(g_root.string());
+        CHECK(std::ranges::any_of(before.pinned_dirs, [](const std::string& d) {
+            return fs::path(d).generic_string().ends_with(".git/hooks");
+        }));
+        hg::clear_handoff_feed();
+        write_file(g_root / ".git" / "hooks" / "post-merge", "#!/bin/sh\n");
+        write_file(g_root / ".git" / "hooks" / "post-merge.sample", "#!/bin/sh\n");
+        CHECK(hg::review_trusted(before, "echo") == 1);
+        fs::remove(g_root / ".git" / "hooks" / "post-merge");
+        fs::remove(g_root / ".git" / "hooks" / "post-merge.sample");
     }
 
     // ── 11. what .git/config points at is trusted too ─────────────────────
@@ -372,8 +393,15 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         CHECK(has("tools/fsmon.sh"));
         CHECK(has("tools/clean.sh"));
         CHECK_FALSE(has("tools/other.sh"));
-        REQUIRE(snap.pinned_dirs.size() == 1);
-        CHECK(fs::path(snap.pinned_dirs.front()).filename() == ".husky");
+        // Every git dir's hooks/ is pinned as well; these count the hooksPath ones.
+        const auto path_pins = [](const hg::TrustedSnapshot& s) {
+            std::vector<std::string> out;
+            for (const auto& d : s.pinned_dirs)
+                if (fs::path(d).filename() != "hooks") out.push_back(d);
+            return out;
+        };
+        REQUIRE(path_pins(snap).size() == 1);
+        CHECK(fs::path(path_pins(snap).front()).filename() == ".husky");
 
         // A brand-new file in the hook dir is a hook, whatever it is called.
         hg::clear_handoff_feed();
@@ -383,7 +411,7 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
 
         // A target outside the workspace is not ours to pin.
         write_file(g_root / ".git" / "config", "[core]\n\thooksPath = /usr\n");
-        CHECK(hg::snapshot_trusted(g_root.string()).pinned_dirs.empty());
+        CHECK(path_pins(hg::snapshot_trusted(g_root.string())).empty());
     }
 
     // ── 12. the config syntax git really accepts ──────────────────────────
@@ -443,7 +471,9 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
             write_file(g_root / "big" / ("f" + std::to_string(i) + ".ts"), "x\n");
         write_file(g_root / "big" / "pre-push", "#!/bin/sh\n");
         snap = hg::snapshot_trusted(g_root.string());
-        CHECK(snap.pinned_dirs.empty());
+        CHECK(std::ranges::none_of(snap.pinned_dirs, [](const std::string& d) {
+            return fs::path(d).filename() == "big";
+        }));
         CHECK(has(snap, "big/pre-push"));
         CHECK_FALSE(has(snap, "big/f0.ts"));
         CHECK(hg::last_snapshot_large_hook_dir());
