@@ -531,6 +531,64 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         fs::remove_all(g_root / "sub.old");
     }
 
+    // ── 15. a bare repo under any name is a git dir ──────────────────────
+    // iter.ca: HEAD + objects/ + refs/ is a repo to git whatever the dir is
+    // called, so its hooks and config run when git runs inside it.
+    {
+        const fs::path b = g_root / "vendor" / "buried";
+        write_file(b / "HEAD", "ref: refs/heads/main\n");
+        fs::create_directories(b / "objects");
+        fs::create_directories(b / "refs");
+        write_file(b / "config", "[core]\n\tbare = true\n");
+        write_file(b / "hooks" / "post-checkout", "#!/bin/sh\n");
+        auto snap = hg::snapshot_trusted(g_root.string());
+        CHECK(std::ranges::find(snap.git_dirs, b.string()) != snap.git_dirs.end());
+        bool cfg = false, hook = false;
+        for (const auto& e : snap.entries) {
+            if (e.path == (b / "config").string()) cfg = e.kind == sc::TrustKind::GitConfig;
+            if (e.path == (b / "hooks" / "post-checkout").string())
+                hook = e.kind == sc::TrustKind::GitHook;
+        }
+        CHECK(cfg);
+        CHECK(hook);
+        // The write tools see it too, by position rather than by name.
+        CHECK_FALSE(hg::check_with((b / "hooks" / "pre-push").string(), "write",
+                                   sc::HandoffPolicy::Allow).allowed);
+        CHECK_FALSE(hg::check_with((b / "config").string(), "edit",
+                                   sc::HandoffPolicy::Allow).allowed);
+        CHECK(hg::check_with((b / "objects" / "pack").string(), "write",
+                             sc::HandoffPolicy::Refuse).allowed);
+        // And one created during a command is reported.
+        fs::remove_all(g_root / "vendor");
+        auto before = hg::snapshot_trusted(g_root.string());
+        write_file(b / "HEAD", "ref: refs/heads/main\n");
+        fs::create_directories(b / "objects");
+        fs::create_directories(b / "refs");
+        write_file(b / "hooks" / "post-checkout", "#!/bin/sh\n");
+        hg::clear_handoff_feed();
+        CHECK(hg::review_trusted(before, "git init --bare vendor/buried") >= 1);
+        CHECK(events_for("vendor/buried") >= 1);
+        fs::remove_all(g_root / "vendor");
+    }
+
+    // ── 16. a submodule git dir created during a command is reported ─────
+    // A recursive clone writes .git/modules/<name> with its own hooks; that
+    // is how CVE-2024-32002 and CVE-2025-48384 land a hook.
+    {
+        fs::remove_all(g_root / ".git" / "modules" / "evil");
+        auto before = hg::snapshot_trusted(g_root.string());
+        const fs::path m = g_root / ".git" / "modules" / "evil";
+        write_file(m / "HEAD", "ref: refs/heads/main\n");
+        write_file(m / "hooks" / "post-checkout", "#!/bin/sh\n");
+        hg::clear_handoff_feed();
+        CHECK(hg::review_trusted(before, "git clone --recurse-submodules") >= 1);
+        CHECK(events_for("modules/evil") >= 1);
+        // Next command: the new dir is a git dir like the others.
+        const auto next = hg::snapshot_trusted(g_root.string());
+        CHECK(std::ranges::find(next.git_dirs, m.string()) != next.git_dirs.end());
+        fs::remove_all(m);
+    }
+
     hg::clear_handoff_feed();
     fs::remove_all(g_root, ec);
 }

@@ -101,6 +101,7 @@ const RepoInfo& repo() {
         // program a config names; the overrides cover the ones that could.
         auto res = util::run_argv_s(
             {"git", "-C", ws, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+             "-c", "safe.bareRepository=explicit",
              "rev-parse", "--show-toplevel", "--absolute-git-dir"},
             8192, std::chrono::seconds{10});
         if (!res.started || res.exit_code != 0) return r;
@@ -382,7 +383,7 @@ bool create_checkpoint_locked(const std::string& id) {
     // user hasn't configured user.name/email yet.
     auto commit = run_git({"-c", "user.name=agentty",
                            "-c", "user.email=checkpoint@agentty",
-                           "commit-tree", *tree,
+                           "commit-tree", "--no-gpg-sign", *tree,
                            "-m", "agentty checkpoint " + id});
     if (!ok(commit)) return false;
 
