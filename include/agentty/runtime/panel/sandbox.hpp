@@ -94,6 +94,12 @@ inline constexpr std::string_view kSbMaskDepth   = "mask_scan_depth";
 // The row that defends the escape class nobody else defends. See
 // domain/sandbox_provenance.hpp for why it is its own control.
 inline constexpr std::string_view kSbHandoff     = "handoff";
+// Host Handoff's git rows: one switch per guard, and the guarded commands.
+inline constexpr std::string_view kSbGitHooks    = "git_hooks_ro";
+inline constexpr std::string_view kSbGitConfig   = "git_config_ro";
+inline constexpr std::string_view kSbGitPinDirs  = "git_pin_dirs";
+inline constexpr std::string_view kSbGitRepos    = "git_report_repos";
+inline constexpr std::string_view kSbGitGuarded  = "git_guarded";
 
 // ── The live wall report ────────────────────────────────────────────────
 //
@@ -256,7 +262,9 @@ struct SandboxListPane {
     //         the proxy uses (netproxy::normalize_host_entry), so what the
     //         editor accepts is exactly what is enforced
     //   Name  an environment variable name, letters, digits and _ only
-    enum class ListKind : std::uint8_t { Path, Port, Host, Name };
+    //   Git   a git command, `git` then its words; whitespace collapsed so two
+    //         spellings of one command are one entry
+    enum class ListKind : std::uint8_t { Path, Port, Host, Name, Git };
     ListKind kind = ListKind::Path;
     [[nodiscard]] bool numeric() const noexcept { return kind == ListKind::Port; }
 

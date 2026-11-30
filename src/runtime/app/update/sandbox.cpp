@@ -423,6 +423,12 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
                 title = "Custom variables";
                 help  = "additional variable names a command sees unless the "
                         "environment is host \xc2\xb7 the value is passed as you have it";
+            } else if (e.row_id == pn::kSbGitGuarded) {
+                src = &cfg.git_guarded;
+                title = "Guarded git commands";
+                help  = "refused before they run \xc2\xb7 `git remote add` matches "
+                        "`git -C x remote add origin u` \xc2\xb7 the preset's own "
+                        "entries keep it from reading Custom";
             } else {
                 return Cmd::none();   // not a list row
             }
@@ -430,9 +436,10 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
             pn::SandboxList ed;
             using K = pn::SandboxListPane::ListKind;
             const bool names = e.row_id == pn::kSbEnvKeep;
+            const bool git   = e.row_id == pn::kSbGitGuarded;
             ed.pane = pn::build_sandbox_list(e.row_id, std::move(title), std::move(help), *src,
                                              ports ? K::Port : hosts ? K::Host
-                                             : names ? K::Name : K::Path);
+                                             : names ? K::Name : git ? K::Git : K::Path);
             // Remember the pane we came from so Esc returns to it rather than
             // closing the overlay stack -- the same WithFrom stash every other
             // nested pane uses.
@@ -780,6 +787,8 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
                 cfg.deny_paths = values;
             } else if (row_id == pn::kSbEnvKeep) {
                 cfg.env_keep = values;
+            } else if (row_id == pn::kSbGitGuarded) {
+                cfg.git_guarded = values;
             } else if (row_id == pn::kSbHosts) {
                 cfg.allow_hosts = values;   // already canonical + deduped
             }
