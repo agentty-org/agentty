@@ -6,7 +6,7 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ### Added
 - **Shapes (Appearance → Shape).** Two looks for every frame, rail and
-  prompt: **stroke** (rounded lines, the default) and **fill**, which draws
+  prompt: **stroke** (square-cornered lines, the default) and **fill**, which draws
   no lines at all: tool cards, the composer and the status bar become
   filled panels with soft half-block edges, the turn rail a solid bar. It
   switches live, and both lay out in the same rows, so the screen never

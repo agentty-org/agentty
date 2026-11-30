@@ -88,7 +88,7 @@ Shape and it applies live.
 
 | Shape | Looks like |
 |-------|-----------|
-| stroke | lines: rounded frames, a heavy rail (the default) |
+| stroke | lines: square frames, a heavy rail (the default) |
 | **fill** | **no lines at all**: tool cards, the composer and the status bar are filled panels with soft half-block edges, the turn rail is a solid bar, number gutters are blank |
 
 `fill` is drawn by `BorderStyle::Card` (maya core): the box is filled with
@@ -97,7 +97,7 @@ half-blocks of that fill (`▄ ▐ ▌ ▀`). The corners are left blank: quadra
 glyphs (`▗▖▘▝`) are cut at a different pixel than half blocks in some
 terminals (kitty), which left a 1px notch at every corner. Where colours
 can't be measured (no RGB theme and the terminal never reported its
-background) it falls back to rounded frames.
+background) it falls back to square frames.
 
 The status bar is a shape-aware widget: `StatusBar::rows()` and
 `Composer::chrome_rows()` tell a host how many rows the chrome takes in the
