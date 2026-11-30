@@ -86,6 +86,8 @@ activity_indicator_config(const Model& m) {
     // just started (< 1s) to avoid "0.0s" flicker on the first frame.
     if (const auto* a = active_ctx(m.s.phase);
         a && a->started.time_since_epoch().count() != 0) {
+        // One episode, one animation (Thinking animation: random).
+        cfg.seed = static_cast<std::uint64_t>(a->started.time_since_epoch().count());
         auto now = maya::anim_now();
         auto ms  = std::chrono::duration_cast<std::chrono::milliseconds>(
                        now - a->started).count();

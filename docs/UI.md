@@ -396,8 +396,10 @@ struct ActivityIndicator::Config {
 One row at the bottom of the thread while the model is working and
 nothing has arrived yet (Timeline already carries the in-flight signal
 once a tool is running). What the row looks like is the user's
-**Thinking animation** (`ui.activity`): the default hex tape, drawn by
-the widget itself, or one of the styles in `look/thinking.hpp`
+**Thinking animation** (`ui.activity`): by default a random style per
+thinking episode (seeded by when the model started), or the one the user
+picked: the hex tape, drawn by the widget itself, or one of the styles in
+`look/thinking.hpp`
 (`look::kThinkings`) — see [LOOK.md](LOOK.md#thinking-animations-the-row-above-the-composer).
 
 Adapter: `thread/activity_indicator.cpp::activity_indicator_config(m)`

@@ -198,6 +198,8 @@ void build_live_tail(const Model& m, int& running_turn,
                 ind.words         = activity_indicator_words();
 
                 if (const auto* a = active_ctx(m.s.phase)) {
+                    // One episode, one animation (Thinking animation: random).
+                    ind.seed = static_cast<std::uint64_t>(a->started.time_since_epoch().count());
                     ind.stream_bytes = a->live_delta_bytes;
                     if (a->first_delta_at.time_since_epoch().count() != 0) {
                         auto now = maya::anim_now();

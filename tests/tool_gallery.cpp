@@ -1183,6 +1183,9 @@ int main(int argc, char** argv) {
     // SHAPE=<name> picks a maya::look shape (frames, rails, prompt); unset
     // is classic, so every existing fixture is unchanged.
     if (const char* sh = std::getenv("SHAPE")) maya::look::set_shape(sh);
+    // ACTIVITY=<name> picks the thinking animation. Unset pins the tape:
+    // the default is random, and fixtures must not depend on a pick.
+    maya::look::set_thinking(std::getenv("ACTIVITY") ? std::getenv("ACTIVITY") : "tape");
     // TERM_BG / TERM_FG=RRGGBB stand in for what a real terminal answers to
     // the startup colour probe, so native can be checked without one.
     auto hex = [](const char* s, maya::LitColor& out) {
@@ -1246,6 +1249,21 @@ int main(int argc, char** argv) {
             static constexpr std::string_view kWords[] = {"pondering", "weighing", "tracing"};
             for (const auto& t : maya::look::kThinkings) {
                 maya::look::set_thinking(t.name);
+                // Random: three episodes, each its own pick, at one moment.
+                if (t.pick_random) {
+                    for (const std::uint64_t seed : {1ULL, 2ULL, 3ULL}) {
+                        maya::testing::freeze_anim_clock(2950);
+                        maya::ActivityIndicator::Config ind;
+                        ind.edge_color = maya::Color::slot(maya::ThemeSlot::Accent);
+                        ind.words.assign(std::begin(kWords), std::end(kWords));
+                        ind.detail = "3.4s";
+                        ind.seed = seed;
+                        emit_element("random \xc2\xb7 episode " + std::to_string(seed) + " \xe2\x86\x92 "
+                                         + std::string{maya::look::thinking_for(seed).name},
+                                     maya::ActivityIndicator{ind}.build(), cols);
+                    }
+                    continue;
+                }
                 for (const std::int64_t at : {1200LL, 2950LL, 4400LL}) {
                     maya::testing::freeze_anim_clock(at);
                     maya::ActivityIndicator::Config ind;

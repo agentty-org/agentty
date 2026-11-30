@@ -122,8 +122,12 @@ and nothing has arrived. The user picks one in Appearance → Thinking
 animation (stored as `ui.activity`); the host publishes it every frame
 with `look::set_thinking()`.
 
-The default, `tape`, is the hex dump `ActivityIndicator` has always drawn
-(its row has `draw == nullptr`). Every other style is one function
+The default, `random`, is not a style: its row has `pick_random`, and
+`look::thinking_for(seed)` resolves it to one of the animated styles
+(never `quiet`) per thinking episode. The host passes when the model
+started working as the seed, so one episode keeps one animation and the
+next gets another. `tape` is the hex dump `ActivityIndicator` has always
+drawn (its row has `draw == nullptr`). Every other style is one function
 `Element (*)(const ThinkingFrame&)` plus a cadence:
 
 ```cpp

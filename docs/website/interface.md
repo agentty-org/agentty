@@ -153,7 +153,8 @@ While the model works and nothing has arrived yet, one row above the composer sa
 
 | Style | What moves |
 |---|---|
-| **[tape](clip:thinking-tape)** (default) | a hex dump scrolling past, the word cracked out of the bytes |
+| **random** (default) | a different style from this list each time the model starts working; it keeps that style until the answer starts (never `quiet`) |
+| [tape](clip:thinking-tape) | a hex dump scrolling past, the word cracked out of the bytes |
 | [shimmer](clip:thinking-shimmer) | a band of light sweeping along the word |
 | [spinner](clip:thinking-spinner) | the braille spinner `⠋⠙⠹` |
 | [dots](clip:thinking-dots) | an ellipsis filling and emptying |
@@ -174,7 +175,7 @@ While the model works and nothing has arrived yet, one row above the composer sa
 | [typewriter](clip:thinking-typewriter) | the word typed, held, deleted, the next one typed |
 | [quiet](clip:thinking-quiet) | nothing moves: a muted *thinking…* |
 
-Every style uses the current model's accent and your theme's colours, so it changes with both. Each stays one row: on a narrow terminal it drops its art first, then the elapsed time, and keeps the word. Each redraws only when its next frame is due, so an idle agentty still sleeps. **Motion** *off* stops them all. The setting is stored as `"activity"` under `"ui"` in `settings.json`; an unknown name falls back to the tape.
+Every style uses the current model's accent and your theme's colours, so it changes with both. Each stays one row: on a narrow terminal it drops its art first, then the elapsed time, and keeps the word. Each redraws only when its next frame is due, so an idle agentty still sleeps. **Motion** *off* stops them all. The setting is stored as `"activity"` under `"ui"` in `settings.json`; an unknown name falls back to random.
 
 ### Scrollback
 
