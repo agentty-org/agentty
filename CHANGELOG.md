@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.67] - 2026-11-30
+
 ### Added
 - **Fill is the default shape, and the first-run welcome screen says how
   to change the theme** (^K → Settings → Appearance). The theme stays
