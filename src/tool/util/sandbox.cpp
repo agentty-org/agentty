@@ -29,8 +29,10 @@
 
 #include <maya/runtime.hpp>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // The policy type is a PRODUCT concept, not a claybin one: a build without
@@ -380,7 +382,21 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
 // (--includes) but not stat-ed -- editing only an included file needs a
 // touch of the top-level one, which is the same rule git's own fsmonitor
 // users live with.
-[[nodiscard]] std::uint64_t git_global_stamp() {
+// FNV-1a over each file's (size, mtime); a missing file mixes in as absent.
+[[nodiscard]] std::uint64_t files_stamp(std::span<const fs::path> files) {
+    std::uint64_t h = 1469598103934665603ull;
+    const auto mix = [&h](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    for (const auto& f : files) {
+        std::error_code ec;
+        const auto sz = fs::file_size(f, ec);
+        mix(ec ? ~0ull : static_cast<std::uint64_t>(sz));
+        const auto mt = fs::last_write_time(f, ec);
+        mix(ec ? 0 : static_cast<std::uint64_t>(mt.time_since_epoch().count()));
+    }
+    return h;
+}
+
+[[nodiscard]] std::vector<fs::path> git_global_files() {
     std::vector<fs::path> files;
     if (const char* g = std::getenv("GIT_CONFIG_GLOBAL"); g && *g) {
         files.emplace_back(g);
@@ -392,16 +408,11 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
         else if (!home.empty())
             files.push_back(home / ".config" / "git" / "config");
     }
-    std::uint64_t h = 1469598103934665603ull;   // FNV-1a over (size, mtime)
-    const auto mix = [&h](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    for (const auto& f : files) {
-        std::error_code ec;
-        const auto sz = fs::file_size(f, ec);
-        mix(ec ? ~0ull : static_cast<std::uint64_t>(sz));
-        const auto mt = fs::last_write_time(f, ec);
-        mix(ec ? 0 : static_cast<std::uint64_t>(mt.time_since_epoch().count()));
-    }
-    return h;
+    return files;
+}
+
+[[nodiscard]] std::uint64_t git_global_stamp() {
+    return files_stamp(git_global_files());
 }
 
 [[nodiscard]] std::string read_host_git_identity() {
@@ -1794,28 +1805,63 @@ void git_filter_drivers(const std::string& dir, std::set<std::string>& drivers) 
     }
 }
 
-// Each initialised submodule's worktree under `dir`, from the gitlinks in its
-// index. `ls-files -s` reads the index only and runs no configured program.
-[[nodiscard]] std::vector<std::string> git_submodule_dirs(const std::string& dir) {
-    std::vector<std::string> out;
+// Every gitlink's worktree under `dir`, from its index, initialised or not.
+// `ls-files -s` reads the index only and runs no configured program.
+[[nodiscard]] std::vector<fs::path> git_gitlinks(const std::string& dir) {
+    std::vector<fs::path> out;
     auto r = run_argv_s({"git", "-C", dir, "-c", "core.fsmonitor=false", "ls-files", "-s"},
                         4 * 1024 * 1024, std::chrono::seconds{5});
     if (!r.started || r.exit_code != 0) return out;
     std::istringstream in(r.output);
     for (std::string line; std::getline(in, line);) {
         const auto tab = line.find('\t');
-        if (!line.starts_with("160000 ") || tab == std::string::npos) continue;
-        const fs::path sub = fs::path{dir} / line.substr(tab + 1);
-        if (std::error_code ec; fs::exists(sub / ".git", ec)) out.push_back(sub.string());
+        if (line.starts_with("160000 ") && tab != std::string::npos)
+            out.push_back(fs::path{dir} / line.substr(tab + 1));
     }
     return out;
 }
 
+// The git dir a worktree uses: `.git` itself, or the one its `gitdir:` file names.
+[[nodiscard]] fs::path git_dir_of(const fs::path& worktree) {
+    const fs::path dot = worktree / ".git";
+    std::error_code ec;
+    if (fs::is_directory(dot, ec)) return dot;
+    std::ifstream in{dot, std::ios::binary};
+    std::string line;
+    if (!in || !std::getline(in, line) || !line.starts_with("gitdir:")) return {};
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+    fs::path g{line.substr(line.find_first_not_of(' ', 7))};
+    return g.is_absolute() ? g : (worktree / g).lexically_normal();
+}
+
+// The files whose change can change what one repo's config defines, or which
+// submodules it has (.gitmodules; not the index, which every status rewrites).
+void repo_config_files(const fs::path& worktree, std::vector<fs::path>& out) {
+    out.push_back(worktree / ".gitmodules");
+    const fs::path gd = git_dir_of(worktree);
+    if (gd.empty()) return;
+    for (const char* f : {"config", "config.worktree", "commondir"}) out.push_back(gd / f);
+    if (std::ifstream in{gd / "commondir", std::ios::binary}; in)
+        if (std::string c; std::getline(in, c) && !c.empty())
+            out.push_back((fs::path{c}.is_absolute() ? fs::path{c} : gd / c) / "config");
+}
+
+struct DriverLookup {
+    std::vector<fs::path>    files;       // stamped; any change recomputes
+    std::uint64_t            stamp = 0;
+    std::vector<GitOverride> overrides;
+};
+
 // Empties every filter driver git could run from `top`: the repo's own and each
 // initialised submodule's, since a superproject's status and add refresh the
 // submodule's index with the submodule's config. Bounded like the walks.
-[[nodiscard]] std::vector<GitOverride> git_filter_overrides(const std::string& repo_root,
-                                                            const std::string& top) {
+[[nodiscard]] DriverLookup look_up_filter_drivers(const std::string& repo_root,
+                                                  const std::string& top) {
+    DriverLookup l;
+    l.files = git_global_files();
+    if (const char* s = std::getenv("GIT_CONFIG_SYSTEM"); s && *s) l.files.emplace_back(s);
+    else l.files.emplace_back("/etc/gitconfig");
+    repo_config_files(top, l.files);
     std::set<std::string> drivers;
     git_filter_drivers(repo_root, drivers);
     std::vector<std::pair<std::string, int>> queue{{top, 0}};
@@ -1824,17 +1870,46 @@ void git_filter_drivers(const std::string& dir, std::set<std::string>& drivers) 
         auto [dir, depth] = std::move(queue.back());
         queue.pop_back();
         if (depth >= 4) continue;
-        for (auto& sub : git_submodule_dirs(dir)) {
+        for (auto& sub : git_gitlinks(dir)) {
+            // Stamped initialised or not: `submodule update --init` must recompute.
+            l.files.push_back(sub / ".git");
+            if (std::error_code ec; !fs::exists(sub / ".git", ec)) continue;
             ++visited;
-            git_filter_drivers(sub, drivers);
-            queue.emplace_back(std::move(sub), depth + 1);
+            repo_config_files(sub, l.files);
+            git_filter_drivers(sub.string(), drivers);
+            queue.emplace_back(sub.string(), depth + 1);
         }
     }
-    std::vector<GitOverride> out;
     for (const auto& d : drivers) {
-        for (const char* k : {".clean", ".smudge", ".process"}) out.emplace_back(d + k, "");
-        out.emplace_back(d + ".required", "false");
+        for (const char* k : {".clean", ".smudge", ".process"}) l.overrides.emplace_back(d + k, "");
+        l.overrides.emplace_back(d + ".required", "false");
     }
+    l.stamp = files_stamp(l.files);
+    return l;
+}
+
+// The lookup costs ~2 git spawns per submodule, and every no-sandbox git call
+// needs it, so it is cached per (repo_root, top) until a stamped file changes.
+// Included config files are not stamped (same rule as host_git_identity).
+[[nodiscard]] std::vector<GitOverride> git_filter_overrides(const std::string& repo_root,
+                                                            const std::string& top) {
+    using Cache = std::unordered_map<std::string, DriverLookup>;
+    // Shared by every worker: a snapshot. Two concurrent misses both look up;
+    // the last store wins and both answers are right for their stamp.
+    static maya::snapshot<Cache> cache;
+    const std::string key = repo_root + '\n' + top;
+    {
+        const auto cur = cache.load();
+        if (auto it = cur->find(key); it != cur->end()
+            && files_stamp(it->second.files) == it->second.stamp)
+            return it->second.overrides;
+    }
+    DriverLookup l = look_up_filter_drivers(repo_root, top);
+    auto out = l.overrides;
+    Cache next;
+    if (auto cur = cache.load(); cur->size() < 16) next = *cur;
+    next.insert_or_assign(key, std::move(l));
+    cache.store(std::move(next));
     return out;
 }
 
