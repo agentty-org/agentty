@@ -266,7 +266,10 @@ widgets found three instances and missed the fourth every time.
 
 A scheme **authors** 23 roles: a terminal palette (fg, bg, the 16 ANSI
 colours) mapped once, uniformly, by `scripts/gen_themes.py` (`primary` is
-blue, `success` green, `error` red, `muted` bright-black ...).
+blue, `success` green, `error` red, `muted` bright-black ...). The
+generator's own derived chrome (surface, border, selection, highlight,
+diff tints) is blended in OKLab too; `gen_themes.py --rederive` recomputes
+it in the shipped header offline, without refetching the palettes.
 
 Everything else the UI paints is **derived** from those, once per theme, by
 `maya::theme::complete_theme` (`style/theme.hpp`) when agentty publishes the
@@ -309,13 +312,25 @@ Three properties make it a design rather than a pile of fixes:
 3. **Checked for every scheme.** `tests/theme_contract_test.cpp` completes
    all 615 schemes and asserts each promise above, that diff bands stay
    closer to the scheme's green / red than to the other, that native keeps
-   palette names only, and that completion is idempotent (publishing runs
-   every frame and must stay a no-op; agentty also memoises it).
+   palette names only, that completion is idempotent (publishing runs every
+   frame and must stay a no-op; `theme::completed` memoises it), and that
+   every hue-tinted surface keeps the text readable (below).
 
-What is still computed outside the theme, on purpose: chip ink picks
-whichever of canvas / text reads on the chip's hue (then lifts it), and a
-file type's brand colour is lifted to 3:1 on the canvas. Both go through
-`ensure_contrast`.
+**Surfaces tinted per element.** A tool card's panel, header band and
+well, a filled card, a search hit and a selected row are tinted toward a
+hue that belongs to the element (the tool's category, the card's accent),
+so they can't be precomputed slots. They all go through one function,
+`theme::tinted(base, hue, strength)`: an OKLab mix that backs off until the
+theme's text still reads 4.5:1 (muted 3:1) on the result. The contract test
+sweeps every scheme × every hue × every strength we use.
+
+The other two colours computed at paint, both through `ensure_contrast`:
+chip ink picks whichever of canvas / text reads on the chip's hue (then
+lifts it), and a file type's brand colour is lifted to 3:1 on the canvas.
+
+maya's generic code widgets (code view, minimap, inlay hints) default to
+the theme's syntax slots as well. The fixed decks in `highlight.hpp`
+(monokai, github_dark ...) remain only as an explicit opt-in.
 
 ---
 

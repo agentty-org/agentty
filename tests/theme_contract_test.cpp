@@ -79,6 +79,37 @@ TEST_CASE("theme contract: diff bands keep the scheme's own green and red") {
     }
 }
 
+TEST_CASE("theme contract: hue-tinted surfaces keep the theme's text readable") {
+    // Tool panels, header bands, wells, card fills, search hits and the
+    // selection wash are tinted toward a hue AT PAINT (theme::tinted). The
+    // tint must back off rather than cost legibility: on every scheme, for
+    // every hue a card can take and every strength we use, text keeps the
+    // contrast it had on the untinted surface (or 4.5:1, whichever is lower).
+    const ThemeSlot hues[] = {ThemeSlot::Accent, ThemeSlot::Primary, ThemeSlot::Info,
+                              ThemeSlot::Link, ThemeSlot::Warning, ThemeSlot::Error,
+                              ThemeSlot::Success, ThemeSlot::Text};
+    const double strengths[] = {0.04, 0.06, 0.11, 0.16, 0.22, 0.30};
+    int checked = 0;
+    for (const auto& s : theme::schemes) {
+        const Theme t = theme::complete_theme(*s.theme);
+        if (!t.background.has_channels()) continue;
+        theme::set_live(t);
+        for (ThemeSlot h : hues)
+            for (double k : strengths) {
+                const auto c = theme::tinted(Color::slot(ThemeSlot::Background), Color::slot(h), k);
+                REQUIRE(c.has_value());
+                const LitColor surf = t.resolve(*c);
+                const double need = std::min(4.5, ok::contrast(t.text, t.background));
+                CHECK_MESSAGE(ok::contrast(t.text, surf) + 1e-6 >= need,
+                              (std::string{s.name} + " tint toward " +
+                               std::string{slot_field_name(h)} + " at " + std::to_string(k)));
+                ++checked;
+            }
+    }
+    theme::set_live(theme::native);
+    CHECK(checked > 25000);
+}
+
 TEST_CASE("theme contract: native keeps the terminal's own palette") {
     const Theme t = theme::complete_theme(theme::native);
     for (std::size_t i = 0; i < kThemeSlotCount; ++i) {
