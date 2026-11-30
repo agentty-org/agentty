@@ -423,6 +423,19 @@ struct Model {
             question::State state;
         };
         std::optional<PendingQuestion> pending_question;
+        // A shell call that created files inside a git dir (a hook, a
+        // commondir): its result is already settled but held from the model
+        // until the user allows it or undoes the files (update/tool.cpp).
+        // Nothing else starts meanwhile. At most one, like the two above.
+        struct PendingGitReview {
+            std::vector<ToolCallId> ids;      // calls whose results are held
+            std::string command;              // what the first one ran, for the card
+            std::vector<std::string> paths;   // created; Undo deletes exactly these
+        };
+        std::optional<PendingGitReview> pending_git_review;
+        // After Undo: the calls still held until the worker reports what it
+        // removed (GitReviewUndone appends that to their results).
+        std::vector<ToolCallId> git_undo_held;
         // Shell detours in a row (analyze_detour().substitutable()). Drives
         // the drift reminder in update/tool.cpp; reset by any other call.
         int                              shell_detour_streak = 0;

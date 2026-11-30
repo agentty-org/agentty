@@ -252,6 +252,10 @@ struct AgenttyApp {
         mix(static_cast<std::uint64_t>(m.d.effort));
         mix_str(m.d.model_id.value);
         mix(m.d.pending_permission ? 1ULL : 0ULL);
+        if (const auto& gr = m.d.pending_git_review) {
+            mix(0x617eULL);
+            mix(gr->paths.size());
+        }
         // The changes strip: shown or not, and the count + totals it paints.
         mix(m.d.show_changes_strip ? 1ULL : 0ULL);
         mix(m.d.pending_changes.size());

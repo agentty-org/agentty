@@ -764,6 +764,7 @@ std::vector<ToolDef> build_mcp_tool_defs() {
             // (tool.hpp, write_lanes.hpp), not here.
             auto r = provider->execute(req);
 
+            std::vector<std::string> git_undoable;
             if (watchable && !before.empty()) {
                 // Name the command, not the tool: "shell" tells a user nothing
                 // about what happened. This is the one place the opaque string
@@ -772,7 +773,7 @@ std::vector<ToolDef> build_mcp_tool_defs() {
                 if (auto c = args.find("command");
                     c != args.end() && c->is_string())
                     who = c->get_ref<const std::string&>();
-                (void)tools::util::handoff::review_trusted(before, who);
+                (void)tools::util::handoff::review_trusted(before, who, git_undoable);
             }
 
             // The shell tool runs through JaalExec, not run_shell_command, so
@@ -792,7 +793,9 @@ std::vector<ToolDef> build_mcp_tool_defs() {
                 r.text += tools::util::sandbox::denial_note();
             }
 
-            return decode_result(tool_name, std::move(r));
+            auto out = decode_result(tool_name, std::move(r));
+            if (out) out->git_undoable = std::move(git_undoable);
+            return out;
         };
         defs.push_back(std::move(def));
     }
