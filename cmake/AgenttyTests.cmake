@@ -43,6 +43,7 @@ set(_AGENTTY_CONSOLIDATED
     git_review_test
     keep_retrying_test
     tool_definition_pin_test
+    theme_contract_test
     shell_env_floor_test
     edit_idempotent_guard_test
     edit_lane_race_test

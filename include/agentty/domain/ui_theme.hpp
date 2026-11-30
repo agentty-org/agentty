@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <iterator>
 #include <string_view>
 
@@ -224,12 +225,13 @@ inline std::atomic<const maya::Theme*>& theme_atom() noexcept {
 // common case (view() re-publishes the same theme every frame so `auto`
 // can follow a tmux detach or an ssh hop).
 inline void publish_theme(const maya::Theme& t) noexcept {
-    // Every scheme is published with a contrast floor applied: ink slots
-    // that fall under 4.5:1 (3:1 for muted) on the scheme's own background
-    // get lighter or darker, hue kept, so links, headings and hints read in
-    // all 615 schemes. Native comes back unchanged. maya interns the live
-    // theme by value, so its pointer is the stable home for the lifted copy.
-    maya::app_set_theme(maya::theme::with_contrast_floor(t));
+    // Every scheme is published COMPLETED (maya::theme::complete_theme): ink
+    // lifted until it reads on every surface it is drawn on, and the derived
+    // roles (diff ink, syntax, raised/sunken) filled from the scheme's own
+    // palette in OKLab. Native gets palette names for the derived roles and
+    // is otherwise unchanged. maya interns the live theme by value, so its
+    // pointer is the stable home for the completed copy.
+    maya::app_set_theme(maya::theme::completed(t));
     detail::theme_atom().store(&maya::theme::live(), std::memory_order_relaxed);
 }
 

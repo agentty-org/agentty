@@ -59,7 +59,7 @@ TEST_CASE("issue 37: the default theme states no colours of its own") {
     // precisely the screenshot on the issue.
     int rgb_slots = 0;
     int checked = 0;
-    for (std::uint8_t i = 0; i <= static_cast<std::uint8_t>(maya::ThemeSlot::Overlay); ++i) {
+    for (std::uint8_t i = 0; i < static_cast<std::uint8_t>(maya::kThemeSlotCount); ++i) {
         const auto slot = static_cast<maya::ThemeSlot>(i);
         const maya::LitColor c =
             maya::theme::native.resolve(maya::Color::slot(slot));

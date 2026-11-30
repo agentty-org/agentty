@@ -247,27 +247,75 @@ coloured block. For a filled element, either state both sides (see
 `maya::diff_palette`) or use **reverse video** (SGR 7) and let the
 terminal swap its own pair — it is the only party that knows them.
 
-**A diff is green and red in the theme's own green and red.** Under a
-theme that states real colours (every generated scheme), `diff_palette`
-resolves to slots: the band is `DiffAdded` / `DiffRemoved` (the scheme's
-green / red washed over its background), the code on it is `Text`, the rail
-is solid `Success` / `Error` with `InverseText` numbers, and syntax colours
-on the band are the same slots as everywhere else. So a theme switch
-recolours every diff on screen at paint. Only under `native`, which states
-no RGB, does it fall back to its stated pairs.
+**A diff is green and red in the theme's own green and red,** and code is
+coloured in the theme's own palette. Both are derived roles of the theme
+(§3.4), so a theme switch recolours every diff and code block on screen at
+paint. Only under `native`, which states no RGB, does `diff_palette` fall
+back to its stated pairs.
 
-**Effects that cannot be computed must become no effect.** The reveal
-animation, the diff bands and the status banner each carried their own
-hardcoded RGB, which is a widget overruling the user's palette. Name a
-role (`Color::slot`) unless the colour is genuinely content rather than
-chrome — a diff's green, a language brand colour, a syntax deck — in
-which case state it *with its ink*, because contrast is a property of
-the pair.
+**Effects that cannot be computed must become no effect.** Under native a
+blend against a palette colour snaps to the nearer end instead of guessing
+RGB the terminal never told us.
 
 The guards for this live in `tests/native_visibility_test.cpp`: render
 every surface under native and assert no cell paints a truecolor value,
 and no cell paints text in its own background colour. Chasing individual
 widgets found three instances and missed the fourth every time.
+
+### 3.4 How a theme becomes colours: authored, derived, guaranteed
+
+A scheme **authors** 23 roles: a terminal palette (fg, bg, the 16 ANSI
+colours) mapped once, uniformly, by `scripts/gen_themes.py` (`primary` is
+blue, `success` green, `error` red, `muted` bright-black ...).
+
+Everything else the UI paints is **derived** from those, once per theme, by
+`maya::theme::complete_theme` (`style/theme.hpp`) when agentty publishes the
+theme. Derived roles are ordinary theme slots, so widgets name them and
+never compute a colour at paint:
+
+| Derived slots | From |
+|---|---|
+| `Raised`, `Sunken` | the canvas a step toward the text / toward black |
+| `DiffAdded/Removed/Changed` | the scheme's success / error / info washed onto its canvas (an authored band is kept when it reads as a band) |
+| `DiffAddedText`, `DiffRemovedText`, `DiffChangedText` | the text tinted toward the hue |
+| `DiffAddedStrong`, `DiffRemovedStrong` | the hue itself (the +/- rail, changed words) |
+| `SynKeyword` `SynFunction` `SynType` `SynString` `SynNumber` `SynConstant` `SynOperator` `SynComment` `SynPunctuation` | accent, primary, info, success, warning, warning, error, muted, text→canvas |
+
+Three properties make it a design rather than a pile of fixes:
+
+1. **Perceptual maths.** Every mix and lightness change happens in OKLab /
+   OKLCH (`style/oklab.hpp`, the colour space CSS Color 4 standardised).
+   A tint keeps its hue instead of drifting toward grey or purple, and a
+   lightness step looks equally strong for every hue. Animation fades
+   (`anim::lerp`), card fills, timeline panels and the thinking styles
+   all use it.
+
+2. **Contrast is guaranteed, per surface.** `oklab::ensure_contrast(fg,
+   {surfaces...}, target)` moves only OKLCH lightness, by bisection, to the
+   colour nearest the original that reaches the WCAG target against *every*
+   surface it is drawn on, keeping hue and as much chroma as sRGB allows:
+
+   | Ink | Target | On |
+   |---|---|---|
+   | text, link, status hues, syntax | 4.5:1 | background, surface, raised |
+   | muted, placeholder, comments | 3:1 | the same |
+   | diff ink | 4.5:1 | its band |
+   | diff accents | 3:1 | its band and the canvas |
+
+   Roles are also kept *semantically* honest: `muted` must be quieter than
+   `text` (some schemes ship a bright-black louder than their text), and two
+   syntax roles that land on the same colour are pulled apart in lightness.
+
+3. **Checked for every scheme.** `tests/theme_contract_test.cpp` completes
+   all 615 schemes and asserts each promise above, that diff bands stay
+   closer to the scheme's green / red than to the other, that native keeps
+   palette names only, and that completion is idempotent (publishing runs
+   every frame and must stay a no-op; agentty also memoises it).
+
+What is still computed outside the theme, on purpose: chip ink picks
+whichever of canvas / text reads on the chip's hue (then lifts it), and a
+file type's brand colour is lifted to 3:1 on the canvas. Both go through
+`ensure_contrast`.
 
 ---
 

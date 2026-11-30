@@ -491,8 +491,8 @@ TEST_CASE("appearance: the palette follows the chosen theme") {
 
     // And every token tracks the SAME theme — not just the one we looked at.
     // Compared as RESOLVED values, since that is what a Theme field holds.
-    // What goes live is the scheme with its contrast floor applied.
-    const maya::Theme fd = maya::theme::with_contrast_floor(*dracula);
+    // What goes live is the scheme COMPLETED (theme::complete_theme).
+    const maya::Theme fd = maya::theme::complete_theme(*dracula);
     CHECK(lit(ui::danger)    == fd.error);
     CHECK(lit(ui::success)   == fd.success);
     CHECK(lit(ui::muted)     == fd.muted);
@@ -536,48 +536,59 @@ TEST_CASE("appearance: publishing a theme reaches the PROJECTED palettes too") {
     REQUIRE(dracula != nullptr);
 
     ui_prefs::publish_theme(*dracula);
-    // What goes live is the scheme with its contrast floor applied.
-    CHECK(maya::theme::live() == maya::theme::with_contrast_floor(*dracula));
+    // What goes live is the scheme COMPLETED: contrast-checked, derived
+    // roles filled (theme::complete_theme).
+    CHECK(maya::theme::live() == maya::theme::complete_theme(*dracula));
     CHECK(ui_prefs::theme() == maya::theme::live());
 
     // A light scheme, because polarity is what made the bug visible: light
     // ink left over from a dark theme is unreadable on a light canvas.
     if (rose != nullptr) {
         ui_prefs::publish_theme(*rose);
-        CHECK(maya::theme::live() == maya::theme::with_contrast_floor(*rose));
+        CHECK(maya::theme::live() == maya::theme::complete_theme(*rose));
         // The two sinks agree with each other, which is the whole point.
         CHECK(maya::theme::live() == ui_prefs::theme());
     }
 
+    // Native completed: every slot the terminal's own (derived roles take
+    // palette names), so it still owns nothing.
     ui_prefs::publish_theme(maya::theme::native);
-    CHECK(maya::theme::live() == maya::theme::native);
+    CHECK(maya::theme::live() == maya::theme::complete_theme(maya::theme::native));
+    CHECK_FALSE(maya::theme::owns_canvas(maya::theme::live()));
 }
 
 TEST_CASE("appearance: every scheme's ink reads on its own background") {
     // A third of the bundled schemes ship `primary`/`accent`/`error` under
     // 4.5:1 on their own canvas, so links, headings and bullets were hard
-    // to read. The floor lifts them; check it held for every scheme, and
-    // that a slot which already read was left exactly as the scheme set it.
+    // to read. Completion lifts them until they read on EVERY surface they
+    // are drawn on (canvas, surface, raised cards), keeping their hue; a
+    // slot that already read everywhere is left exactly as the scheme set it.
+    // (theme_contract_test checks the full set of roles.)
+    namespace ok = maya::oklab;
     int lifted = 0, checked = 0;
     for (const auto& s : maya::theme::schemes) {
         const maya::Theme& t = *s.theme;
         if (!t.background.has_channels()) continue;
-        const maya::Theme f = maya::theme::with_contrast_floor(t);
+        const maya::Theme f = maya::theme::complete_theme(t);
         const std::pair<maya::LitColor, maya::LitColor> slots[] = {
             {t.primary, f.primary}, {t.link, f.link},
             {t.error, f.error},     {t.accent, f.accent}};
         for (const auto& [raw, out] : slots) {
             if (!raw.has_channels()) continue;
             ++checked;
-            const double before = maya::theme::detail::contrast(raw, t.background);
-            const double after  = maya::theme::detail::contrast(out, t.background);
+            const double before = ok::min_contrast(raw, {f.background, f.surface, f.raised});
+            const double after  = ok::min_contrast(out, {f.background, f.surface, f.raised});
             if (before >= 4.5) {
                 CHECK_MESSAGE(out == raw, s.name);
             } else {
                 ++lifted;
-                // A mid-grey canvas may not allow 4.5 at all, but the floor
-                // must never make a slot worse.
-                CHECK_MESSAGE(after >= std::min(4.5, before) - 1e-9, s.name);
+                CHECK_MESSAGE(after >= 4.5 - 1e-9, s.name);
+                // Lifting moves lightness only: the hue survives.
+                const double h0 = ok::to_lch(ok::to_lab(raw)).h, h1 = ok::to_lch(ok::to_lab(out)).h;
+                double dh = std::fabs(h0 - h1);
+                if (dh > 3.14159265) dh = 2 * 3.14159265 - dh;
+                if (ok::to_lch(ok::to_lab(raw)).C > 0.04)
+                    CHECK_MESSAGE(dh < 0.35, s.name);
             }
         }
     }
