@@ -10,7 +10,7 @@ This page lists the settings agentty reads: the settings file, environment varia
 
 ## Settings file
 
-Your settings live in `~/.agentty/settings.json` (under `$AGENTTY_HOME` if you set it). agentty writes it whenever you change something in the app, so the next launch picks up where you left off. The settings people change most, and where to change them:
+Your settings live in `~/.agentty/settings.json` (under `$AGENTTY_HOME` if you set it). agentty writes it whenever you change something in the app, so the next launch picks up where you left off. Most of them are in [[Ctrl+K]] → [Settings](clip:settings), one searchable list. The settings people change most, and where to change them:
 
 | Setting | Change it with |
 |---|---|

@@ -113,7 +113,7 @@ Text is shown [at a steady pace](clip:smooth-streaming), so a reply that arrives
 | Setting | Options |
 |---|---|
 | [Language](clip:lang-ja) | the interface language ([日本語](clip:lang-ja), [Deutsch](clip:lang-de)…) |
-| Scheme | `native` + 615 built-ins, in a fuzzy browser |
+| Scheme | `native` + 615 built-ins, in [a fuzzy browser](clip:schemes) |
 | Colors | auto / truecolor / 256 / [16](clip:colors-16) / mono |
 | Background | auto / dark / light |
 | Density | [compact](clip:density-compact) (10 rows) / normal (14) / roomy (20) / [tall](clip:density-tall) (28): how tall panels get |
