@@ -138,7 +138,7 @@ Colour changes repaint everything. **Layout** changes (density, shape, prose wid
 
 ### Shape
 
-**Shape** decides what the frames around everything are made of.
+**Shape** decides what the frames around everything are made of. Hover a name to see it on a running tool.
 
 | Shape | Looks like |
 |---|---|
@@ -149,7 +149,7 @@ Both lay out in the same rows, so switching never moves the screen. In fill, a r
 
 ### Thinking animation
 
-While the model works and nothing has arrived yet, one row above the composer says so. **Thinking animation** picks what that row looks like. All twenty are drawn live at **[agentty.org/thinking](/thinking)**.
+While the model works and nothing has arrived yet, one row above the composer says so. **Thinking animation** picks what that row looks like. Hover a name below to watch it, recorded from the real agentty.
 
 | Style | What moves |
 |---|---|

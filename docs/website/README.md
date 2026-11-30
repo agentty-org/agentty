@@ -81,12 +81,6 @@ Files in `static/` are served as-is at the site root, not rendered:
   `agentty paste page` (the page encodes, agentty decodes); the
   `paste_page_sync` test (`ctest -L static`) fails when they drift. Regenerate
   with `agentty paste page > docs/website/static/paste.html`.
-- `static/thinking.html` → <https://agentty.org/thinking>: every thinking
-  animation (Appearance → Thinking animation) drawn live in the browser, with
-  an accent picker and a width slider. It is a JavaScript port of
-  `third_party/maya/include/maya/widget/agentty/thinking.hpp`: when a style is
-  added or changed there, change it here too (same name, blurb and cadence).
-  Linked from [Interface → Thinking animation](/docs/interface#thinking-animation).
 
 The site's deploy copies `static/*` into its `public/`, so a file here is live
 after the next deploy.

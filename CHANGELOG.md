@@ -17,7 +17,7 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   scanner, flow, pulse, comet, pong, ripple, stars, matrix, decrypt,
   typewriter and quiet. They take the model's accent and your theme's
   colours, shed their art before their word on a narrow terminal, and
-  sleep between frames. See them all at <https://agentty.org/thinking>.
+  sleep between frames. Hover each one in the docs (Interface → Thinking animation) to watch it.
 - **A running tool shows how long it has been running** next to its name
   in the fill shape (`● Shell  4.2s  cd …`), ticking with the spinner.
 

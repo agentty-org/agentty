@@ -150,8 +150,9 @@ pool), how far into its turn the word is, and the optional detail
 `tool_gallery --activity` renders every style at three frozen moments;
 the `activity` snapshot in `ui_snapshots` pins them. To add a style, write
 the function and add a row; the picker, the setting and the gallery follow.
-The website draws the same set live at <https://agentty.org/thinking>
-(`docs/website/static/thinking.html`); keep its list in step.
+The website shows each style as a hover clip recorded from the real
+binary (agentpp-site `scripts/demo-clips.mjs`, `THINKING`); add a new style
+there too.
 
 ## Examples: restyling by editing the folder only
 
