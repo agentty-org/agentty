@@ -985,6 +985,13 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             // using" complaint. persist_settings is load-modify-save, so it
             // preserves every other backend's recall + keys.
             auto quit_save = persist_settings(m);
+            // The git review card answers Undo, as Esc would: quitting must not
+            // leave the files it held behind unanswered.
+            Cmd git_undo = Cmd::none();
+            if (auto& r = m.d.pending_git_review) {
+                git_undo = Cmd(RemoveGitFiles{std::move(r->paths)});
+                r.reset();
+            }
             // ORDER, and it is load-bearing twice over.
             //
             // 1. The settings save is an EFFECT now, so it reaches the store
@@ -997,7 +1004,7 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             //    interpreter stops dispatching the moment it sees a quit
             //    (kernel.hpp `if (exit_) return`), so anything batched after
             //    it is silently dropped.
-            return Cmd::batch(std::move(quit_save), std::move(save),
+            return Cmd::batch(std::move(git_undo), std::move(quit_save), std::move(save),
                               Cmd::quit());
         },
         [&](NoOp) -> Cmd { return Cmd::none(); },

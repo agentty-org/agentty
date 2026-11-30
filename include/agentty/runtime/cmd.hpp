@@ -137,6 +137,7 @@ using Cmd = maya::Cmd<Msg,
     delete_thread,
     rename_thread,
     write_file,
+    remove_git_files,
     save_settings,
     // ── agentty's own: publishing Model-derived state to worker threads ──
     // Returned by the dispatch seam, never by a reducer — see Model::
