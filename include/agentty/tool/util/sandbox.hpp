@@ -274,12 +274,16 @@ struct DegradedWall {
 // output is parsed, and a refusal here is agentty's, not the agent's.
 // Without a sandbox, runs on the host with every program-naming key agentty
 // can override turned off. `env` adds variables (GIT_INDEX_FILE).
+// `sandbox_root`, when set, is the sandbox's workspace instead of `repo_root`:
+// git runs in `repo_root` (a subdirectory, so its output is relative to it)
+// while the sandbox covers the whole repo, .git included.
 [[nodiscard]] SubprocessResult run_git_confined(
     const std::string& repo_root,
     const std::vector<std::string>& args,
     std::size_t max_bytes,
     std::chrono::seconds timeout,
-    const std::vector<std::pair<std::string, std::string>>& env = {});
+    const std::vector<std::pair<std::string, std::string>>& env = {},
+    const std::string& sandbox_root = {});
 
 // Escape a path for safe interpolation into the macOS sandbox-exec (SBPL)
 // profile string. Exposed for testing the injection-hardening: `\` and `"`
