@@ -685,9 +685,9 @@ authoring tools: `write`, `edit`, `apply_patch`, `move`. (For `move` the
 
 | policy | behaviour |
 |---|---|
-| `refuse` (default) | the call fails with a message naming the mechanism and the alternative |
-| `warn` | the write happens and is recorded in the feed |
-| `allow` | no gate |
+| `refuse` (default) | the call fails with a message naming the mechanism and the alternative; existing files are also bound read-only for shell commands |
+| `warn` | the write happens and is recorded in the feed; no read-only binds |
+| `allow` | no gate; still recorded in the feed |
 
 `refuse` is the default because this is not a "might be risky" prompt. The cost
 of a false negative is an escape; the cost of a false positive is one declined
@@ -699,13 +699,128 @@ to see what the agent is authoring.
 
 `--sandbox off` disables this too. "Off" has to mean off.
 
+Shell writes are caught by observation: the trusted paths are snapshotted before
+the command and compared after it, under every policy. A **Also writable** entry
+does not lift `refuse` for a trusted path; the gate and the binds judge the
+path's shape only.
+
 ### Paths the gate covers
 
-Editor tasks, git config and hooks, venv interpreters, shell and login init,
+Editor tasks, venv interpreters, shell and login init,
 daemon sockets, and **other agents' config**: a project
 `.mcp.json` or `~/.claude.json` (Claude Code), `.codex/`, `.gemini/`,
 `.junie/`. Each of those names commands the other agent starts, outside any
-sandbox of ours, the next time it opens the folder.
+sandbox of ours, the next time it opens the folder. Git paths are covered too,
+but by their own switches: see the next section.
+
+---
+
+## Git
+
+git runs programs named by the repository: hooks, `core.fsmonitor`, filter and
+diff drivers, `core.sshCommand`, credential helpers. They run on the host, the
+next time anyone runs git there. Git paths are therefore decided by four
+switches under **Host Handoff**, never by the Trusted files policy. Every
+posture turns all four on.
+
+| switch | config key | effect when on |
+|---|---|---|
+| Git hooks read-only | `git_hooks_ro` | `hooks/` of every git dir and the in-workspace `core.hooksPath` dir are refused by the file tools and bound read-only (a dir mount, so a new hook fails too) |
+| Git config read-only | `git_config_ro` | `config`, `config.worktree`, `commondir`, `info/attributes`, and in-workspace files the config names (fsmonitor, filters, textconv, sshCommand, credential helper, included files), refused and bound read-only |
+| Pin git dirs | `git_pin_dirs` | each git dir is a mount point, so a rename fails with `EBUSY` and cannot carry the config off its binds; under the strict syscall mode (`hardened`, `airgapped`) a nested repo's worktree is pinned too |
+| Report new repositories | `git_report_repos` | a git dir created during a command, with a live hook or config targets, is recorded in the feed; it is bound from the next command on |
+
+**What counts as a git dir.** `.git`, each `.git/modules/<name>` at any depth,
+and any directory git would treat as a bare repository (`HEAD`, `objects/`,
+`refs/`), whatever its name. A linked worktree's `commondir` is followed to the
+config it names. Everything else in a git dir (`HEAD`, `index`, refs,
+`packed-refs`, `COMMIT_EDITMSG`) stays writable: git rewrites those by renaming
+a lock file over them, which a read-only bind would break.
+
+**Off** means the write lands and is still recorded. The four switches are
+independent of each other and of `handoff`.
+
+### Guarded git commands
+
+`git_guarded` lists commands refused before they run, for `shell`,
+`process_start`, `test` and `diagnostics`, and for the `git_*` tools as the
+command line they amount to (`git_branch action=create` is `git branch create`).
+
+- An entry is `git` plus at least one word; whitespace is collapsed, and quotes
+  and shell operators are refused (`normalize_git_rule`), both in the pane and
+  when a hand-edited settings file is loaded.
+- Matching (`git_command_matches`) works on shell words at command position:
+  after `;`, `&`, `|`, `(`, `)`, a newline, a `VAR=value` prefix or a wrapper
+  (`env`, `command`, `exec`, `nohup`, `time`, `sudo`). git's global options are skipped,
+  with their value where they take one. The entry's words must then appear in
+  order as the subcommand's positional words; an entry word starting with `-`
+  matches any option of that command (`--opt` or `--opt=value`).
+- Standards: `git config` for `permissive` and `balanced`; `hardened` and
+  `airgapped` add `git lfs install`, `git submodule`,
+  `git clone --recurse-submodules`, `git init --template`,
+  `git clone --template`, `git remote add` and `git remote set-url`.
+- A config matches a posture when the list holds at least that posture's
+  standard; extra entries never make it `custom`. Switching postures keeps the
+  extras. A settings file with no git keys takes the list of the posture it
+  matches.
+
+The guard reads text, so an alias, a variable or `sh -c "$x"` gets past it. It
+states intent; the read-only binds are the wall.
+
+### The git review card
+
+The binds stop writes to git files that exist. A shell command can still
+*create* one where no bind reaches, or where the switches are off. After each
+shell call, the trusted-file review lists files the command created inside an
+existing git dir (`ToolOutput::git_undoable`). A non-empty list holds the
+settled result from the model, and the turn waits in `AwaitingPermission`:
+
+- `y` (`GitReviewAllow`) releases the result unchanged.
+- `n` or Esc (`GitReviewUndo`) closes the card and runs the undo on a worker;
+  the result stays held until `GitReviewUndone` appends what was removed and
+  what could not be, with a note that the operation is prohibited.
+- Quit undoes too, through the `RemoveGitFiles` effect, which runs before the
+  quit. A pending task would be dropped when the pool shuts down.
+- Cancelling the turn, a new thread, or loading a thread drops the card and
+  the hold; the files stay and the feed has them.
+
+The undo (`handoff::undo_git_files`) deletes a path only if it is still a
+regular file (not a symlink), its resolved path keeps its name and is inside a
+git dir. That holds even if a process left running swapped a directory for a
+link. Files modified or deleted in a git dir, and new repositories, stay
+feed-only: there is no old copy to restore, and `git init` in a subdirectory is
+ordinary work.
+
+The card is raised under every Trusted files policy, but only by the
+interactive session. Subagents, `agentty run` and `mcp serve` record the same
+writes in the feed without holding the result. `PostToolUse` hooks run on the
+result before the card is answered.
+
+### agentty's own git
+
+The `@` picker's file signals (`status`, `log`) and checkpoints (`add -A`,
+`write-tree`, `commit-tree`, `read-tree`, `checkout-index`, `diff`) go through
+`sandbox::run_git_confined`. With a sandbox active, they run inside it, rooted
+at the repository's toplevel even when agentty started in a subdirectory. If
+the sandbox cannot wrap the call, it is refused, never run on the host. Repo
+discovery (`rev-parse --show-toplevel`) runs on the host with fsmonitor and
+hooks off and `safe.bareRepository=explicit`: it runs no configured program.
+
+With no sandbox, every call carries overrides through `GIT_CONFIG_COUNT` /
+`GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` (`-c` on Windows):
+`core.fsmonitor=false`, `core.hooksPath=/dev/null`,
+`safe.bareRepository=explicit`, `log.showSignature=false`, and for every
+filter driver any config scope or initialised submodule defines, empty
+`clean`, `smudge` and `process` plus `required=false`. Checkpoint commits pass
+`--no-gpg-sign` and diffs `--no-ext-diff --no-textconv`. The driver lookup is
+cached per repository and redone when the global, system or any repo or
+submodule config, `.gitmodules` or a `.git` changes size or mtime; included
+config files are not watched. This narrows what runs; it is not a wall.
+
+Checkpoint restore reads the tree with `read-tree --reset` over a copy of the
+index, so `checkout-index -f` rewrites only changed files. A changed file that
+is read-only in the sandbox (a hook, or a trusted file under `refuse`) cannot
+be restored, and the restore fails.
 
 ---
 
