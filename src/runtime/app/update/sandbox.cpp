@@ -361,6 +361,7 @@ Cmd sandbox_update(Model& m, msg::SandboxMsg sm) {
             // NOT from sb::config() -- the live policy is the old one and
             // reprojecting off it would throw the edit away.
             reproject(*o, cfg);
+            o->pane.form.dirty = false;   // just saved: don't say "unsaved"
             return persist_settings(m);
         },
 
