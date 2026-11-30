@@ -160,8 +160,133 @@ bool is_host_trusted(std::string_view path, TrustKind* out_kind) {
     path = generic;
 #endif
     if (!shape_matches(path, std::span<const ShapeRule>{kRules}, &t)) return false;
-    if (out_kind) *out_kind = static_cast<TrustKind>(t);
+    if (out_kind) {
+        *out_kind = static_cast<TrustKind>(t);
+        if (*out_kind == TrustKind::GitConfig) *out_kind = git_kind_of(path);
+    }
     return true;
+}
+
+TrustKind git_kind_of(std::string_view path) {
+    // Components after the innermost git dir (.git, or .git/modules/<name>...).
+    std::vector<std::string_view> parts;
+    for (std::size_t i = 0; i <= path.size();) {
+        const auto j = std::min(path.find_first_of("/\\", i), path.size());
+        if (j > i) parts.push_back(path.substr(i, j - i));
+        i = j + 1;
+    }
+    std::size_t k = parts.size();
+    for (std::size_t i = 0; i < parts.size(); ++i)
+        if (parts[i] == ".git") { k = i + 1; break; }
+    while (k + 1 < parts.size() && parts[k] == "modules") k += 2;
+    return k < parts.size() && parts[k] == "hooks" ? TrustKind::GitHook : TrustKind::GitConfig;
+}
+
+namespace {
+
+// Shell words of a command line, with the separators that start a new command
+// (; & | ( ) newline) as their own tokens. Quotes and backslashes are
+// resolved; `$(...)`, globbing and expansions are not -- see the header.
+struct Word { std::string text; bool sep = false; };
+
+[[nodiscard]] std::vector<Word> shell_words(std::string_view s) {
+    std::vector<Word> out;
+    std::string cur;
+    bool have = false;
+    auto flush = [&] { if (have) out.push_back({std::move(cur), false}); cur.clear(); have = false; };
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '\'') {
+            const auto e = s.find('\'', i + 1);
+            cur.append(s.substr(i + 1, (e == s.npos ? s.size() : e) - i - 1));
+            have = true;
+            i = e == s.npos ? s.size() : e;
+        } else if (c == '"') {
+            for (++i; i < s.size() && s[i] != '"'; ++i) {
+                if (s[i] == '\\' && i + 1 < s.size()) ++i;
+                cur += s[i];
+            }
+            have = true;
+        } else if (c == '\\' && i + 1 < s.size()) {
+            if (s[i + 1] != '\n') { cur += s[i + 1]; have = true; }
+            ++i;
+        } else if (c == ' ' || c == '\t') {
+            flush();
+        } else if (c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '\n') {
+            flush();
+            out.push_back({std::string(1, c), true});
+        } else {
+            cur += c;
+            have = true;
+        }
+    }
+    flush();
+    return out;
+}
+
+// git's global options that take the NEXT word as their value.
+constexpr std::string_view kGitOptsWithArg[] = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
+    "--super-prefix", "--config-env", "--list-cmds", "--attr-source",
+};
+
+// Prefixes that run the next word as the command.
+constexpr std::string_view kWrappers[] = {"env", "command", "exec", "nohup", "time", "sudo"};
+
+}  // namespace
+
+bool git_command_matches(std::string_view command_line, std::string_view rule) {
+    std::vector<std::string_view> want;
+    for (std::size_t i = 0; i <= rule.size();) {
+        const auto j = std::min(rule.find(' ', i), rule.size());
+        if (j > i) want.push_back(rule.substr(i, j - i));
+        i = j + 1;
+    }
+    if (want.size() < 2 || want.front() != "git") return false;
+
+    const auto w = shell_words(command_line);
+    bool at_cmd = true;
+    for (std::size_t i = 0; i < w.size(); ++i) {
+        if (w[i].sep) { at_cmd = true; continue; }
+        if (!at_cmd) continue;
+        const std::string_view t = w[i].text;
+        if (t.empty()) { at_cmd = false; continue; }
+        // VAR=value, wrappers and their options keep us at command position;
+        // a wrapper option that takes a value (sudo -u me, env -u X) eats it.
+        if (t.front() == '-') {
+            if (t == "-u" || t == "-g" || t == "-C" || t == "-S") ++i;
+            continue;
+        }
+        if (t.find('=') != t.npos && t.front() != '=') continue;
+        if (std::ranges::find(kWrappers, t) != std::ranges::end(kWrappers)) continue;
+        at_cmd = false;
+        if (t != "git" && !t.ends_with("/git")) continue;
+        std::size_t k = i + 1;
+        while (k < w.size() && !w[k].sep && w[k].text.starts_with("-")) {
+            const std::string_view o = w[k].text;
+            const bool takes = std::ranges::find(kGitOptsWithArg, o) != std::ranges::end(kGitOptsWithArg);
+            k += takes ? 2 : 1;
+        }
+        // The rest of this command: positional words in order, options as a set.
+        std::vector<std::string_view> pos, opts;
+        for (; k < w.size() && !w[k].sep; ++k)
+            (w[k].text.starts_with("-") ? opts : pos).push_back(w[k].text);
+        bool ok = true;
+        std::size_t next = 0;
+        for (std::size_t r = 1; r < want.size() && ok; ++r) {
+            const auto rw = want[r];
+            if (rw.starts_with("-")) {
+                ok = std::ranges::any_of(opts, [&](std::string_view o) {
+                    return o == rw || (o.starts_with(rw) && o.size() > rw.size() && o[rw.size()] == '=');
+                });
+            } else {
+                ok = next < pos.size() && pos[next] == rw;
+                ++next;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
 }
 
 namespace {
@@ -763,7 +888,30 @@ bool env_allowed(EnvScope scope, std::string_view key,
     return false;
 }
 
-Config apply_posture(const Config& base, Posture p) {
+namespace {
+
+// Each posture's guarded git commands. Hardened and Airgapped add what writes
+// hooks or config (lfs, submodules, templates) or redirects a push (remote).
+constexpr std::string_view kGitGuardBalanced[] = {"git config"};
+constexpr std::string_view kGitGuardHardened[] = {
+    "git config", "git lfs install", "git submodule", "git clone --recurse-submodules",
+    "git init --template", "git clone --template", "git remote add", "git remote set-url",
+};
+
+[[nodiscard]] std::vector<std::string> git_guard_standard(Posture p) {
+    std::span<const std::string_view> s;
+    switch (p) {
+        case Posture::Permissive:
+        case Posture::Balanced:  s = kGitGuardBalanced; break;
+        case Posture::Hardened:
+        case Posture::Airgapped: s = kGitGuardHardened; break;
+        case Posture::Custom:    break;
+    }
+    return {s.begin(), s.end()};
+}
+
+// Every field a posture defines, with git_guarded set to exactly its standard.
+[[nodiscard]] Config posture_walls(const Config& base, Posture p) {
     Config c = base;
     c.configured = true;
 
@@ -914,8 +1062,27 @@ Config apply_posture(const Config& base, Posture p) {
             // Not selectable: it is what detect_posture REPORTS, not a thing
             // to apply. Returning the config untouched is the only sound
             // answer -- there is nothing to write.
-            break;
+            return c;
     }
+    // Git: every guard on in every posture; only the command list differs.
+    c.git_hooks_ro = c.git_config_ro = c.git_pin_dirs = c.git_report_repos = true;
+    c.git_guarded = git_guard_standard(p);
+    return c;
+}
+
+}  // namespace
+
+Config apply_posture(const Config& base, Posture p) {
+    if (p == Posture::Custom) return base;
+    // The user's own commands carry over: everything in the list beyond the
+    // standard of the posture being left (all of it, when leaving Custom).
+    const auto from = detect_posture(base);
+    const auto old_std = git_guard_standard(from);
+    Config c = posture_walls(base, p);
+    for (const auto& g : base.git_guarded)
+        if (std::ranges::find(old_std, g) == old_std.end()
+            && std::ranges::find(c.git_guarded, g) == c.git_guarded.end())
+            c.git_guarded.push_back(g);
     return c;
 }
 
@@ -943,7 +1110,16 @@ Posture detect_posture(const Config& cfg) {
     // the overwhelmingly common answer, so the common case costs one compare.
     for (auto p : {Posture::Balanced, Posture::Hardened, Posture::Airgapped,
                    Posture::Permissive}) {
-        if (probe == apply_posture(probe, p)) return p;
+        // The git list matches when it holds the standard; extra entries are
+        // the user's own and do not make the config Custom.
+        const auto std_list = git_guard_standard(p);
+        if (!std::ranges::all_of(std_list, [&](const std::string& g) {
+                return std::ranges::find(probe.git_guarded, g) != probe.git_guarded.end();
+            }))
+            continue;
+        Config norm = probe;
+        norm.git_guarded = std_list;
+        if (norm == posture_walls(norm, p)) return p;
     }
     return Posture::Custom;
 }

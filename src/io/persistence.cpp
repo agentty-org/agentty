@@ -3482,16 +3482,29 @@ store::Settings load_settings_from_disk() {
                             c.allow_ports.push_back(static_cast<std::uint16_t>(p));
                     }
             }
-            // A file from before env_scope existed: take the value of the
-            // preset it matches, so an upgrade neither relabels a preset as
-            // Custom nor silently changes what its commands inherit.
-            if (!b.contains("env_scope")) {
+            // A file from before env_scope or the git section existed: take the
+            // missing values from the preset it matches, so an upgrade neither
+            // relabels a preset as Custom nor silently changes its walls. One
+            // probe for both, since detection needs every field at once.
+            c.git_hooks_ro     = get("git_hooks_ro", c.git_hooks_ro);
+            c.git_config_ro    = get("git_config_ro", c.git_config_ro);
+            c.git_pin_dirs     = get("git_pin_dirs", c.git_pin_dirs);
+            c.git_report_repos = get("git_report_repos", c.git_report_repos);
+            const bool has_env = b.contains("env_scope");
+            const bool has_git = b.contains("git_guarded") && b["git_guarded"].is_array();
+            if (has_git) {
+                c.git_guarded.clear();
+                strs("git_guarded", c.git_guarded);
+            }
+            if (!has_env || !has_git) {
                 using P = sandbox_cfg::Posture;
-                for (P p : {P::Permissive, P::Balanced, P::Hardened, P::Airgapped}) {
-                    auto as = c;
-                    as.env_scope = sandbox_cfg::apply_posture(c, p).env_scope;
-                    if (sandbox_cfg::detect_posture(as) == p) {
-                        c.env_scope = as.env_scope;
+                for (P p : {P::Balanced, P::Permissive, P::Hardened, P::Airgapped}) {
+                    const auto preset = sandbox_cfg::apply_posture(sandbox_cfg::Config{}, p);
+                    auto probe = c;
+                    if (!has_env) probe.env_scope = preset.env_scope;
+                    if (!has_git) probe.git_guarded = preset.git_guarded;
+                    if (sandbox_cfg::detect_posture(probe) == p) {
+                        c = std::move(probe);
                         break;
                     }
                 }
@@ -3917,6 +3930,13 @@ json settings_document(const store::Settings& s) {
         // Always written: an absent key loads the default ports, so an empty
         // list the user chose would come back as 443/80/22/53.
         sb["allow_ports"] = c.allow_ports;
+        // Always written, like allow_ports: an absent key means "file predates
+        // the git section" and is filled from the matching preset on load.
+        sb["git_guarded"] = c.git_guarded;
+        sb["git_hooks_ro"] = c.git_hooks_ro;
+        sb["git_config_ro"] = c.git_config_ro;
+        sb["git_pin_dirs"] = c.git_pin_dirs;
+        sb["git_report_repos"] = c.git_report_repos;
         j["sandbox"] = std::move(sb);
     }
     if (s.rag.configured) {

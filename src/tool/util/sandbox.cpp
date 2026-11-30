@@ -684,7 +684,18 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
     // Refuse only. Warn allows what Allow allows and reports what Refuse would
     // have blocked: the snapshot still runs under Warn, so review_trusted
     // reports each shell write instead of a read-only bind stopping it.
-    if (cfg.handoff == sandbox_cfg::HandoffPolicy::Refuse && !p.workspace.empty()) {
+    // Git paths ignore that policy: each git switch decides its own binds.
+    const bool files_ro = cfg.handoff == sandbox_cfg::HandoffPolicy::Refuse;
+    const bool any_git = cfg.git_hooks_ro || cfg.git_config_ro || cfg.git_pin_dirs;
+    auto bind_kind = [&](sandbox_cfg::TrustKind k) {
+        switch (k) {
+            case sandbox_cfg::TrustKind::GitHook:   return cfg.git_hooks_ro;
+            case sandbox_cfg::TrustKind::GitConfig: return cfg.git_config_ro;
+            default:                                return files_ro;
+        }
+    };
+    static const std::vector<std::string> kNone;
+    if ((files_ro || any_git) && !p.workspace.empty()) {
         // The dispatcher already walked the workspace for this call (to watch
         // it); reuse that instead of walking again, when it walked this root.
         if (trusted && fs::path{trusted->root}.lexically_normal() != fs::path{p.workspace}.lexically_normal()
@@ -713,7 +724,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
         // A core.hooksPath dir (.husky, .githooks) is bound whole, so a NEW
         // hook cannot appear in it either; its files are skipped below.
         std::error_code plec;
-        for (const auto& d : snap.pinned_dirs) {
+        for (const auto& d : cfg.git_hooks_ro ? snap.pinned_dirs : kNone) {
             if (!under_mask(d) && !fs::is_symlink(fs::symlink_status(d, plec))
                 && dirs.insert(d).second)
                 p.handoff_ro.push_back(d);
@@ -722,7 +733,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
         // worktree under the strict ones, where `mv repo` is rarer than the
         // escape it closes. The workspace root is a mount already.
         const bool strict = cfg.syscall_mode == sandbox_cfg::SyscallMode::Strict;
-        for (const auto& g : snap.git_dirs) {
+        for (const auto& g : cfg.git_pin_dirs ? snap.git_dirs : kNone) {
             if (under_mask(g) || fs::is_symlink(fs::symlink_status(g, plec))) continue;
             p.handoff_anchor.push_back(g);
             const std::string wt = fs::path{g}.parent_path().string();
@@ -734,6 +745,7 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
         std::ranges::sort(p.handoff_anchor);
         for (const auto& e : snap.entries) {
             if (!e.existed) continue;
+            if (!bind_kind(e.kind)) continue;
             if (under_mask(e.path)) continue;
             // A bind follows the link, so it can't protect it, and a link that
             // points out of the tree makes claybin's confined open fail (EXDEV).

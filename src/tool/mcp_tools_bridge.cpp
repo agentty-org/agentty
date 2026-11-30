@@ -718,6 +718,27 @@ std::vector<ToolDef> build_mcp_tool_defs() {
             const bool watchable =
                 tool_name == "shell" || tool_name == "process_start" ||
                 tool_name == "test" || tool_name == "diagnostics";
+            // Guarded git commands, refused before the command runs. Text-level
+            // by design: a guard on intent, while the read-only git binds are
+            // the wall (see git_command_matches).
+            if (watchable)
+                if (auto c = args.find("command"); c != args.end() && c->is_string())
+                    if (auto v = tools::util::handoff::check_git_command(
+                            c->get_ref<const std::string&>(), tool_name);
+                        !v.allowed)
+                        return std::unexpected(ToolError::denied(std::move(v.reason)));
+            // The git_* tools, as the command line they amount to: `git_branch
+            // action=create` is `git branch create`, enough for a list entry like
+            // `git branch` or `git stash` to match. Read-only tools match nothing
+            // a list would sensibly hold, so they are checked the same way.
+            if (tool_name.starts_with("git_")) {
+                std::string line = "git " + std::string{tool_name.substr(4)};
+                std::ranges::replace(line, '_', '-');
+                if (auto a = args.find("action"); a != args.end() && a->is_string())
+                    line += " " + a->get<std::string>();
+                if (auto v = tools::util::handoff::check_git_command(line, tool_name); !v.allowed)
+                    return std::unexpected(ToolError::denied(std::move(v.reason)));
+            }
             tools::util::handoff::TrustedSnapshot before;
             if (watchable)
                 before = tools::util::handoff::snapshot_trusted(

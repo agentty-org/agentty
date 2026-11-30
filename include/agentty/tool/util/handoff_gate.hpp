@@ -51,6 +51,7 @@
 #include <vector>
 
 #include "agentty/domain/sandbox_provenance.hpp"
+#include "agentty/domain/sandbox_config.hpp"   // Config: the git switches
 
 namespace agentty::tools::util::handoff {
 
@@ -77,9 +78,22 @@ struct Verdict {
 [[nodiscard]] Verdict check(std::string_view path, std::string_view tool);
 
 // Decide using an explicit policy instead of the live config. The testable
-// seam, and the one the parity tests drive.
+// seam, and the one the parity tests drive. Git guards are taken as on.
 [[nodiscard]] Verdict check_with(std::string_view path, std::string_view tool,
                                  sandbox_cfg::HandoffPolicy policy);
+
+// The same, against a whole config: `handoff` decides trusted files, the
+// git_* switches decide git paths.
+[[nodiscard]] Verdict check_with(std::string_view path, std::string_view tool,
+                                 const sandbox_cfg::Config& cfg);
+
+// A shell command line against the guarded git commands (Config::git_guarded),
+// before it runs. Refused (and recorded to the feed) when any entry matches;
+// sandbox_cfg::git_command_matches says what a match is. Off under
+// --sandbox off, like check().
+[[nodiscard]] Verdict check_git_command(std::string_view command_line, std::string_view tool);
+[[nodiscard]] Verdict check_git_command_with(std::string_view command_line, std::string_view tool,
+                                             const sandbox_cfg::Config& cfg);
 
 // Is `path` inside agentty's own per-user config (util::trust_roots():
 // ~/.agentty, the approval and credential stores wherever they were moved,

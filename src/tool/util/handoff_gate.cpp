@@ -100,9 +100,10 @@ void remember(const sandbox_cfg::TrustHandoff& h) {
 }  // namespace
 
 namespace {
-// Is `path` a file the nearest repo's git config makes git run? Defined
-// beside the config parser below.
-[[nodiscard]] bool is_git_config_target(const fs::path& path);
+// Is `path` a file the nearest repo's git config makes git run, and as what
+// (a core.hooksPath hook, or another named program)? Defined beside the
+// config parser below.
+[[nodiscard]] std::optional<sandbox_cfg::TrustKind> git_config_target_kind(const fs::path& path);
 
 [[nodiscard]] bool within(const fs::path& p, const fs::path& root) {
     if (p == root) return true;
@@ -175,6 +176,15 @@ Verdict check_own_removal(std::string_view path, std::string_view tool) {
 
 Verdict check_with(std::string_view path, std::string_view tool,
                    sandbox_cfg::HandoffPolicy policy) {
+    sandbox_cfg::Config cfg;
+    cfg.handoff = policy;
+    return check_with(path, tool, cfg);
+}
+
+Verdict check_with(std::string_view path, std::string_view tool,
+                   const sandbox_cfg::Config& cfg) {
+    const auto policy = cfg.handoff;
+
     // Before the handoff policy, and not subject to it: see is_own_config.
     if (is_own_config(path)) return refuse_own(path, tool);
 
@@ -220,12 +230,13 @@ Verdict check_with(std::string_view path, std::string_view tool,
 
     // Not a trusted SHAPE, but maybe a target: core.hooksPath (.husky) and the
     // scripts git config names have ordinary names. Costs a walk up to the
-    // nearest repo and its config, so it runs only after the cheap checks and
-    // never under Allow, whose file-tool writes reach the feed by shape only.
-    if (!trusted && policy != sandbox_cfg::HandoffPolicy::Allow
-        && is_git_config_target(fs::path{path})) {
-        trusted = true;
-        kind = sandbox_cfg::TrustKind::GitConfig;
+    // nearest repo and its config, so it runs only after the cheap checks,
+    // and only while a git guard that would act on it is on.
+    if (!trusted && (cfg.git_hooks_ro || cfg.git_config_ro)) {
+        if (const auto k = git_config_target_kind(fs::path{path})) {
+            trusted = true;
+            kind = *k;
+        }
     }
 
     if (!trusted) {
@@ -251,6 +262,22 @@ Verdict check_with(std::string_view path, std::string_view tool,
     remember(h);
 
     const auto why = sandbox_cfg::explain(kind);
+
+    // Git is decided by its own switches, never by the handoff policy: a guard
+    // on refuses, a guard off lets the write land (still recorded above).
+    if (sandbox_cfg::is_git_kind(kind)) {
+        const bool guarded = kind == sandbox_cfg::TrustKind::GitHook ? cfg.git_hooks_ro
+                                                                     : cfg.git_config_ro;
+        AGT_LOG(Tool, Info, "sandbox.handoff", "{} {} ({}) git guard={}",
+                guarded ? "REFUSED" : "allowed", logx::body(std::string{path}), why,
+                guarded ? "on" : "off");
+        if (!guarded) return v;
+        v.allowed = false;
+        v.reason = "refused: " + std::string{why} + ". Git runs this outside the "
+            "sandbox. Write the content somewhere inert and ask the user to wire "
+            "it up, or turn the git guard off under Host Handoff in the Sandbox pane.";
+        return v;
+    }
 
     // Logged at every outcome, allow included, for the same reason the broker
     // logs allows: the trail is what makes the boundary teachable. The path is
@@ -283,7 +310,7 @@ Verdict check_with(std::string_view path, std::string_view tool,
         "refused: " + std::string{why} + ". The sandbox confines this process, "
         "but a file the host later executes escapes it by being run outside. "
         "Write the content somewhere inert and ask the user to wire it up, or "
-        "change Trust handoff in the Sandbox pane.";
+        "change Trusted files under Host Handoff in the Sandbox pane.";
     return v;
 }
 
@@ -305,7 +332,36 @@ Verdict check(std::string_view path, std::string_view tool) {
 
     // Reads the SEALED config, so the policy cannot change under a running
     // turn -- the same guarantee every other wall here has.
-    return check_with(path, tool, sandbox::config_snapshot()->handoff);
+    return check_with(path, tool, *sandbox::config_snapshot());
+}
+
+Verdict check_git_command_with(std::string_view command_line, std::string_view tool,
+                               const sandbox_cfg::Config& cfg) {
+    Verdict v;
+    for (const auto& rule : cfg.git_guarded) {
+        if (!sandbox_cfg::git_command_matches(command_line, rule)) continue;
+        v.allowed = false;
+        v.is_handoff = true;
+        v.kind = sandbox_cfg::TrustKind::GitConfig;
+        sandbox_cfg::TrustHandoff h;
+        h.kind = v.kind;
+        h.write.path = rule;
+        h.write.command = std::string{tool};
+        h.write.at_ms = now_ms();
+        remember(h);
+        AGT_LOG(Tool, Info, "sandbox.handoff", "REFUSED guarded git command `{}` via {}",
+                rule, std::string{tool});
+        v.reason = "refused: `" + rule + "` is a guarded git command (Host Handoff in the "
+            "Sandbox pane). It can make git run programs outside the sandbox. Show the "
+            "user the exact command and let them run it.";
+        return v;
+    }
+    return v;
+}
+
+Verdict check_git_command(std::string_view command_line, std::string_view tool) {
+    if (sandbox::requested_mode() == sandbox::Mode::Off) return {};
+    return check_git_command_with(command_line, tool, *sandbox::config_snapshot());
 }
 
 std::vector<sandbox_cfg::TrustHandoff> handoff_feed() {
@@ -861,16 +917,17 @@ struct NearestRepo { fs::path git_dir; fs::path worktree; };
     return out;
 }
 
-bool is_git_config_target(const fs::path& path) {
+std::optional<sandbox_cfg::TrustKind> git_config_target_kind(const fs::path& path) {
+    using K = sandbox_cfg::TrustKind;
     std::error_code ec;
     const fs::path target = fs::weakly_canonical(path, ec);
-    if (ec || target.empty()) return false;
+    if (ec || target.empty()) return std::nullopt;
     const auto repo = nearest_repo(target.parent_path());
-    if (!repo) return false;
+    if (!repo) return std::nullopt;
     for (const fs::path& cfg : repo_configs(repo->git_dir)) {
         const ResolvedTargets t = resolve_git_targets(cfg, repo->git_dir, repo->worktree);
-        if (std::ranges::find(t.files, target) != t.files.end()) return true;
-        if (std::ranges::find(t.includes, target) != t.includes.end()) return true;
+        if (std::ranges::find(t.files, target) != t.files.end()) return K::GitConfig;
+        if (std::ranges::find(t.includes, target) != t.includes.end()) return K::GitConfig;
         // A hooks dir: every file in it, or only hook names when the dir is
         // ordinary source the snapshot would not pin whole either.
         const fs::path parent = target.parent_path();
@@ -881,9 +938,9 @@ bool is_git_config_target(const fs::path& path) {
              it.increment(ec))
             ++entries;
         if (entries <= kMaxPinnedDirFiles || is_git_hook_name(target.filename().string()))
-            return true;
+            return K::GitHook;
     }
-    return false;
+    return std::nullopt;
 }
 
 // Directories that are small, entirely trusted and worth guaranteeing, so the
@@ -1171,7 +1228,7 @@ TrustedSnapshot snapshot_trusted(std::string_view root) {
                 else large_dir = true;
                 for (const auto& f : files)
                     if (whole || is_git_hook_name(f.filename().string()))
-                        record(f.string(), sandbox_cfg::TrustKind::GitConfig);
+                        record(f.string(), sandbox_cfg::TrustKind::GitHook);
             }
         }
         last_large_hook_dir().store(large_dir);
@@ -1223,7 +1280,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
     // A new git dir has no protection until the next spawn, so one that git
     // would act on is reported here. A git dir moved or deleted needs no
     // report of its own: its config is an entry, reported below as deleted.
-    if (!before.roots.empty()) {
+    if (!before.roots.empty() && sandbox::config_snapshot()->git_report_repos) {
         const auto& was = before.git_dirs;
         const auto now = scan_git_dirs(before.roots.front());
         const auto report = [&](const std::string& p, const char* what) {
