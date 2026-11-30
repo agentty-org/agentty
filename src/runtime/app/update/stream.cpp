@@ -3355,6 +3355,8 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
 
             m.d.pending_permission.reset();
             m.d.pending_question.reset();
+            m.d.pending_git_review.reset();
+            m.d.git_undo_held.clear();
             m.s.phase = phase::Idle{};
             m.s.status = "cancelled";
             {

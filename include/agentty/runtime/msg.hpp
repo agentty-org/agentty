@@ -473,6 +473,8 @@ struct ToolExecOutput {
     std::string   hook_stop_reason;
     // A hook's systemMessage, shown to the user as a toast.
     std::string   hook_message;
+    // ToolOutput::git_undoable: holds the result behind the git review card.
+    std::vector<std::string> git_undoable;
 };
 
 // The PreToolUse hooks for one call have run (on a worker, before the
@@ -533,6 +535,16 @@ struct QuestionAnswerText {};
 struct QuestionBack   {};                 // shift+tab / ←: previous question
 struct QuestionForward {};                // tab / →: next question, then review
 struct QuestionEscape {};                 // review: back; else stop the turn
+
+// ── The git review card ── keys while m.d.pending_git_review is up.
+struct GitReviewAllow {};                 // a: keep the files, release the result
+struct GitReviewUndo {};                  // u: delete the created files first
+// The worker's report after Undo: which files are gone, which could not go.
+struct GitReviewUndone {
+    ToolCallId id;
+    std::vector<std::string> removed;
+    std::vector<std::string> failed;
+};
 
 // ── Model catalog ────────────────────────────────────────────────────────
 // Result of a background model-catalog fetch. `provider_id` is the canonical
@@ -1557,7 +1569,8 @@ using ToolMsg = std::variant<
     ToolExecOutput, ToolExecProgress, ToolExecChildren, ToolTimeoutCheck, PreToolHooksDone,
     PermissionApprove, PermissionReject, PermissionApproveAlways,
     QuestionMove, QuestionToggle, QuestionChoose, QuestionNumber, QuestionAnswerText,
-    QuestionBack, QuestionForward, QuestionEscape>;
+    QuestionBack, QuestionForward, QuestionEscape,
+    GitReviewAllow, GitReviewUndo, GitReviewUndone>;
 
 // The tool-output viewer PANEL's messages — split from ToolMsg so the
 // panel's reducer lives in its own file (update/tool_output.cpp), leaving

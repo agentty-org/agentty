@@ -40,6 +40,7 @@
 #include "agentty/runtime/view/thread/seam.hpp"
 #include "agentty/runtime/view/thread/turn/permission.hpp"
 #include "agentty/runtime/view/thread/turn/question.hpp"
+#include "agentty/runtime/view/thread/turn/git_review.hpp"
 #include "agentty/runtime/view/thread/turn/turn.hpp"
 #include "agentty/runtime/view/look.hpp"
 
@@ -453,6 +454,9 @@ maya::Conversation::Config conversation_config(const Model& m) {
         if (auto e = build_permission_row(m))
             cfg.live_tail.push_back(std::move(*e));
     }
+    // A shell result held for the git review, in the same place.
+    if (const auto& gr = m.d.pending_git_review)
+        cfg.live_tail.push_back(git_review_card(gr->command, gr->paths));
     // A question the agent is waiting on, in the same place.
     if (m.d.pending_question)
         cfg.live_tail.push_back(question_card(

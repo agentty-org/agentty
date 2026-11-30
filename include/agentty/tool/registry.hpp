@@ -36,6 +36,10 @@ struct ToolOutput {
     // Images a tool surfaced for a vision model (read on an image file). These
     // become image blocks in the turn's tool_result; empty for text tools.
     std::vector<ImageContent> images;
+    // Files a shell call created inside an existing git dir (a hook, a
+    // commondir), found by the trusted-file review. Non-empty holds the
+    // result behind the git review card until the user allows or undoes it.
+    std::vector<std::string> git_undoable;
 };
 
 // Typed error kind. Lets the UI color / retry / suggest based on category

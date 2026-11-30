@@ -1375,8 +1375,36 @@ namespace {
 
 }  // namespace
 
+bool in_git_dir(std::string_view path) {
+    const fs::path p{path};
+    for (const auto& c : p)
+        if (c == ".git") return true;
+    return bare_git_kind(p).has_value();
+}
+
+namespace {
+std::size_t review_impl(const TrustedSnapshot& before, std::string_view tool,
+                        std::vector<std::string>* undoable);
+}  // namespace
+
 std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool) {
+    return review_impl(before, tool, nullptr);
+}
+
+std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool,
+                           std::vector<std::string>& undoable) {
+    return review_impl(before, tool, &undoable);
+}
+
+namespace {
+std::size_t review_impl(const TrustedSnapshot& before, std::string_view tool,
+                        std::vector<std::string>* undoable) {
     if (before.empty()) return 0;
+    // A created file inside an existing git dir is what Undo may delete.
+    const auto created = [&](const std::string& p) {
+        if (undoable && in_git_dir(p) && std::ranges::find(*undoable, p) == undoable->end())
+            undoable->push_back(p);
+    };
 
     std::size_t recorded = 0;
 
@@ -1458,6 +1486,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
         h.write.created = !e.existed;
         remember(h);
         ++recorded;
+        if (!e.existed) created(e.path);
 
         AGT_LOG(General, Warn, "handoff",
                 "{} a host-trusted path outside the gate: {} ({})",
@@ -1494,6 +1523,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
             h.write.created = true;
             remember(h);
             ++recorded;
+            created(p);
             AGT_LOG(General, Warn, "handoff",
                     "created a file in a git hook dir outside the gate: {}", p);
         }
@@ -1521,6 +1551,7 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
                         h.write.created = true;
                         remember(h);
                         ++recorded;
+                        created(p);
 
                         AGT_LOG(General, Warn, "handoff",
                                 "created a host-trusted path outside the gate: {} ({})",
@@ -1541,5 +1572,6 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool)
     }
     return recorded;
 }
+}  // namespace
 
 }  // namespace agentty::tools::util::handoff

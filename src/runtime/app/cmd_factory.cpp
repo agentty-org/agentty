@@ -39,6 +39,7 @@
 #include "agentty/util/dbglog.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/util/sandbox.hpp"   // permission prompt: runs sandboxed
+#include "agentty/tool/util/handoff_gate.hpp"   // in_git_dir: the git review's Undo
 #include "agentty/tool/tool_loading.hpp"
 #include "agentty/tool/tool_plan.hpp"
 #include "agentty/tool/skills.hpp"   // active_in: derived "already active" set
@@ -1767,10 +1768,10 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
                         result->text = std::move(*post.updated_output);
                     }
                     add_context(result->text);
-                    sink.send(Msg{with_hooks(ToolExecOutput{id, std::move(result->text),
-                                            std::move(result->change),
-                                            std::move(result->changes),
-                                            std::move(result->images)})});
+                    ToolExecOutput o{id, std::move(result->text), std::move(result->change),
+                                     std::move(result->changes), std::move(result->images)};
+                    o.git_undoable = std::move(result->git_undoable);
+                    sink.send(Msg{with_hooks(std::move(o))});
                 } else {
                     auto err = std::move(result).error();
                     add_context(err.detail);
@@ -2227,6 +2228,17 @@ Cmd kick_pending_tools(Model& m) {
     // marked Failed/Rejected by CancelStream's teardown loop, so
     // there's nothing left to advance anyway.
     if (m.s.is_idle()) return Cmd::none();
+
+    // A shell call created files in a git dir and the user has not answered
+    // yet, or Undo is still deleting them: the result must not reach the
+    // model, and nothing else may start. GitReviewAllow / GitReviewUndone kick.
+    if (m.d.pending_git_review || !m.d.git_undo_held.empty()) {
+        if (auto ctx = take_active_ctx(std::move(m.s.phase)); ctx)
+            m.s.phase = phase::AwaitingPermission{std::move(*ctx)};
+        else
+            m.s.phase = phase::Idle{};
+        return Cmd::none();
+    }
 
     // Drop re-leaked salvaged calls (weak local models re-emitting a tool
     // call they already ran this turn) BEFORE any promotion to Running, so a
@@ -2843,6 +2855,31 @@ Cmd answer_acp_permission(std::string ask_id, std::string option_id) {
         if (const auto hooks = provider::acp_agent_hooks(); hooks->answer)
             hooks->answer(cap, ask, option);
     }, std::move(ask_id), std::move(option_id));
+}
+
+Cmd undo_git_review(ToolCallId id, std::vector<std::string> paths) {
+    return cmd::io_task([](Io, const maya::unlocked&, maya::Sink<Msg> out, std::stop_token,
+                           ToolCallId id, std::vector<std::string> paths) {
+        namespace fs = std::filesystem;
+        GitReviewUndone u{id, {}, {}};
+        for (auto& p : paths) {
+            // Host-side delete of a path from the workspace: only a regular
+            // file, not a symlink, whose RESOLVED path is still inside a git
+            // dir (a process left running could have swapped a dir for a link).
+            std::error_code ec;
+            const auto st = fs::symlink_status(p, ec);
+            if (st.type() == fs::file_type::not_found) { u.removed.push_back(std::move(p)); continue; }
+            const fs::path real = ec ? fs::path{} : fs::canonical(p, ec);
+            if (ec || st.type() != fs::file_type::regular
+                || real.filename() != fs::path{p}.filename()
+                || !tools::util::handoff::in_git_dir(real.string())
+                || !fs::remove(real, ec) || ec)
+                u.failed.push_back(std::move(p));
+            else
+                u.removed.push_back(std::move(p));
+        }
+        out.send(Msg{std::move(u)});
+    }, std::move(id), std::move(paths));
 }
 
 Cmd add_acp_agent(provider::AcpAgentSpec spec, std::string label) {

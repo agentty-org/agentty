@@ -188,6 +188,21 @@ Cmd settle_question(Model& m, bool stopped) {
     return cmd::kick_pending_tools(m);
 }
 
+// The git review was answered: resume the turn the card paused, the same way
+// an answered question does, and let the held results go to the model.
+Cmd release_git_review(Model& m) {
+    arm_reconcile_cooldown(m);
+    if (m.s.is_awaiting_permission()) {
+        if (auto ctx = take_active_ctx(std::move(m.s.phase)); ctx) {
+            ctx->last_event_at = m.now;
+            m.s.phase = phase::ExecutingTool{std::move(*ctx)};
+        } else {
+            m.s.phase = phase::Idle{};
+        }
+    }
+    return cmd::kick_pending_tools(m);
+}
+
 
 } // namespace
 
@@ -793,9 +808,25 @@ Cmd tool_update(Model& m, msg::ToolMsg tm) {
                             break;
                         }
             }
+            std::vector<std::string> undoable = std::move(e.git_undoable);
+            std::string ran;
+            if (!undoable.empty())
+                with_live_tool(m, e.id, [&](ToolUse& tc) { ran = ui::safe_arg(tc.args, "command"); });
             apply_tool_output(m, e.id, std::move(e.result), std::move(e.change),
                               std::move(e.changes), std::move(e.images),
                               e.exec_seq);
+            // The result is settled but held: kick_pending_tools sends nothing
+            // to the model until the card is answered. A sibling call's files
+            // join a card already up, so one answer covers both.
+            if (!undoable.empty()) {
+                auto& r = m.d.pending_git_review;
+                if (!r) r = Model::Domain::PendingGitReview{{}, std::move(ran), {}};
+                r->ids.push_back(e.id);
+                for (auto& p : undoable)
+                    if (std::ranges::find(r->paths, p) == r->paths.end())
+                        r->paths.push_back(std::move(p));
+                arm_reconcile_cooldown(m);
+            }
             if (e.hook_stop) {
                 m.s.hook_stop = true;
                 m.s.hook_stop_reason = std::move(e.hook_stop_reason);
@@ -1038,6 +1069,45 @@ Cmd tool_update(Model& m, msg::ToolMsg tm) {
             if (question::escape_stays(m.d.pending_question->state)) return Cmd::none();
             (void)settle_question(m, /*stopped=*/true);
             return stream_update(m, msg::StreamMsg{CancelStream{}});
+        },
+
+        // ── The git review card ──
+        [&](GitReviewAllow) -> Cmd {
+            if (!m.d.pending_git_review) return Cmd::none();
+            AGT_LOG(Tool, Warn, "git_review", "allowed {} file(s) the shell created in a git dir",
+                    m.d.pending_git_review->paths.size());
+            m.d.pending_git_review.reset();
+            return release_git_review(m);
+        },
+        [&](GitReviewUndo) -> Cmd {
+            if (!m.d.pending_git_review) return Cmd::none();
+            // Deleting files is I/O: a worker does it and reports back. The card
+            // closes now; the results stay held (git_undo_held) until then.
+            auto r = std::move(*m.d.pending_git_review);
+            m.d.pending_git_review.reset();
+            m.d.git_undo_held = r.ids;
+            return cmd::undo_git_review(r.ids.front(), std::move(r.paths));
+        },
+        [&](GitReviewUndone& u) -> Cmd {
+            if (m.d.git_undo_held.empty() || m.d.git_undo_held.front() != u.id)
+                return Cmd::none();   // the turn was cancelled meanwhile
+            const auto ids = std::move(m.d.git_undo_held);
+            m.d.git_undo_held.clear();
+            // What the model reads: the operation is prohibited and was undone.
+            std::string note = "\n\n[agentty] This command created files inside a git "
+                "directory, which git would act on outside the sandbox. That is "
+                "prohibited: the user undid it.";
+            for (const auto& p : u.removed) note += "\n  removed: " + p;
+            for (const auto& p : u.failed)  note += "\n  could not remove: " + p;
+            note += "\nDo not recreate these files. Use the git_* tools, or ask the user.";
+            for (const auto& id : ids)
+                with_live_tool(m, id, [&](ToolUse& tc) {
+                    if (auto* d = std::get_if<ToolUse::Done>(&tc.status)) d->output += note;
+                    else if (auto* f = std::get_if<ToolUse::Failed>(&tc.status)) f->output += note;
+                });
+            AGT_LOG(Tool, Warn, "git_review", "undid {} file(s), {} failed",
+                    u.removed.size(), u.failed.size());
+            return release_git_review(m);
         },
     }, tm);
 }

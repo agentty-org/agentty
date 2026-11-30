@@ -232,4 +232,15 @@ struct TrustedSnapshot {
 // attributable event. `tool` names the caller for the message.
 std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool);
 
+// The same, also listing in `undoable` each file this call CREATED inside an
+// existing git dir (a hook, commondir, config.worktree, info/attributes):
+// what the user's Undo may delete. A new repository is never listed; a
+// modified or deleted file is not either, as there is no old copy to restore.
+std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool,
+                           std::vector<std::string>& undoable);
+
+// Is `path` a file inside a git dir (any depth of .git/modules/<n>, or a bare
+// repo), so Undo may act on it? Pure path shape, plus the bare-repo probe.
+[[nodiscard]] bool in_git_dir(std::string_view path);
+
 }  // namespace agentty::tools::util::handoff
