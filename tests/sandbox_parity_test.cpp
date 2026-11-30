@@ -177,32 +177,59 @@ TEST_CASE("sandbox: agentty's own git does not run a repo's fsmonitor or hooks o
     fs::remove_all(repo, ec);
 }
 
-TEST_CASE("sandbox: only refuse makes trusted files read-only for commands") {
-    // Warn is defined as Allow plus a report, so a shell write under Warn must
-    // land (and be reported by review_trusted), not fail with EROFS.
+TEST_CASE("sandbox: only refuse makes trusted files read-only; git binds follow the git switches") {
+    // Warn is Allow plus a report, so a shell write to a trusted file under
+    // Warn must land (and be reported by review_trusted), not fail with EROFS.
+    // Git is not a trusted file: its binds stay under every policy and go
+    // only with their own switch.
     namespace fs = std::filesystem;
     namespace tu = agentty::tools::util;
     const fs::path ws = fs::temp_directory_path() /
         ("agentty_warn_posture_" + std::to_string(static_cast<long long>(::getpid())));
     std::error_code ec;
     fs::create_directories(ws / ".git" / "hooks", ec);
+    fs::create_directories(ws / ".vscode", ec);
     { std::ofstream(ws / ".git" / "HEAD") << "ref: refs/heads/master\n"; }
     { std::ofstream(ws / ".git" / "config") << "[core]\n"; }
     { std::ofstream(ws / ".git" / "hooks" / "pre-commit") << "#!/bin/sh\n"; }
+    { std::ofstream(ws / ".vscode" / "tasks.json") << "{}\n"; }
     const fs::path old_ws = tu::workspace_root();
     tu::set_workspace_root(::agentty::IoAccess::grant(), fs::canonical(ws, ec));
 
-    auto ro_for = [](sandbox_cfg::HandoffPolicy h) {
+    struct Ro { std::size_t files = 0, hooks = 0, config = 0, anchors = 0; };
+    auto ro_for = [](const sandbox_cfg::Config& base) {
         ag::reset_config_for_test();
-        sandbox_cfg::Config c;
+        auto c = base;
         c.configured = true;
-        c.handoff = h;
         ag::set_config(c);
-        return ag::claybin_posture_for_test().handoff_ro.size();
+        const auto p = ag::claybin_posture_for_test();
+        Ro r;
+        for (const auto& b : p.handoff_ro) {
+            if (b.find(".vscode") != std::string::npos) ++r.files;
+            else if (b.find("/.git/hooks") != std::string::npos) ++r.hooks;
+            else if (b.find("/.git/config") != std::string::npos) ++r.config;
+        }
+        r.anchors = p.handoff_anchor.size();
+        return r;
     };
-    CHECK(ro_for(sandbox_cfg::HandoffPolicy::Refuse) > 0);
-    CHECK(ro_for(sandbox_cfg::HandoffPolicy::Warn) == 0);
-    CHECK(ro_for(sandbox_cfg::HandoffPolicy::Allow) == 0);
+    for (auto h : {sandbox_cfg::HandoffPolicy::Refuse, sandbox_cfg::HandoffPolicy::Warn,
+                   sandbox_cfg::HandoffPolicy::Allow}) {
+        INFO("policy " << sandbox_cfg::to_string(h));
+        sandbox_cfg::Config c;
+        c.handoff = h;
+        const auto r = ro_for(c);
+        CHECK((r.files > 0) == (h == sandbox_cfg::HandoffPolicy::Refuse));
+        CHECK(r.hooks > 0);
+        CHECK(r.config > 0);
+        CHECK(r.anchors > 0);
+    }
+    sandbox_cfg::Config off;
+    off.git_hooks_ro = off.git_config_ro = off.git_pin_dirs = false;
+    const auto r = ro_for(off);
+    CHECK(r.files > 0);   // Refuse still holds for trusted files
+    CHECK(r.hooks == 0);
+    CHECK(r.config == 0);
+    CHECK(r.anchors == 0);
 
     tu::set_workspace_root(::agentty::IoAccess::grant(), old_ws);
     ag::reset_config_for_test();

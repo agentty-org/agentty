@@ -800,7 +800,9 @@ TEST_CASE("sandbox pane: the posture row writes every other row") {
     REQUIRE(std::get<form::field::Choice>(
         pane(m).pane.form.fields[static_cast<std::size_t>(p)].value).index == want);
 
-    const auto out = pn::read_sandbox_form(pane(m).pane.form, cfg);
+    // On `working`, as the reducer does: a preset also writes git_guarded, a
+    // list that lives outside the form, so the stale `cfg` would read Balanced's.
+    const auto out = pn::read_sandbox_form(pane(m).pane.form, pane(m).pane.working);
     // The preset wrote the OTHER rows, which is the whole point.
     CHECK(out.syscall_mode == sandbox_cfg::SyscallMode::Strict);
     CHECK(out.memory_mb == 8192);
