@@ -537,8 +537,8 @@ struct QuestionForward {};                // tab / →: next question, then revi
 struct QuestionEscape {};                 // review: back; else stop the turn
 
 // ── The git review card ── keys while m.d.pending_git_review is up.
-struct GitReviewAllow {};                 // a: keep the files, release the result
-struct GitReviewUndo {};                  // u: delete the created files first
+struct GitReviewAllow {};                 // y: keep the files, release the result
+struct GitReviewUndo {};                  // n / Esc: delete the created files first
 // The worker's report after Undo: which files are gone, which could not go.
 struct GitReviewUndone {
     ToolCallId id;

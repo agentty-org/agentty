@@ -382,12 +382,14 @@ void relax_wx_for_jit(claybin_backend::Posture& p, std::string_view cmd) {
 // (--includes) but not stat-ed -- editing only an included file needs a
 // touch of the top-level one, which is the same rule git's own fsmonitor
 // users live with.
-// FNV-1a over each file's (size, mtime); a missing file mixes in as absent.
+// FNV-1a over each file's (size, mtime); a missing file mixes in as absent. A
+// directory counts by existence only: .git's mtime moves on every git command.
 [[nodiscard]] std::uint64_t files_stamp(std::span<const fs::path> files) {
     std::uint64_t h = 1469598103934665603ull;
     const auto mix = [&h](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     for (const auto& f : files) {
         std::error_code ec;
+        if (fs::is_directory(f, ec)) { mix(1); continue; }
         const auto sz = fs::file_size(f, ec);
         mix(ec ? ~0ull : static_cast<std::uint64_t>(sz));
         const auto mt = fs::last_write_time(f, ec);
@@ -1836,10 +1838,13 @@ void git_filter_drivers(const std::string& dir, std::set<std::string>& drivers) 
 
 // The files whose change can change what one repo's config defines, or which
 // submodules it has (.gitmodules; not the index, which every status rewrites).
+// Watched whether or not they exist yet: a lookup taken before `git init`
+// must be redone once .git/config appears.
 void repo_config_files(const fs::path& worktree, std::vector<fs::path>& out) {
     out.push_back(worktree / ".gitmodules");
-    const fs::path gd = git_dir_of(worktree);
-    if (gd.empty()) return;
+    out.push_back(worktree / ".git");   // a dir, or a gitdir: file that moves it
+    fs::path gd = git_dir_of(worktree);
+    if (gd.empty()) gd = worktree / ".git";
     for (const char* f : {"config", "config.worktree", "commondir"}) out.push_back(gd / f);
     if (std::ifstream in{gd / "commondir", std::ios::binary}; in)
         if (std::string c; std::getline(in, c) && !c.empty())

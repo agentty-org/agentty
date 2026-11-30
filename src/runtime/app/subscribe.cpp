@@ -198,9 +198,9 @@ std::optional<Msg> on_permission(const KeyEvent& ev) {
     return std::nullopt;
 }
 
-// The git review card: a plain `a` allows, `u` (or Esc, via the escape
-// guarantee) undoes. Every other key is swallowed, so a stray keystroke can
-// neither answer it nor start anything while the result is held.
+// The git review card: a plain `y` allows, `n` (or Esc, via the escape
+// guarantee) undoes, the keys maya's Permission widget shows. Every other key
+// is swallowed, so a stray keystroke can neither answer it nor start anything.
 std::optional<Msg> on_git_review(const KeyEvent& ev) {
     if (auto* cp = std::get_if<CharKey>(&ev.key)) {
         const char32_t c = cp->codepoint;
@@ -208,8 +208,8 @@ std::optional<Msg> on_git_review(const KeyEvent& ev) {
         if (c == 0x03 || (ev.mods.ctrl && (c == U'c' || c == U'C'))) return Quit{};
         if (ev.mods.ctrl || ev.mods.alt || ev.mods.super_ || c < 0x20) return std::nullopt;
         switch (c) {
-            case 'a': case 'A': return GitReviewAllow{};
-            case 'u': case 'U': return GitReviewUndo{};
+            case 'y': case 'Y': return GitReviewAllow{};
+            case 'n': case 'N': return GitReviewUndo{};
         }
     }
     return std::nullopt;
