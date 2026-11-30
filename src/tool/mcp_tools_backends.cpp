@@ -1191,6 +1191,11 @@ struct RunStats {
     bool deadline_hit = false;
     bool budget_exhausted = false;
     bool doomed = false;
+    // 1 = the same call kept failing, 2 = kept repeating a call that works,
+    // 3 = commands could not start in this environment. 0 = not doomed.
+    int  doom_kind = 0;
+    std::string doom_detail;
+    bool clean_finish = false;  // the run ended on a final prose answer
     std::string last_error;     // provider/stream error, if the run ended on one
     std::string answer;         // the model's final text, no banners
 };
@@ -2009,6 +2014,14 @@ public:
         // six in a row without a text answer is not a strategy.
         std::unordered_map<std::string, int> repeated_ok_calls;
         bool doomed = false;
+        // Why the loop guard stopped the run, for the report and the status:
+        // a model re-running a call that already works is a model that is
+        // done and fumbling the exit, not a failed task.
+        enum class DoomWhy { None, Failing, Repeating, Environment };
+        DoomWhy doom_why = DoomWhy::None;
+        std::string doom_detail;
+        // Consecutive calls the environment could not start (spawn errors).
+        int spawn_failures = 0;
         // A hook said continue:false: end the run after this turn's tools.
         bool hook_stopped = false;
         // Set once we've told the model it's out of budget and must write its
@@ -2521,25 +2534,63 @@ public:
                         tc.status = ToolUse::Done{now, now, std::move(capped)};
                         settle_feed_line(log, tc, "\xe2\x9c\x93", feed_duration(t_ms));
                         settle_child(&children, tc, true, tc.output(), t_ms);
-                        // Identical SUCCEEDING call 6× → also stuck.
+                        // Identical SUCCEEDING call: nudge at 3 (the usual
+                        // shape is a finished task being re-verified), stop
+                        // at 6. The run then still writes its final report.
                         std::string ok_key = tc.name.value + '\0'
                             + (tc.args.is_null() ? std::string{} : tc.args.dump());
-                        if (++repeated_ok_calls[ok_key] >= 6) {
+                        // Anything else in between breaks a failure streak.
+                        failed_calls.erase(ok_key);
+                        spawn_failures = 0;
+                        const int ok_n = ++repeated_ok_calls[ok_key];
+                        if (ok_n == 3) {
+                            tc.status = ToolUse::Done{now, now, std::string{tc.output()}
+                                + "\n\n[agentty loop guard] You have made this exact call "
+                                  "3 times and got the same result. If the task is done, "
+                                  "stop calling tools and write your final answer now; "
+                                  "otherwise do something different."};
+                        }
+                        if (ok_n >= 6) {
                             doomed = true;
+                            doom_why = DoomWhy::Repeating;
                             log += "\n  \xe2\x9a\xa0 same call repeated 6\xc3\x97 "
                                    "with identical args \xe2\x80\x94 stopping";
                         }
                     } else {
-                        tc.status = ToolUse::Failed{now, now, res.error().render()};
-                        settle_feed_line(log, tc, "\xe2\x9c\x97", feed_reason(res.error().render()));
-                        settle_child(&children, tc, false, res.error().render(), t_ms);
-                        // Identical failing call 3× → the loop is stuck.
+                        const bool env = res.error().kind == ErrorKind::Spawn;
+                        std::string why = res.error().render();
+                        // Identical failing call: nudge on the 3rd, stop on
+                        // the 4th (the model ignored the nudge). A command
+                        // the environment could not START is not the model
+                        // looping: those are counted apart, any call, and
+                        // stop the run with a reason that says so.
                         std::string key = tc.name.value + '\0'
                             + (tc.args.is_null() ? std::string{} : tc.args.dump());
-                        if (++failed_calls[key] >= 3) {
-                            doomed = true;
-                            log += "\n  \xe2\x9a\xa0 same call failed 3\xc3\x97 \xe2\x80\x94 stopping";
+                        if (env) {
+                            if (++spawn_failures >= 3) {
+                                doomed = true;
+                                doom_why = DoomWhy::Environment;
+                                doom_detail = res.error().detail;
+                                log += "\n  \xe2\x9a\xa0 commands can't start here (3\xc3\x97) \xe2\x80\x94 stopping";
+                            }
+                        } else {
+                            spawn_failures = 0;
+                            const int n = ++failed_calls[key];
+                            if (n == 3)
+                                why += "\n\n[agentty loop guard] This exact call has now failed 3 "
+                                       "times in a row. Do not repeat it: change the arguments, "
+                                       "try a different approach, or if the task is already "
+                                       "done, stop and write your final answer.";
+                            if (n >= 4) {
+                                doomed = true;
+                                doom_why = DoomWhy::Failing;
+                                log += "\n  \xe2\x9a\xa0 same call failed 4\xc3\x97 \xe2\x80\x94 stopping";
+                            }
                         }
+                        repeated_ok_calls.erase(key);
+                        tc.status = ToolUse::Failed{now, now, why};
+                        settle_feed_line(log, tc, "\xe2\x9c\x97", feed_reason(res.error().render()));
+                        settle_child(&children, tc, false, res.error().render(), t_ms);
                     }
                     live.emit(log);
                 }
@@ -2647,6 +2698,9 @@ public:
             stats->deadline_hit     = deadline_hit && !clean_finish;
             stats->budget_exhausted = turns >= max_turns && !clean_finish;
             stats->doomed           = doomed;
+            stats->doom_kind        = static_cast<int>(doom_why);
+            stats->doom_detail      = doom_detail;
+            stats->clean_finish     = clean_finish;
             stats->last_error       = last_error;
             if (ctx.cancelled() || run_reg.cancelled()) stats->cancelled = true;
             stats->answer = report;
@@ -2659,9 +2713,15 @@ public:
                 why = "[subagent failed: " + last_error + "]";
             else if (hook_stopped)
                 why = "[subagent stopped by a hook (continue:false)]";
+            else if (doomed && doom_why == DoomWhy::Environment)
+                why = "[subagent stopped: commands could not be started in this "
+                      "environment (" + doom_detail + ")]";
+            else if (doomed && doom_why == DoomWhy::Repeating)
+                why = "[subagent stopped: it kept repeating the same successful "
+                      "call without writing an answer]";
             else if (doomed)
-                why = "[subagent stopped: the same tool call failed 3\xc3\x97 "
-                      "in a row without converging]";
+                why = "[subagent stopped: the same tool call kept failing after "
+                      "a warning]";
             else if (deadline_hit)
                 // Named separately from the turn cap on purpose: "out of
                 // time" and "out of turns" point at different causes (a slow
@@ -2938,9 +2998,23 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
     } else if (st.budget_exhausted) {
         out.status = S::TurnLimit;
         out.error  = "hit the turn limit (" + std::to_string(st.turns) + ") before finishing";
+    } else if (st.doomed && st.doom_kind == 2 && st.clean_finish) {
+        // It kept re-running a call that already worked (the usual shape:
+        // the task is done and the model keeps verifying), was stopped, and
+        // then wrote its answer. That is a finished task with a clumsy exit,
+        // not a failure; the exit code says so and the note says what
+        // happened.
+        out.status = S::Ok;
+    } else if (st.doomed && st.doom_kind == 3) {
+        out.status = S::Failed;
+        out.error  = "commands could not be started in this environment"
+                   + (st.doom_detail.empty() ? std::string{} : ": " + st.doom_detail);
+    } else if (st.doomed && st.doom_kind == 2) {
+        out.status = S::Failed;
+        out.error  = "kept repeating the same tool call without answering";
     } else if (st.doomed) {
         out.status = S::Failed;
-        out.error  = "the same tool call failed 3 times in a row";
+        out.error  = "the same tool call kept failing after a warning";
     } else if (is_error) {
         out.status = S::Failed;
         out.error  = "the agent said it did not finish the task (after "

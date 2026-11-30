@@ -23,6 +23,15 @@ void seed(Io io);
 [[nodiscard]] plan::Loading current();
 void install(plan::Loading l);
 
+// The tool profile (Settings → Tool profile). AGENTTY_TOOL_PROFILE=auto|full|lean
+// overrides it for one run (benchmarks, `agentty -p`).
+[[nodiscard]] plan::Profile current_profile();
+void install_profile(plan::Profile p);
+// What Profile::Auto decides: lean for a model the catalog calls weak at
+// tools, a window <= 64k, a server you run, or a model <= 32B by its id.
+[[nodiscard]] bool auto_lean(const provider::Selection& sel, std::size_t context_window,
+                             std::string_view model);
+
 // The tool_search ToolDef. Searches the live catalog when called, so it sees
 // tools from a server that connected after the request was built.
 [[nodiscard]] const ToolDef& search_tool();

@@ -131,7 +131,7 @@ using publish_paste_config =
 
 /// Install the MCP tool-loading setting the turn workers read (#98). Same
 /// rule: only the dispatch seam returns it.
-struct PublishToolLoading { std::string mode; };
+struct PublishToolLoading { std::string mode; std::string profile; };
 using publish_tool_loading =
     maya::pure_fx<PublishToolLoading, "publish_tool_loading">;
 

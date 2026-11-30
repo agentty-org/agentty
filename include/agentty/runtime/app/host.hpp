@@ -132,6 +132,7 @@ struct Host : maya::terminal_host<P> {
     // MCP tool loading (#98): one atomic swap the turn workers read.
     void handle(PublishToolLoading e) {
         tools::tool_loading::install(tools::plan::loading_from(e.mode));
+        tools::tool_loading::install_profile(tools::plan::profile_from(e.profile));
     }
 
     // The question tool's switch: one atomic store the request builders read.

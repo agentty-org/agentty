@@ -2115,6 +2115,12 @@ std::optional<LoopBreak> agent_loop_should_break(
             std::string key = tc.name.value + '\0'
                 + (tc.args.is_null() ? std::string{} : tc.args_dump());
             const bool bad = tc.is_failed() || tc.is_rejected();
+            // A command the environment could not START ("[spawn failed] ...",
+            // ToolError::render of ErrorKind::Spawn) is not the model looping:
+            // the same correct call is the right move, and a nudge telling it
+            // to change approach is wrong advice. It neither builds nor breaks
+            // a streak.
+            if (tc.is_failed() && tc.output().starts_with("[spawn failed]")) continue;
             if (bad) {
                 failure_streaks[key].add(tc);
                 success_key.clear();

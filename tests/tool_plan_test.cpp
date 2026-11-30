@@ -270,3 +270,66 @@ TEST_CASE("tool plan: loading setting round-trips, unknown means auto") {
         CHECK(tp::loading_from(tp::to_string(l)) == l);
     CHECK(tp::loading_from("nonsense") == tp::Loading::Auto);
 }
+
+// ── The lean profile ─────────────────────────────────────────────────────────────
+
+namespace {
+std::vector<ToolDef> real_natives() {
+    std::vector<ToolDef> c;
+    for (const char* n : {"read", "write", "edit", "apply_patch", "shell", "grep", "glob",
+                          "list_dir", "test", "git_diff", "git_commit", "web_fetch",
+                          "search_structural", "repo_map", "todo", "remember"})
+        c.push_back(native(n));
+    return c;
+}
+std::unordered_set<std::string> on_wire(const tp::Plan& p) {
+    std::unordered_set<std::string> s;
+    for (const auto& w : p.wire)
+        if (!w.deferred) s.insert(w.tool->name.value);
+    return s;
+}
+} // namespace
+
+TEST_CASE("tool plan: lean carries the core tools and tool_search, nothing else") {
+    const auto cat = real_natives();
+    const auto search = search_tool();
+    tp::Limits lim;
+    lim.lean = true;
+    lim.max_tools = 128;
+    const auto p = tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim);
+    const auto w = on_wire(p);
+    for (auto n : tp::kLeanCore) CHECK_MESSAGE(w.contains(std::string{n}), n);
+    CHECK(w.contains(std::string{tp::kSearchToolName}));
+    CHECK(!w.contains("git_commit"));
+    CHECK(!w.contains("search_structural"));
+    CHECK(w.size() == std::size(tp::kLeanCore) + 1);
+    CHECK(p.search);
+}
+
+TEST_CASE("tool plan: lean keeps a tool the thread already used") {
+    const auto cat = real_natives();
+    const auto search = search_tool();
+    tp::Limits lim;
+    lim.lean = true;
+    tp::Loaded used;
+    used.touch("test");
+    const auto w = on_wire(tp::make_plan(cat, used, &search, tp::Loading::Auto, lim));
+    CHECK(w.contains("test"));
+    CHECK(!w.contains("git_diff"));
+}
+
+TEST_CASE("tool plan: full is unchanged, every native rides") {
+    const auto cat = real_natives();
+    const auto search = search_tool();
+    tp::Limits lim;
+    const auto w = on_wire(tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim));
+    CHECK(w.size() == cat.size());
+    CHECK(!w.contains(std::string{tp::kSearchToolName}));
+}
+
+TEST_CASE("tool plan: profile setting round-trips, unknown means auto") {
+    for (auto p : {tp::Profile::Auto, tp::Profile::Full, tp::Profile::Lean})
+        CHECK(tp::profile_from(tp::to_string(p)) == p);
+    CHECK(tp::profile_from("") == tp::Profile::Auto);
+    CHECK(tp::profile_from("tiny") == tp::Profile::Auto);
+}

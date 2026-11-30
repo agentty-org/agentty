@@ -64,6 +64,72 @@ std::vector<provider::ToolSpec> plan_for(const std::vector<ToolDef>& cat, provid
 
 } // namespace
 
+TEST_CASE("tool loading wire: lean sends compact schemas in common argument names") {
+    std::vector<ToolDef> cat;
+    for (const char* n : {"read", "write", "edit", "apply_patch", "shell", "grep", "glob",
+                          "list_dir", "test", "git_diff"}) {
+        ToolDef t;
+        t.name.value = n;
+        t.origin = ToolOrigin::Native;
+        t.description = std::string(2000, 'x');   // a long full description
+        t.input_schema = {{"type", "object"}};
+        cat.push_back(t);
+    }
+    provider::Selection sel;
+    sel.kind = provider::Kind::OpenAI;
+    tl::Request r;
+    for (const auto& t : cat) r.pool.push_back(&t);
+    r.limits = tl::limits_for(sel, 200'000);
+    r.limits.lean = true;
+    r.mode = tp::Loading::Auto;
+    std::vector<provider::ToolSpec> out;
+    (void)tl::plan_into(r, out);
+
+    std::size_t bytes = 0;
+    bool saw_edit = false, saw_search = false;
+    for (const auto& s : out) {
+        bytes += s.description.size() + s.input_schema.dump().size();
+        CHECK(s.name != "git_diff");
+        if (s.name == "edit") {
+            saw_edit = true;
+            const auto& p = s.input_schema["properties"];
+            CHECK(p.contains("file_path"));
+            CHECK(p.contains("old_string"));
+            CHECK(p.contains("new_string"));
+        }
+        if (s.name == "tool_search") {
+            saw_search = true;
+            // It names the built-ins left off the wire.
+            CHECK(s.description.find("git_diff") != std::string::npos);
+            CHECK(s.description.find("test") != std::string::npos);
+        }
+    }
+    CHECK(saw_edit);
+    CHECK(saw_search);
+    // The 8 core schemas plus tool_search stay small.
+    CHECK(bytes < 7'000);
+}
+
+TEST_CASE("tool loading wire: auto goes lean for local servers and small models") {
+    provider::Selection hosted;
+    hosted.kind = provider::Kind::Anthropic;
+    CHECK(!tl::auto_lean(hosted, 200'000, "claude-sonnet-4-5"));
+    CHECK(tl::auto_lean(hosted, 32'768, "claude-sonnet-4-5"));   // a small window
+
+    provider::Selection local;
+    local.kind = provider::Kind::OpenAI;
+    local.openai_endpoint.host = "127.0.0.1";
+    local.openai_endpoint.port = 8080;
+    local.openai_endpoint.use_tls = false;
+    CHECK(tl::auto_lean(local, 200'000, "some-model"));
+
+    provider::Selection api;
+    api.kind = provider::Kind::OpenAI;
+    CHECK(tl::auto_lean(api, 200'000, "qwen3-coder:30b"));      // <= 32B by its id
+    CHECK(!tl::auto_lean(api, 200'000, "qwen3-coder:480b"));
+    CHECK(!tl::auto_lean(api, 400'000, "gpt-5"));
+}
+
 TEST_CASE("tool loading wire: Anthropic defers, OpenAI omits (#98)") {
     const auto cat = catalog(200);
     const auto a = plan_for(cat, provider::Kind::Anthropic, tp::Loading::OnDemand);

@@ -554,6 +554,24 @@ int main() {
                               {"cd", root.string()}});
         check(has(r, "e2e-Bash-ok"), "bash alias: capital 'Bash' resolves to shell");
     }
+    // ── other harnesses' names, in other harnesses' argument names ───────────
+    // Small models emit what they were trained on: Claude Code's Read/Write
+    // with file_path, str_replace_editor-style edits with old_string, Cline's
+    // execute_command. Each must reach the right tool and run.
+    {
+        const auto f = (root / "alias_probe.txt").string();
+        auto w = run("Write", {{"file_path", f}, {"content", "alpha beta\n"}});
+        check(!has(w, "unknown tool"), "Write (Claude Code) resolves to write");
+        auto rd = run("read_file", {{"file_path", f}});
+        check(has(rd, "alpha beta"), "read_file + file_path resolves to read");
+        auto e = run("str_replace", {{"file_path", f}, {"old_string", "beta"},
+                                     {"new_string", "gamma"}});
+        check(!has(e, "unknown tool"), "str_replace resolves to edit");
+        auto rd2 = run("Read", {{"file_path", f}});
+        check(has(rd2, "alpha gamma"), "the edit landed (old_string/new_string)");
+        auto x = run("execute_command", {{"command", "echo e2e-exec-ok"}, {"cd", root.string()}});
+        check(has(x, "e2e-exec-ok"), "execute_command (Cline) resolves to shell");
+    }
     // ── bash failure feedback: exit-code decode + error-line digest ──────────
     {
         // 127 = command not found (cmd.exe: 9009) — the decode hint must appear.

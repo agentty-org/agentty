@@ -1420,6 +1420,8 @@ struct ToggleKeepRetrying {};
 struct ToggleQuestions {};
 // MCP tool loading: auto → load all → load on demand (#98).
 struct CycleToolLoading {};
+// Tool profile: auto → lean → full (small models get the lean tool set).
+struct CycleToolProfile {};
 struct RestoreCheckpoint { CheckpointId id; };
 // Completion of the async git-restore kicked off by RestoreCheckpoint.
 // `ok=false` carries a human-readable reason in `error`. The transcript
@@ -1711,7 +1713,7 @@ using SandboxMsg = std::variant<
     SandboxEditList, SandboxListKey, SandboxListPaste, SandboxListClose>;
 
 using MetaMsg = std::variant<
-    CompactContext, CycleProfile, ToggleChangesStrip, ToggleAutoTitle, ToggleAutoCompact, ToggleCommitAttribution, ToggleKeepRetrying, ToggleQuestions, CycleToolLoading,
+    CompactContext, CycleProfile, ToggleChangesStrip, ToggleAutoTitle, ToggleAutoCompact, ToggleCommitAttribution, ToggleKeepRetrying, ToggleQuestions, CycleToolLoading, CycleToolProfile,
     RestoreCheckpoint, CheckpointRestored,
     ToggleRetrievedExpanded,
     TerminalFocus,

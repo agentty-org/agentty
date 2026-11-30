@@ -89,6 +89,10 @@ The provider rejected an image: the model has no vision, the format isn't suppor
 
 See [Providers › Custom hosts](/docs/providers#custom-hosts).
 
+### A run stopped because the model kept repeating a tool call
+
+The same tool call repeated with no progress first gets a note appended to its result (try something else, or finish), and the run stops only if the repetition continues after it. Re-running a check that already passes, the usual sign of a finished task, is reported as exactly that, and if an answer follows, `agentty run` counts the task as done. A sandbox that cannot start a process is never blamed on the model; after three such failures the run stops and names the environment.
+
 ### A local model says “I can't do all of that in one reply”
 
 Small models sometimes refuse a big task. agentty's local prompt tells them to work step by step (see [Providers › The prompt local models get](/docs/providers#the-prompt-local-models-get)), but a ~20B model can still give up on a long spec. Ask for one part at a time, or use a bigger model.

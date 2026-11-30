@@ -97,6 +97,30 @@ TEST_CASE("two failures no break") {
           "2x failing call does NOT break (1 retry allowed)");
 }
 
+// ── 2b. The environment can't start the shell → not the model looping ───────
+// A sandbox that fails to spawn (errno 30 under a read-only bind) made the
+// model's one correct call fail three times, and the guard called that a
+// loop and told it to change approach. A spawn failure is not the model's.
+TEST_CASE("spawn failures do not count as a loop") {
+    std::vector<Message> msgs;
+    msgs.push_back(user());
+    json a = {{"command", "python -m unittest"}};
+    for (int i = 0; i < 4; ++i) {
+        Message m;
+        m.role = Role::Assistant;
+        ToolUse tc;
+        tc.id.value = "t" + std::to_string(i);
+        tc.name.value = "shell";
+        tc.args = a;
+        tc.status = ToolUse::Failed{{}, {}, "[spawn failed] claybin: spawn failed: "
+                                            "bind_target: touch (errno 30)"};
+        m.tool_calls.push_back(tc);
+        msgs.push_back(m);
+    }
+    check(!agent_loop_should_break(msgs).has_value(),
+          "4x spawn failure is the environment, not a doom loop");
+}
+
 // ── 3. Same call but SUCCEEDING → never break (legit re-read) ────────────────
 TEST_CASE("repeat succeeding tolerated below the limit") {
     // A repeat that WORKS is weak evidence of a stuck model: re-reading a

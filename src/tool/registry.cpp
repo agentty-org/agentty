@@ -279,6 +279,39 @@ void invalidate_catalog() {
         return true;
     };
     if (ieq(trimmed, "bash")) return "shell";
+    // The names other harnesses train models on (Claude Code, opencode, pi,
+    // Codex, Aider, SWE-agent, OpenHands). A small model reaches for the name
+    // it was trained with first; a miss costs a failed call and, three in a
+    // row, the run. Only names whose meaning is the same tool.
+    struct Alias { std::string_view from, to; };
+    static constexpr Alias kAliases[] = {
+        {"run", "shell"}, {"exec", "shell"}, {"execute", "shell"},
+        {"execute_command", "shell"}, {"run_command", "shell"},
+        {"run_shell_command", "shell"}, {"shell_command", "shell"},
+        {"terminal", "shell"}, {"execute_bash", "shell"}, {"cmd", "shell"},
+        {"read_file", "read"}, {"view", "read"}, {"cat", "read"}, {"open_file", "read"},
+        {"write_file", "write"}, {"create_file", "write"}, {"create", "write"},
+        {"write_to_file", "write"},
+        {"edit_file", "edit"}, {"str_replace", "edit"}, {"str_replace_editor", "edit"},
+        {"str_replace_based_edit_tool", "edit"}, {"replace_in_file", "edit"},
+        {"multiedit", "edit"}, {"multi_edit", "edit"}, {"search_replace", "edit"},
+        {"patch", "apply_patch"}, {"applypatch", "apply_patch"}, {"apply_diff", "apply_patch"},
+        {"search", "grep"}, {"search_files", "grep"}, {"rg", "grep"}, {"ripgrep", "grep"},
+        {"find_files", "glob"}, {"file_search", "glob"},
+        {"ls", "list_dir"}, {"list", "list_dir"}, {"list_files", "list_dir"},
+        {"list_directory", "list_dir"}, {"listdir", "list_dir"},
+        {"webfetch", "web_fetch"}, {"fetch", "web_fetch"},
+        {"websearch", "web_search"}, {"todowrite", "todo"}, {"todo_write", "todo"},
+    };
+    for (const auto& a : kAliases)
+        if (ieq(trimmed, a.from)) return a.to;
+    // Case alone: "Read", "Grep", "Glob", "Edit", "Write" (Claude Code).
+    static constexpr std::string_view kSelf[] = {
+        "read", "write", "edit", "grep", "glob", "shell", "list_dir", "apply_patch",
+        "web_fetch", "web_search", "todo", "task", "test",
+    };
+    for (auto s : kSelf)
+        if (ieq(trimmed, s)) return s;
     // Renamed off the `mcp_` prefix Anthropic OAuth rejects; saved threads
     // and habit still call the old names.
     if (ieq(trimmed, "mcp_read_resource")) return "mcp__resources__read";

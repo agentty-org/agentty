@@ -3381,6 +3381,8 @@ store::Settings load_settings_from_disk() {
         s.questions          = j.value("questions", true);
         if (j.contains("tool_loading") && j["tool_loading"].is_string())
             s.tool_loading = j["tool_loading"].get<std::string>();
+        if (j.contains("tool_profile") && j["tool_profile"].is_string())
+            s.tool_profile = j["tool_profile"].get<std::string>();
 
         // Sandbox policy. Every field falls back to the CURRENT value rather
         // than a literal, so the defaults live in one place (the struct) and a
@@ -3761,14 +3763,14 @@ namespace {
 //
 // tests/settings_merge_test.cpp checks that the writer emits nothing
 // outside this list, so a new setting can't silently become "unknown".
-constexpr std::array<std::string_view, 31> kSettingsKeys{
+constexpr std::array<std::string_view, 32> kSettingsKeys{
     "always_allow_tools", "auto_compact", "auto_title", "commit_attribution",
     "context_overrides", "effort", "entitlements", "favorite_models",
     "keep_retrying", "learned_effort_sets", "model_id", "paste", "probe_hosts",
     "profile", "provider", "provider_keys", "provider_models", "questions", "rag",
     "reasoning_echo", "reasoning_effort_overrides", "recent_models",
     "rejected_fields", "sandbox", "session_headers", "show_changes_strip",
-    "show_reasoning", "smart", "tool_loading", "ui", "web_search"};
+    "show_reasoning", "smart", "tool_loading", "tool_profile", "ui", "web_search"};
 [[nodiscard]] bool known_settings_key(std::string_view k) noexcept {
     return std::ranges::find(kSettingsKeys, k) != kSettingsKeys.end();
 }
@@ -3898,6 +3900,8 @@ json settings_document(const store::Settings& s) {
     // MCP tool loading: absent means auto.
     if (!s.tool_loading.empty() && s.tool_loading != "auto")
         j["tool_loading"] = s.tool_loading;
+    if (!s.tool_profile.empty() && s.tool_profile != "auto")
+        j["tool_profile"] = s.tool_profile;
 
     // Sandbox policy, written only once the user has edited it. Until then
     // the runtime keeps its shipped posture, so upgrading never silently

@@ -2295,6 +2295,25 @@ TEST_CASE("test_sse_tool_name_split_across_deltas") {
     CHECK(joined_tool_args(msgs) == std::string{"{\"path\":\"a.txt\"}"});
 }
 
+TEST_CASE("test_sse_call_to_a_tool_not_on_the_wire_keeps_its_arguments") {
+    // A model may call a tool this request didn't advertise: one the lean
+    // profile left for tool_search (`task`), or another harness's name. The
+    // call is announced at end of turn by close_open_tools, and its arguments
+    // used to be dropped on the way (they only went out once announced), so
+    // the tool ran with `{}` and failed "prompt is required".
+    std::string sse =
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+            "\"id\":\"c1\",\"type\":\"function\","
+            "\"function\":{\"name\":\"task\","
+            "\"arguments\":\"{\\\"prompt\\\":\\\"go\\\"}\"}}]}}]}\n\n"
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
+        "data: [DONE]\n\n";
+
+    auto msgs = oai::parse_sse_for_test(sse, {"read", "shell"});
+    CHECK(count_leaf<StreamToolUseStart>(msgs) == 1);
+    CHECK(joined_tool_args(msgs) == std::string{"{\"prompt\":\"go\"}"});
+}
+
 TEST_CASE("test_sse_whole_tool_name_is_not_doubled") {
     // The other direction, and the one that would break every normal server:
     // a gateway that RESTATES the full name on continuation chunks must not

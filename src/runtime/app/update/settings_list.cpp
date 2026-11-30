@@ -336,6 +336,9 @@ Cmd settings_list_update(Model& m, msg::SettingsListMsg sm) {
                 case se::Action::CycleToolLoading: {
                     return reenter(m, Msg{CycleToolLoading{}});
                 }
+                case se::Action::CycleToolProfile: {
+                    return reenter(m, Msg{CycleToolProfile{}});
+                }
                 // (There is deliberately NO Activate-arm for plugin removal.
                 // Removal is `d` → SettingsListRemove, which is TWO-step —
                 // arm, then confirm. An Enter-fired remove here would be a

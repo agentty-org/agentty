@@ -63,8 +63,8 @@ std::string render(Panel::Config c, int width = 60) {
 // is the "open but invisible" failure — the overlay owns the keyboard while
 // showing nothing.
 bool framed(const std::string& out) {
-    return out.find("\xe2\x95\xad") != std::string::npos    // ╭
-        && out.find("\xe2\x95\xb0") != std::string::npos;   // ╰
+    return out.find("\xe2\x94\x8c") != std::string::npos    // ┌
+        && out.find("\xe2\x94\x94") != std::string::npos;   // └
 }
 
 int count_of(const std::string& hay, const std::string& needle) {
@@ -773,8 +773,8 @@ TEST_CASE("panel: the dropdown reads as one attached block") {
 
     // And the block is a CLOSED box: corners top and bottom, and both sides
     // on every option line (half-open brackets read as stray rules).
-    CHECK(out.find("\xe2\x95\xad") != std::string::npos);   // ╭ opens it
-    CHECK(out.find("\xe2\x95\xb0") != std::string::npos);   // ╰ closes it
+    CHECK(out.find("\xe2\x94\x8c") != std::string::npos);   // ┌ opens it
+    CHECK(out.find("\xe2\x94\x94") != std::string::npos);   // └ closes it
     start = 0;
     int sided = 0;
     while (start <= out.size()) {

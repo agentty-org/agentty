@@ -5,6 +5,17 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Lean tool profile for small and local models.** The full built-in tool
+  set costs ~14k tokens of schemas on every request, and small models pick
+  tools worse the more they are offered. Lean sends eight core tools with
+  short schemas in the argument names most models are trained on (~2k
+  tokens), and `tool_search` loads the rest on demand. **Auto** (default)
+  picks lean for servers you run, models of 32B or less, known-weak models
+  and windows of 64k or less. `Settings → Tool profile`, or
+  `AGENTTY_TOOL_PROFILE`.
+- **Other harnesses' tool names work.** `Read`, `Write`, `read_file`,
+  `str_replace`, `str_replace_editor`, `execute_command`, `run_command`,
+  `ls`, `list_files` and more run the matching agentty tool.
 - **Shapes (Appearance → Shape).** Two looks for every frame, rail and
   prompt: **stroke** (square-cornered lines, the default) and **fill**, which draws
   no lines at all: tool cards, the composer and the status bar become
@@ -22,6 +33,17 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   in the fill shape (`● Shell  4.2s  cd …`), ticking with the spinner.
 
 ### Fixed
+- **The sandboxed shell no longer fails now and then with errno 30.** A
+  file handed into the workspace read-only (a trusted file) made the
+  sandbox open an existing file for writing on a read-only mount while it
+  set up, so starting a command failed with EROFS depending on which files
+  existed. (claybin)
+- **The loop guard no longer turns "done but can't stop" into a failure.**
+  `agentty run` and subagents now warn first and stop only if the model
+  repeats after the warning; a model that kept re-running a passing check
+  and then answered counts as done; a shell the environment can't start is
+  reported as the environment, never as the model looping.
+- The compact prompt for local models tells them to verify once and stop.
 - Fill cards no longer have a 1px notch at each corner in kitty (the
   corners were quadrant glyphs, cut at a different pixel than the edges).
 - The bottom-right cell of the screen no longer goes blank after a full

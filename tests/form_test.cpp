@@ -576,8 +576,8 @@ TEST_CASE("form view: the panel is FRAMED like every other picker") {
         maya::Panel{agentty::ui::form_config(f, maya::Color::blue())}.build(), 80);
 
     // Rounded border corners, exactly as Picker draws them.
-    CHECK(out.find("\xe2\x95\xad") != std::string::npos);   // ╭
-    CHECK(out.find("\xe2\x95\xb0") != std::string::npos);   // ╰
+    CHECK(out.find("\xe2\x94\x8c") != std::string::npos);   // ┌
+    CHECK(out.find("\xe2\x94\x94") != std::string::npos);   // └
     // The title rides the top border.
     CHECK(out.find("Demo") != std::string::npos);
     // And the rows are actually painted.

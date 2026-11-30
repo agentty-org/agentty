@@ -4,6 +4,10 @@ how agentty gets the model to use `read`, `grep`, `list_dir`, `glob` and the
 `git_*` tools instead of `cat`, `sed -n`, `grep -rn`, `ls` and `git log` in
 the shell. and why it does it with advice, not by rewriting shell calls.
 
+the symptom this answers: the model reads, searches or writes files with
+shell commands (`cat`, `sed`, `echo >`, heredocs) instead of the read, edit
+and write tools.
+
 code: `third_party/mcp-cpp/src/tools/util/bash_validate.cpp` (`analyze_detour`,
 `bash_tool_suggestion`), `third_party/mcp-cpp/src/tools/util/shellx.cpp` (parser),
 `third_party/mcp-cpp/src/tools/shell.cpp` (where the tip is added),

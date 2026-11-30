@@ -62,7 +62,34 @@ struct Limits {
     // False for a model that doesn't search for tools reliably (small local
     // models): everything that fits is loaded and nothing is on demand.
     bool search_capable = true;
+    // The lean profile, for small and local models: only the core tools
+    // (kLeanCore) ride the wire, with short schemas in the names other
+    // harnesses use; every other tool, native or plugin, is on demand behind
+    // tool_search and loads for the rest of the thread once used. Measured
+    // (agentty mcp-serve, 45 natives): ~14k schema tokens full, ~2k lean.
+    // Small models pick tools worse the more they are offered (RAG-MCP,
+    // arXiv 2505.03275; Less-is-More, arXiv 2411.15399).
+    bool lean = false;
 };
+
+// The tools a lean request always carries: what pi, Codex and leancoder-style
+// minimal harnesses give a model, and enough to read, change, run and find.
+inline constexpr std::string_view kLeanCore[] = {
+    "read", "write", "edit", "apply_patch", "shell", "grep", "glob", "list_dir",
+};
+[[nodiscard]] constexpr bool is_lean_core(std::string_view name) noexcept {
+    for (auto n : kLeanCore) if (n == name) return true;
+    return false;
+}
+
+// The tool profile setting (Settings → Tool profile, "tool_profile").
+enum class Profile : std::uint8_t {
+    Auto,   // lean for local endpoints, weak or small models, small windows
+    Full,   // every native tool on the wire
+    Lean,   // always lean
+};
+[[nodiscard]] std::string_view to_string(Profile p) noexcept;
+[[nodiscard]] Profile profile_from(std::string_view s) noexcept;   // unknown → Auto
 
 // Tools a thread has loaded, oldest use first. When the hard cap can't take
 // them all, the most recently used ones are kept.

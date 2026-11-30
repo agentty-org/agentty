@@ -276,6 +276,11 @@ struct Settings {
     // tools::plan. Empty = auto, and save writes it only when it moved.
     std::string tool_loading;
 
+    // Tool profile: "auto" | "full" | "lean". Lean puts only the core
+    // tools on the wire (tools::plan::kLeanCore) and the rest behind
+    // tool_search; auto picks lean for small and local models. Empty = auto.
+    std::string tool_profile;
+
     // How Ctrl+V and `agentty paste` read the clipboard (Settings → Paste).
     // Registry rows like web_search: shipped defaults ARE "never touched",
     // and save writes only rows that moved off their default.

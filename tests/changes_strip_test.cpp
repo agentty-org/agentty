@@ -72,9 +72,9 @@ TEST_CASE("changes strip: one row in a box with the count, totals and keys") {
     const auto cfg = ui::changes_strip_config(m);
     const std::string out = maya::render_to_string(maya::ChangesStrip{cfg}.build(), 120);
     INFO(out);
-    CHECK(rows_of(out) == 3);                               // ╭, one row, ╰
-    CHECK(out.find("\xe2\x95\xad") != std::string::npos);   // ╭
-    CHECK(out.find("\xe2\x95\xb0") != std::string::npos);   // ╰
+    CHECK(rows_of(out) == 3);                               // ┌, one row, └
+    CHECK(out.find("\xe2\x94\x8c") != std::string::npos);   // ┌
+    CHECK(out.find("\xe2\x94\x94") != std::string::npos);   // └
     CHECK(out.find("26 files changed") != std::string::npos);
     CHECK(out.find("+260 \xe2\x88\x92" "104") != std::string::npos);
     CHECK(out.find("^R review") != std::string::npos);
@@ -115,13 +115,13 @@ TEST_CASE("changes strip: a one-row box between the thread and the composer") {
     if (std::getenv("AGT_SHOW")) std::fputs(frame.c_str(), stdout);
     const auto at = frame.find("12 files changed");
     REQUIRE(at != std::string::npos);
-    // Below it: the strip's own bottom edge (╰), then the composer (╭).
+    // Below it: the strip's own bottom edge (└), then the composer (┌).
     const auto eol = frame.find('\n', at);
     REQUIRE(eol != std::string::npos);
     const auto eol2 = frame.find('\n', eol + 1);
     const auto eol3 = frame.find('\n', eol2 + 1);
-    CHECK(frame.substr(eol + 1, eol2 - eol - 1).find("\xe2\x95\xb0") != std::string::npos);
-    CHECK(frame.substr(eol2 + 1, eol3 - eol2 - 1).find("\xe2\x95\xad") != std::string::npos);
+    CHECK(frame.substr(eol + 1, eol2 - eol - 1).find("\xe2\x94\x94") != std::string::npos);
+    CHECK(frame.substr(eol2 + 1, eol3 - eol2 - 1).find("\xe2\x94\x8c") != std::string::npos);
 }
 
 // The review pane (^R) is bounded by Settings → Appearance → Panel height,

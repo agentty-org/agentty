@@ -281,5 +281,8 @@ A model on a server you run (loopback or your LAN, over plain HTTP) gets a short
 - never paste code into its reply instead of calling a tool
 - treat a big task as normal: work in many steps, one tool call at a time, and never refuse or apologise that a task is too large
 - only say a file changed when a tool reported it
+- verify a change once, and when it passes, stop and summarise
 
 The main turn, [subagents](/docs/subagents) and [`agentty run`](/docs/cli#agentty-run) all get the same prompt. Even so, a small model (around 20B parameters or less) can still give up on a very large request, such as a long spec it must implement in full. Split the request into smaller steps, or use a bigger model.
+
+Local models also get the [lean tool profile](/docs/tools#tool-profiles-small-and-local-models).

@@ -12,6 +12,7 @@
 #include "agentty/domain/catalog.hpp"
 #include "agentty/io/persistence.hpp"
 #include "agentty/mcp/client.hpp"
+#include "agentty/provider/prompt_policy.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/tool/subagent.hpp"
 #include "agentty/util/snapshot.hpp"
@@ -24,6 +25,98 @@ namespace {
 util::AtomicSnapshot<plan::Loading>& slot() {
     static util::AtomicSnapshot<plan::Loading> s;
     return s;
+}
+
+util::AtomicSnapshot<plan::Profile>& profile_slot() {
+    static util::AtomicSnapshot<plan::Profile> s;
+    return s;
+}
+
+// ── The lean schemas ───────────────────────────────────────────────────────
+//
+// What a lean request advertises for each core tool, in place of the full
+// schema. Two rules, both from what small models are trained on:
+//
+//  * The argument NAMES other harnesses use (Claude Code, opencode, pi):
+//    file_path, old_string / new_string / replace_all, command / timeout,
+//    offset / limit. Every one is already accepted by the dispatchers as an
+//    alias of ours (mcp-cpp ArgReader, canonify_tool_args), so the tool runs
+//    exactly the same code; only the vocabulary the model sees changes.
+//  * One or two sentences each, and only the arguments a model needs. The
+//    full descriptions teach agentty-specific affordances (display_description,
+//    head_lines, block context) that a frontier model uses well and a small
+//    model spends attention on.
+//
+// The full tool still accepts every argument it always did: a model that
+// knows more can pass more.
+nlohmann::json obj(std::initializer_list<std::pair<const char*, nlohmann::json>> props,
+                   std::initializer_list<const char*> required) {
+    nlohmann::json p = nlohmann::json::object();
+    for (const auto& [k, v] : props) p[k] = v;
+    nlohmann::json r = nlohmann::json::array();
+    for (const char* k : required) r.push_back(k);
+    return {{"type", "object"}, {"properties", std::move(p)}, {"required", std::move(r)}};
+}
+nlohmann::json str(const char* d)  { return {{"type", "string"}, {"description", d}}; }
+nlohmann::json num(const char* d)  { return {{"type", "integer"}, {"description", d}}; }
+nlohmann::json flag(const char* d) { return {{"type", "boolean"}, {"description", d}}; }
+
+struct LeanSchema { std::string_view name; std::string description; nlohmann::json schema; };
+
+const std::vector<LeanSchema>& lean_schemas() {
+    static const std::vector<LeanSchema> s = [] {
+        std::vector<LeanSchema> v;
+        v.push_back({"read",
+            "Read a file. Returns numbered lines. Use offset and limit for a slice of a large file.",
+            obj({{"file_path", str("Path to the file")},
+                 {"offset", num("First line to read (1-based)")},
+                 {"limit", num("Number of lines to read")}},
+                {"file_path"})});
+        v.push_back({"write",
+            "Create or overwrite a file with the given content.",
+            obj({{"file_path", str("Path to the file")},
+                 {"content", str("The full file content")}},
+                {"file_path", "content"})});
+        v.push_back({"edit",
+            "Replace old_string with new_string in a file. old_string must match the file "
+            "(whitespace may differ) and be unique unless replace_all is true. Read the file first.",
+            obj({{"file_path", str("Path to the file")},
+                 {"old_string", str("Exact text to replace")},
+                 {"new_string", str("Text to put in its place")},
+                 {"replace_all", flag("Replace every occurrence")}},
+                {"file_path", "old_string", "new_string"})});
+        v.push_back({"apply_patch",
+            "Apply a unified diff (--- a/x / +++ b/x headers, @@ hunks) to one or more files.",
+            obj({{"patch", str("The diff")}}, {"patch"})});
+        v.push_back({"shell",
+            "Run a shell command in the workspace and return its output and exit code. "
+            "Use it to run tests, builds and git.",
+            obj({{"command", str("The command to run")},
+                 {"timeout", num("Seconds before it is stopped (default 60, max 600)")}},
+                {"command"})});
+        v.push_back({"grep",
+            "Search file contents with a regex. Returns matching lines with file and line number.",
+            obj({{"pattern", str("Regex to search for")},
+                 {"path", str("Directory or file to search (default: workspace)")},
+                 {"glob", str("Only files matching this glob, e.g. *.py")}},
+                {"pattern"})});
+        v.push_back({"glob",
+            "Find files by name pattern, e.g. **/*.py.",
+            obj({{"pattern", str("Glob pattern")},
+                 {"path", str("Directory to search (default: workspace)")}},
+                {"pattern"})});
+        v.push_back({"list_dir",
+            "List a directory's files and subdirectories.",
+            obj({{"path", str("Directory (default: workspace)")}}, {})});
+        return v;
+    }();
+    return s;
+}
+
+const LeanSchema* lean_schema(std::string_view name) {
+    for (const auto& s : lean_schemas())
+        if (s.name == name) return &s;
+    return nullptr;
 }
 
 // What one search returns by default, and at most.
@@ -45,9 +138,13 @@ ExecResult run_search(const nlohmann::json& args) {
     const Catalog cat = wire_tools();
     std::vector<ToolDef> searchable;
     searchable.reserve(cat->size());
+    // Natives outside the lean core are searchable too: under the lean
+    // profile they are on demand like any plugin tool. (Under the full
+    // profile they are already loaded, and finding one again is harmless.)
     for (const auto& t : *cat)
-        if (t.origin != ToolOrigin::Native && t.advertise && t.skipped.empty() && !withheld_by_policy(t)
-            && t.name.value != plan::kSearchToolName)
+        if (t.advertise && t.skipped.empty() && !withheld_by_policy(t)
+            && t.name.value != plan::kSearchToolName
+            && !(t.origin == ToolOrigin::Native && plan::is_lean_core(t.name.value)))
             searchable.push_back(t);
     const auto hits = plan::search(searchable, query, k);
 
@@ -82,13 +179,17 @@ ExecResult run_search(const nlohmann::json& args) {
 void seed(Io io) {
     if (slot().load()) return;
     plan::Loading l = plan::Loading::Auto;
+    plan::Profile pr = plan::Profile::Auto;
     try {
-        l = plan::loading_from(persistence::load_settings(io).tool_loading);
+        const auto s = persistence::load_settings(io);
+        l  = plan::loading_from(s.tool_loading);
+        pr = plan::profile_from(s.tool_profile);
     } catch (const std::exception& e) {
         util::dbglog("tool_loading.seed", e.what());
     } catch (...) {
         util::dbglog("tool_loading.seed", "non-std exception");
     }
+    (void)profile_slot().store_if_empty(std::move(pr));
     (void)slot().store_if_empty(std::move(l));
 }
 
@@ -98,6 +199,35 @@ plan::Loading current() {
 }
 
 void install(plan::Loading l) { slot().store(std::move(l)); }
+
+plan::Profile current_profile() {
+    if (const char* e = std::getenv("AGENTTY_TOOL_PROFILE"); e && e[0])
+        return plan::profile_from(e);
+    const auto s = profile_slot().load();
+    return s ? *s : plan::Profile::Auto;
+}
+
+void install_profile(plan::Profile p) { profile_slot().store(std::move(p)); }
+
+bool auto_lean(const provider::Selection& sel, std::size_t context_window,
+               std::string_view model) {
+    // A model the catalog already calls weak at tools.
+    if (!model.empty() && is_weak_model(model)) return true;
+    // A small window: 14k of schemas is a real share of 32k, and these are
+    // the servers small models run on.
+    if (context_window > 0 && context_window <= 65'536) return true;
+    // A server you run (llama.cpp, Ollama, vLLM, LM Studio on this box or
+    // the LAN). The model there is almost always small, the prefill is paid
+    // on your own GPU, and the compact system prompt already applies to
+    // exactly this set (provider::uses_local_prompt).
+    if (sel.kind == provider::Kind::OpenAI && provider::uses_local_prompt(sel)) return true;
+    // Known size, small: <= 32B total parameters.
+    if (!model.empty()) {
+        const int b = ModelCapabilities::from_id(model).params_b;
+        if (b > 0 && b <= 32) return true;
+    }
+    return false;
+}
 
 const ToolDef& search_tool() {
     static const ToolDef def = [] {
@@ -141,6 +271,11 @@ plan::Limits limits_for(const provider::Selection& sel, std::size_t context_wind
     // Small local models don't search for tools reliably; give them what
     // fits instead. The same family list that hides footgun tools from them.
     l.search_capable = model.empty() || !is_weak_model(model);
+    switch (current_profile()) {
+        case plan::Profile::Full: l.lean = false; break;
+        case plan::Profile::Lean: l.lean = true;  break;
+        case plan::Profile::Auto: l.lean = auto_lean(sel, context_window, model); break;
+    }
     if (sel.kind == provider::Kind::Anthropic) {
         // Anthropic takes deferred tools (up to 10,000) and expands
         // tool_reference blocks itself. Measured on the subscription
@@ -184,8 +319,11 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out) {
     }
     ToolDef search = search_tool();
     // A model that can't search well gets everything it can take up front,
-    // the way Claude Code and Codex gate tool search on the model.
-    const plan::Loading mode = r.limits.search_capable ? r.mode : plan::Loading::All;
+    // the way Claude Code and Codex gate tool search on the model. Lean is
+    // the exception: it exists to keep the wire small, so the rest stays on
+    // demand and tool_search is how a small model reaches it.
+    const plan::Loading mode = (r.limits.search_capable || r.limits.lean)
+                                   ? r.mode : plan::Loading::All;
     auto p = plan::make_plan(flat, r.loaded, &search, mode, r.limits);
     // Skipped tools are named for the model so it can explain a missing
     // tool: on tool_search when it's there, else on the first plugin tool.
@@ -211,6 +349,21 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out) {
         }
         if (!list.empty())
             search.description += "\n\nServers with tools to find:" + list;
+        // Lean: name the built-in tools left off the wire, so a small model
+        // knows `test`, `git_diff` or `web_fetch` exist and can load one with
+        // select:<name> instead of concluding the capability is missing.
+        if (r.limits.lean) {
+            std::string natives;
+            for (const auto& t : flat)
+                if (t.origin == ToolOrigin::Native && t.advertise && !loaded_now.contains(&t)
+                    && t.name.value != plan::kSearchToolName) {
+                    if (!natives.empty()) natives += ", ";
+                    natives += t.name.value;
+                }
+            if (!natives.empty())
+                search.description += "\n\nBuilt-in tools you can load with select:<name>: "
+                                    + natives + ".";
+        }
         if (!skipped_note.empty()) {
             search.description += "\n\nLeft out because their input schema is invalid (the "
                                   "server needs fixing):" + skipped_note;
@@ -221,6 +374,13 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out) {
     }
     for (const auto& w : p.wire) {
         const auto& t = *w.tool;
+        // Lean: the core tools go out in their compact form.
+        if (r.limits.lean && t.origin == ToolOrigin::Native && !w.deferred)
+            if (const auto* ls = lean_schema(t.name.value)) {
+                out.push_back({t.name.value, ls->description, ls->schema,
+                               t.eager_input_streaming, false});
+                continue;
+            }
         std::string desc = t.description;
         if (!skipped_said && !skipped_note.empty() && t.origin == ToolOrigin::Mcp) {
             desc += "\n\n(agentty: some plugin tools were left out because their input schema "

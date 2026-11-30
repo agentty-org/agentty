@@ -2149,7 +2149,7 @@ TEST_CASE("sandbox render: the pane paints its rows, values and footer") {
 
     // Framed like every other picker. A frameless overlay paints
     // transparently over the thread and reads as "the key did nothing".
-    CHECK(out.find("\xe2\x95\xad") != std::string::npos);   // ╭
+    CHECK(out.find("\xe2\x94\x8c") != std::string::npos);   // ┌ (the stroke shape's frame)
     CHECK(out.find("Sandbox") != std::string::npos);
 
     // Section headers and the rows under them.

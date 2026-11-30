@@ -53,7 +53,27 @@ This page lists every tool the model can call. Each tool has its own display. Di
 | `git_cherry_pick` | Write | Apply existing commits onto HEAD. |
 | `remember` / `forget` | Write | Save or remove facts that last across sessions. Near-duplicates are merged, but a negation ("never" vs "always") keeps them apart. `forget` matches text case-insensitively and can be limited to one `scope`. |
 | `wipe_memory` | Write | Clear every remembered fact in a scope. Asks for confirmation. |
-| `tool_search` | Pure | Find and load plugin tools that aren't loaded yet. Only present when some load on demand. A found tool stays loaded for the conversation. See [how tools load](/docs/plugins#how-tools-load). |
+| `tool_search` | Pure | Find and load tools that aren't loaded yet: plugin tools, and under the lean profile the built-ins outside the core eight. Only present when some load on demand. A found tool stays loaded for the conversation. See [how tools load](/docs/plugins#how-tools-load). |
+
+## Tool profiles: small and local models
+
+Every tool's description and schema is sent with every request. The full built-in set costs about 14,000 tokens before the model reads a word, and small models pick tools worse the more they are offered ([RAG-MCP](https://arxiv.org/abs/2505.03275), [Less-is-More](https://arxiv.org/abs/2411.15399)). So agentty has a **lean** profile, the set minimal harnesses like pi and Codex give a model:
+
+| Profile | On the wire |
+|---|---|
+| **auto** (default) | lean for small and local models, full otherwise |
+| **lean** | eight core tools with short schemas, plus `tool_search` for everything else (about 2,000 tokens) |
+| **full** | every built-in tool, as listed above |
+
+**Auto** goes lean when the model runs on a server you run (llama.cpp, Ollama, vLLM, LM Studio on this machine or your LAN), when the model's id says it is 32B parameters or smaller, when agentty already knows it as weak at tool use, or when the context window is 64k or less.
+
+Under lean nothing is taken away: every tool still works, and `tool_search` lists the built-ins it can load (`select:test`, `select:git_diff`). Once loaded, a tool stays on the wire for the rest of the conversation. The lean schemas use the argument names most models were trained on (`file_path`, `old_string` / `new_string` / `replace_all`, `command`, `offset` / `limit`).
+
+Change it in `Ctrl+K → Settings → Tool profile` (saved as `"tool_profile"` in `settings.json`), or for one run with `AGENTTY_TOOL_PROFILE=lean|full|auto`.
+
+### Names from other harnesses
+
+Models often call tools by the names other agents use (Claude Code, opencode, Cline, Codex, SWE-agent), with those agents' argument names. agentty maps the common ones onto its own tools, so such a call runs instead of failing as unknown.
 
 :::note
 The **effect class** decides which permission profile runs the tool without asking. *Pure* and *Read* tools run on their own in **Ask** and **Write**. *Write*, *Shell* and *Network* depend on [your profile](/docs/profiles). **Minimal** asks for every class, reads included.

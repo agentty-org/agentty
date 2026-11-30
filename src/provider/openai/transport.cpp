@@ -1251,9 +1251,12 @@ void handle_delta(StreamCtx& ctx, const json& delta) {
                 ctx.sink(StreamToolUseStart{ToolCallId{slot.id},
                                             ToolName{slot.name}});
                 slot.started = true;
+                // Bytes that arrived while the name was still resolving.
+                if (!slot.args.empty())
+                    ctx.sink(StreamToolUseDelta{ToolCallId{slot.id}, slot.args});
             }
 
-            if (!fn_args.empty() && slot.started) {
+            if (!fn_args.empty()) {
                 // A snapshot is when the server restates the COMPLETE arguments
                 // (longer than what we have, or equal to it on retransmission).
                 // A fragment is never longer than the accumulated buffer yet.
@@ -1267,7 +1270,13 @@ void handle_delta(StreamCtx& ctx, const json& delta) {
                                     && fn_args.compare(0, slot.args.size(), slot.args) == 0)
                                    || fn_args == slot.args;
                 const auto fresh = wire::unseen(slot.args, fn_args, snapshot);
-                if (!fresh.empty())
+                // Not announced yet (a name not on this request's wire: an
+                // alias, or a tool the lean profile left for tool_search):
+                // keep the bytes. They go out when the call is announced,
+                // here once the name resolves or in close_open_tools at the
+                // end of the turn. Dropping them dispatched `{}`, so a
+                // callable tool failed with "prompt is required".
+                if (!fresh.empty() && slot.started)
                     ctx.sink(StreamToolUseDelta{ToolCallId{slot.id},
                                                 std::string{fresh}});
             }
@@ -2789,7 +2798,13 @@ std::string_view local_model_action_rules() {
         "- Never say a file was created, changed, or deleted unless a tool "
         "you called returned that result.\n"
         "- A `read` result tagged [cached] still contains the file's "
-        "content: use it, do not read the same file again.\n\n";
+        "content: use it, do not read the same file again.\n"
+        "- FINISHING: after a change, verify it ONCE (run the tests or the "
+        "command that shows it works). When that passes, the task is done: "
+        "stop calling tools and write a short summary of what you changed. "
+        "Do not run the same check again.\n"
+        "- If a command cannot start at all (the shell itself fails), say so "
+        "and finish with what you did; retrying will not fix it.\n\n";
 }
 
 std::string local_model_system_prompt() {

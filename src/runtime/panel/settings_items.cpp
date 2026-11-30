@@ -168,6 +168,27 @@ std::vector<Item> general(const Model& m) {
         i.action    = Action::CycleToolLoading;
         out.push_back(std::move(i));
     }
+    {
+        // Which tools ride the wire at all. Small models pick tools worse the
+        // more they are offered; lean is what minimal harnesses give them.
+        const auto prof = agentty::tools::plan::profile_from(m.d.persisted.tool_profile);
+        Item i;
+        i.primary = "Tool profile";
+        switch (prof) {
+            case agentty::tools::plan::Profile::Auto:
+                i.secondary = "auto \xc2\xb7 lean for small and local models, full otherwise";
+                break;
+            case agentty::tools::plan::Profile::Lean:
+                i.secondary = "lean \xc2\xb7 8 core tools, the rest found with tool_search";
+                break;
+            case agentty::tools::plan::Profile::Full:
+                i.secondary = "full \xc2\xb7 every built-in tool on every request";
+                break;
+        }
+        i.hint   = "Enter: cycle";
+        i.action = Action::CycleToolProfile;
+        out.push_back(std::move(i));
+    }
     // Appearance. A pane, not rows: it is grouped and has its own theme
     // browser, neither of which this flat list can hold. The row shows the
     // theme in use so the commonest reason to open it is answered without

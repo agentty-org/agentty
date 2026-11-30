@@ -984,6 +984,7 @@ struct Model {
     std::optional<paste_cfg::Config> published_paste;
     // Same, for MCP tool loading (PublishToolLoading, #98).
     std::optional<std::string> published_tool_loading;
+    std::optional<std::string> published_tool_profile;
     // Same, for the question tool's switch (PublishQuestions).
     std::optional<bool> published_questions;
 

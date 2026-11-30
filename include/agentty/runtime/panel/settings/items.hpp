@@ -52,6 +52,7 @@ enum class Action : std::uint8_t {
     ToggleKeepRetrying,        // General: retry temporary errors until Esc (#131)
     ToggleQuestions,           // General: let the agent ask clarifying questions
     CycleToolLoading,   // General: MCP tool loading auto / all / on demand (#98)
+    CycleToolProfile,   // General: tool profile auto / lean / full
     // (No RemovePlugin: removal is the two-step `d` → SettingsListRemove
     // flow, never an Enter action — a one-press destructive Enter and a
     // two-step d coexisting was a trap. See the reducer's Activate arm.)
