@@ -142,8 +142,8 @@ Colour changes repaint everything. **Layout** changes (density, shape, prose wid
 
 | Shape | Looks like |
 |---|---|
-| **stroke** (default) | square-cornered lines: framed tool cards, a dashed rule in the composer, a heavy rail down each turn |
-| **fill** | no lines at all: tool cards, the composer and the status bar are filled panels with soft half-block edges, tinted toward their colour; the turn rail is a solid bar |
+| **[stroke](clip:shape-stroke)** (default) | square-cornered lines: framed tool cards, a dashed rule in the composer, a heavy rail down each turn |
+| **[fill](clip:shape-fill)** | no lines at all: tool cards, the composer and the status bar are filled panels with soft half-block edges, tinted toward their colour; the turn rail is a solid bar |
 
 Both lay out in the same rows, so switching never moves the screen. In fill, a running tool's card shows how long it has been running next to its name (`● Shell  4.2s  cd …`), and the status bar is its own small card under the composer, tinted by what the model is doing. Fill needs real colours to tint with: under `native` with a terminal that doesn't report its background, cards fall back to square lines.
 
@@ -153,26 +153,26 @@ While the model works and nothing has arrived yet, one row above the composer sa
 
 | Style | What moves |
 |---|---|
-| **tape** (default) | a hex dump scrolling past, the word cracked out of the bytes |
-| shimmer | a band of light sweeping along the word |
-| spinner | the braille spinner `⠋⠙⠹` |
-| dots | an ellipsis filling and emptying |
-| aurora | the theme's colours drifting through the word |
-| wave | a sine of blocks `▁▂▃▅▇` rolling by |
-| trace | a sine drawn in braille dots |
-| bars | an equalizer, each bar on its own beat |
-| ember | low flames in the theme's warm colours |
-| scanner | a light sweeping back and forth with a trail |
-| flow | an indeterminate progress bar |
-| pulse | a heart monitor drawing its beat |
-| comet | a comet crossing the row, trailing dust |
-| pong | a ball bouncing between two walls |
-| ripple | rings spreading from the middle |
-| stars | a strip of night sky, twinkling |
-| matrix | digital rain in the theme's green |
-| decrypt | the word cracked out of noise, then scrambled away |
-| typewriter | the word typed, held, deleted, the next one typed |
-| quiet | nothing moves: a muted *thinking…* |
+| **[tape](clip:thinking-tape)** (default) | a hex dump scrolling past, the word cracked out of the bytes |
+| [shimmer](clip:thinking-shimmer) | a band of light sweeping along the word |
+| [spinner](clip:thinking-spinner) | the braille spinner `⠋⠙⠹` |
+| [dots](clip:thinking-dots) | an ellipsis filling and emptying |
+| [aurora](clip:thinking-aurora) | the theme's colours drifting through the word |
+| [wave](clip:thinking-wave) | a sine of blocks `▁▂▃▅▇` rolling by |
+| [trace](clip:thinking-trace) | a sine drawn in braille dots |
+| [bars](clip:thinking-bars) | an equalizer, each bar on its own beat |
+| [ember](clip:thinking-ember) | low flames in the theme's warm colours |
+| [scanner](clip:thinking-scanner) | a light sweeping back and forth with a trail |
+| [flow](clip:thinking-flow) | an indeterminate progress bar |
+| [pulse](clip:thinking-pulse) | a heart monitor drawing its beat |
+| [comet](clip:thinking-comet) | a comet crossing the row, trailing dust |
+| [pong](clip:thinking-pong) | a ball bouncing between two walls |
+| [ripple](clip:thinking-ripple) | rings spreading from the middle |
+| [stars](clip:thinking-stars) | a strip of night sky, twinkling |
+| [matrix](clip:thinking-matrix) | digital rain in the theme's green |
+| [decrypt](clip:thinking-decrypt) | the word cracked out of noise, then scrambled away |
+| [typewriter](clip:thinking-typewriter) | the word typed, held, deleted, the next one typed |
+| [quiet](clip:thinking-quiet) | nothing moves: a muted *thinking…* |
 
 Every style uses the current model's accent and your theme's colours, so it changes with both. Each stays one row: on a narrow terminal it drops its art first, then the elapsed time, and keeps the word. Each redraws only when its next frame is due, so an idle agentty still sleeps. **Motion** *off* stops them all. The setting is stored as `"activity"` under `"ui"` in `settings.json`; an unknown name falls back to the tape.
 
