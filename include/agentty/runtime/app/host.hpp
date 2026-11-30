@@ -37,6 +37,7 @@
 #include "agentty/tool/question_tool.hpp"           // PublishQuestions' target
 #include "agentty/io/clipboard.hpp"                 // PublishPasteConfig's target
 #include "agentty/tool/util/fs_helpers.hpp"
+#include "agentty/tool/util/handoff_gate.hpp"    // RemoveGitFiles' target
 #include "agentty/util/logx.hpp"
 
 namespace agentty::app {
@@ -224,6 +225,12 @@ struct Host : maya::terminal_host<P> {
         // Diff-review keep / undo: rewrite the file with only the kept
         // changes, or remove a created file that was undone whole.
         apply_file_effect(e);
+    }
+
+    void handle(RemoveGitFiles e) {
+        const auto r = tools::util::handoff::undo_git_files(std::move(e.paths));
+        AGT_LOG(Tool, Warn, "git_review", "undid {} file(s) on quit, {} failed",
+                r.removed.size(), r.failed.size());
     }
 
 private:

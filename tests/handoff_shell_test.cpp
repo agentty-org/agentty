@@ -203,7 +203,7 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         CHECK(hg::handoff_feed().empty());
     }
 
-    // ── 5. Allow stops nothing but still reports ────────────────────────────
+    // -- 5. Allow stops nothing but still reports --
     {
         namespace sb = agentty::tools::util::sandbox;
         sb::reset_config_for_test();
@@ -561,7 +561,7 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         fs::remove_all(g_root / "sub.old");
     }
 
-    // ── 15. a bare repo under any name is a git dir ──────────────────────
+    // -- 15. a bare repo under any name is a git dir --
     // iter.ca: HEAD + objects/ + refs/ is a repo to git whatever the dir is
     // called, so its hooks and config run when git runs inside it.
     {
@@ -601,7 +601,7 @@ TEST_CASE("handoff: the shell path is watched by observation, not parsing") {
         fs::remove_all(g_root / "vendor");
     }
 
-    // ── 16. a submodule git dir created during a command is reported ─────
+    // -- 16. a submodule git dir created during a command is reported --
     // A recursive clone writes .git/modules/<name> with its own hooks; that
     // is how CVE-2024-32002 and CVE-2025-48384 land a hook.
     {

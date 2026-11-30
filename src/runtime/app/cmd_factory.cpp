@@ -2860,25 +2860,8 @@ Cmd answer_acp_permission(std::string ask_id, std::string option_id) {
 Cmd undo_git_review(ToolCallId id, std::vector<std::string> paths) {
     return cmd::io_task([](Io, const maya::unlocked&, maya::Sink<Msg> out, std::stop_token,
                            ToolCallId id, std::vector<std::string> paths) {
-        namespace fs = std::filesystem;
-        GitReviewUndone u{id, {}, {}};
-        for (auto& p : paths) {
-            // Host-side delete of a path from the workspace: only a regular
-            // file, not a symlink, whose RESOLVED path is still inside a git
-            // dir (a process left running could have swapped a dir for a link).
-            std::error_code ec;
-            const auto st = fs::symlink_status(p, ec);
-            if (st.type() == fs::file_type::not_found) { u.removed.push_back(std::move(p)); continue; }
-            const fs::path real = ec ? fs::path{} : fs::canonical(p, ec);
-            if (ec || st.type() != fs::file_type::regular
-                || real.filename() != fs::path{p}.filename()
-                || !tools::util::handoff::in_git_dir(real.string())
-                || !fs::remove(real, ec) || ec)
-                u.failed.push_back(std::move(p));
-            else
-                u.removed.push_back(std::move(p));
-        }
-        out.send(Msg{std::move(u)});
+        auto r = tools::util::handoff::undo_git_files(std::move(paths));
+        out.send(Msg{GitReviewUndone{std::move(id), std::move(r.removed), std::move(r.failed)}});
     }, std::move(id), std::move(paths));
 }
 

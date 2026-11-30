@@ -1071,7 +1071,7 @@ Cmd tool_update(Model& m, msg::ToolMsg tm) {
             return stream_update(m, msg::StreamMsg{CancelStream{}});
         },
 
-        // ── The git review card ──
+        // -- The git review card --
         [&](GitReviewAllow) -> Cmd {
             if (!m.d.pending_git_review) return Cmd::none();
             AGT_LOG(Tool, Warn, "git_review", "allowed {} file(s) the shell created in a git dir",
@@ -1085,7 +1085,7 @@ Cmd tool_update(Model& m, msg::ToolMsg tm) {
             // closes now; the results stay held (git_undo_held) until then.
             auto r = std::move(*m.d.pending_git_review);
             m.d.pending_git_review.reset();
-            m.d.git_undo_held = r.ids;
+            m.d.git_undo_held.insert(m.d.git_undo_held.end(), r.ids.begin(), r.ids.end());
             return cmd::undo_git_review(r.ids.front(), std::move(r.paths));
         },
         [&](GitReviewUndone& u) -> Cmd {

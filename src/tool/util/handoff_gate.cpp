@@ -1382,6 +1382,24 @@ bool in_git_dir(std::string_view path) {
     return bare_git_kind(p).has_value();
 }
 
+GitUndo undo_git_files(std::vector<std::string> paths) {
+    GitUndo u;
+    for (auto& p : paths) {
+        std::error_code ec;
+        const auto st = fs::symlink_status(p, ec);
+        if (st.type() == fs::file_type::not_found) { u.removed.push_back(std::move(p)); continue; }
+        const fs::path real = ec ? fs::path{} : fs::canonical(p, ec);
+        if (ec || st.type() != fs::file_type::regular
+            || real.filename() != fs::path{p}.filename()
+            || !in_git_dir(real.string())
+            || !fs::remove(real, ec) || ec)
+            u.failed.push_back(std::move(p));
+        else
+            u.removed.push_back(std::move(p));
+    }
+    return u;
+}
+
 namespace {
 std::size_t review_impl(const TrustedSnapshot& before, std::string_view tool,
                         std::vector<std::string>* undoable);

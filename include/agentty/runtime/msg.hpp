@@ -536,7 +536,7 @@ struct QuestionBack   {};                 // shift+tab / ←: previous question
 struct QuestionForward {};                // tab / →: next question, then review
 struct QuestionEscape {};                 // review: back; else stop the turn
 
-// ── The git review card ── keys while m.d.pending_git_review is up.
+// -- The git review card -- keys while m.d.pending_git_review is up.
 struct GitReviewAllow {};                 // y: keep the files, release the result
 struct GitReviewUndo {};                  // n / Esc: delete the created files first
 // The worker's report after Undo: which files are gone, which could not go.

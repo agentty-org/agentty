@@ -539,7 +539,7 @@ struct Config {
     // handoff is the shape of a known escape class, so the answer starts at no.
     HandoffPolicy handoff = HandoffPolicy::Refuse;
 
-    // ── Git (Host handoff) ─────────────────────────────────────────────
+    // -- Git (Host handoff) --
     //
     // Git runs programs its repository names (hooks, fsmonitor, filters), so
     // these decide git on their own; `handoff` never applies to a git path.

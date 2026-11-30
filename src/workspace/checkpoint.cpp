@@ -429,9 +429,11 @@ bool restore_checkpoint(const std::string& id,
     // force-writes the files. The real index and HEAD stay untouched —
     // `git status` afterwards shows the restored state as ordinary
     // working-tree changes, which is exactly what the user expects.
+    // --reset keeps the copied index's stat info, so checkout-index skips
+    // unchanged files: a read-only trusted file in the sandbox is left alone.
     const std::string idx = prepare_scratch_index();
     const bool wrote =
-        ok(run_git_scratch(idx, {"read-tree", commit}))
+        ok(run_git_scratch(idx, {"read-tree", "--reset", commit}))
         && ok(run_git_scratch(idx, {"checkout-index", "-a", "-f"}));
     drop_scratch_index(idx);
     if (!wrote) return fail("failed to write checkpoint files");

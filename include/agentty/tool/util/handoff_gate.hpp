@@ -243,4 +243,13 @@ std::size_t review_trusted(const TrustedSnapshot& before, std::string_view tool,
 // repo), so Undo may act on it? Pure path shape, plus the bare-repo probe.
 [[nodiscard]] bool in_git_dir(std::string_view path);
 
+// The git review card's Undo: delete each of `paths` that is still a regular
+// file (not a link) whose resolved path is inside a git dir. A process left
+// running could have swapped a dir for a link since the review.
+struct GitUndo {
+    std::vector<std::string> removed;   // gone, or already absent
+    std::vector<std::string> failed;    // refused or could not be deleted
+};
+[[nodiscard]] GitUndo undo_git_files(std::vector<std::string> paths);
+
 }  // namespace agentty::tools::util::handoff

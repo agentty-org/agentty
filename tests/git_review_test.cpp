@@ -149,6 +149,24 @@ TEST_CASE("git review: cancelling the turn drops the card and the hold") {
     CHECK(m.d.git_undo_held.empty());
 }
 
+TEST_CASE("git review: quitting with the card up undoes, before the quit") {
+    auto m = with_result(running_shell(), {"/r/.git/commondir"});
+    REQUIRE(m.d.pending_git_review);
+    auto [next, cmd] = agentty::app::update(std::move(m), A::Msg{A::Quit{}});
+    CHECK_FALSE(next.d.pending_git_review);
+    bool undo_first = false, seen_undo = false;
+    agtest::fx::for_each(cmd, [&](const auto& e) {
+        using U = std::remove_cvref_t<decltype(e)>;
+        if constexpr (std::same_as<U, A::RemoveGitFiles>) {
+            seen_undo = true;
+            CHECK(e.paths == std::vector<std::string>{"/r/.git/commondir"});
+        } else if constexpr (std::same_as<U, maya::payload_t<maya::fx::quit, A::Msg>>)
+            undo_first = seen_undo;
+    });
+    CHECK(seen_undo);
+    CHECK_MESSAGE(undo_first, "the interpreter drops effects batched after quit");
+}
+
 TEST_CASE("git review: the Undo worker deletes only regular files inside a git dir") {
     const fs::path root = fs::temp_directory_path()
         / ("agentty_git_review_" + std::to_string(static_cast<long long>(::getpid())));
