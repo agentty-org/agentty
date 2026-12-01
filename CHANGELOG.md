@@ -4,12 +4,23 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.69] - 2026-12-01
+
 ### Added
 - **[[Ctrl+E]] edits the prompt in your editor.** The composer text opens
   in `$AGENTTY_EDITOR` (else `$EDITOR`) on the real terminal; save and quit
   to put it back, [[Ctrl+Z]] undoes it. The buffer is a temporary
   `.agentty/cache/agentty_<time>.md`, deleted afterwards. Prompts with
   attachment chips are refused. Not on Windows yet.
+
+### Fixed
+- **`native` stays readable on palettes with a too-dark bright-black.**
+  When the terminal reports its colours, palette entries that don't reach
+  their contrast floor on its background (hints, placeholder, borders, dim
+  hues) are lifted to the same hue at a readable lightness; entries that
+  already read keep their palette name. On kitty's Neon Dusk, for example,
+  hints were near-invisible and the fill shape's cards (composer, status
+  bar, tool panels) had vanished into the background.
 
 ### Removed
 - **The "taller composer" toggle.** [[Ctrl+E]] had done nothing since the
