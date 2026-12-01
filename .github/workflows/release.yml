@@ -1703,21 +1703,27 @@ jobs:
             #
             # A gate that cries wolf on healthy releases is worse than no
             # gate: it trains you to ignore the one red X that matters. So
-            # give the mirror ~90s to catch up before believing it.
+            # give the mirror time to catch up before believing it. Poll the
+            # RPC in the same loop: it lagged too on v0.9.68 (still 0.9.67
+            # ~80s after a push it later reported as 0.9.68-1), so one RPC
+            # read after the cgit retries was not enough either. ~4 min.
             pk=""
-            for attempt in 1 2 3 4 5 6; do
+            rpc_ver=""
+            for attempt in $(seq 1 16); do
               pk=$(curl -fsSL "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=agentty-bin" 2>/dev/null || true)
               printf '%s\n' "$pk" | grep -qE "^pkgver=${V}$" && break
-              [ "$attempt" -lt 6 ] && sleep 15
+              rpc_ver=$(curl -fsSL "https://aur.archlinux.org/rpc/v5/info?arg[]=agentty-bin" 2>/dev/null \
+                        | grep -oE '"Version": ?"[^"]*"' | head -1 | cut -d'"' -f4 || true)
+              # The RPC alone settles the version; keep polling a little
+              # while longer only for cgit's text, which 4b needs.
+              [ "${rpc_ver%-*}" = "$V" ] && [ "$attempt" -ge 6 ] && break
+              [ "$attempt" -lt 16 ] && sleep 15
             done
-            # The RPC answers from the AUR database the push wrote to, so it
-            # is current the moment publish-aur finishes. cgit is a cached
-            # mirror: on v0.9.48 it still served 0.9.47 after the full 75s
-            # retry while the RPC already said 0.9.48-1, and the release went
-            # red on a healthy package. The cgit PKGBUILD is still fetched
-            # because the .SRCINFO check below needs its text.
-            rpc_ver=$(curl -fsSL "https://aur.archlinux.org/rpc/v5/info?arg[]=agentty-bin" 2>/dev/null \
-                      | grep -oE '"Version":"[^"]*"' | head -1 | cut -d'"' -f4 || true)
+            # The RPC answers from the AUR database the push wrote to, and
+            # cgit is a cached mirror: on v0.9.48 it still served 0.9.47
+            # after the full retry while the RPC already said 0.9.48-1. The
+            # cgit PKGBUILD is still fetched because the .SRCINFO check
+            # below needs its text.
             if [ "${rpc_ver%-*}" = "$V" ] && ! printf '%s\n' "$pk" | grep -qE "^pkgver=${V}$"; then
               echo "::warning::AUR RPC reports $rpc_ver but the cgit mirror is still behind; trusting the RPC"
               ok "AUR agentty-bin @ $V (rpc)"
