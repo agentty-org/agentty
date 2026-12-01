@@ -397,8 +397,6 @@ Cmd meta_update(Model& m, msg::MetaMsg mm) {
             reset_composer_draft(m.ui.composer);
             m.ui.composer.text   = std::move(refill);
             m.ui.composer.cursor = static_cast<int>(m.ui.composer.text.size());
-            if (m.ui.composer.text.find('\n') != std::string::npos)
-                m.ui.composer.expanded = true;
 
             // Wholesale content swap into a SHORTER transcript — same
             // recovery as ThreadLoaded/NewThread: rebuild the frozen

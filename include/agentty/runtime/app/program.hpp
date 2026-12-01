@@ -377,7 +377,6 @@ struct AgenttyApp {
         mix(m.ui.plugins.prompts.size());
         mix(m.ui.composer.attachments.size());
         mix(m.ui.composer.queued.size());
-        mix(m.ui.composer.expanded ? 1ULL : 0ULL);
 
         // ── Modal / picker state.
         //

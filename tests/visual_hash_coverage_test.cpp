@@ -209,9 +209,6 @@ const std::vector<Axis>& visual_axes() {
         {"composer queued count", [](Model& m) {
             m.ui.composer.queued.push_back({"queued msg", {}});
         }},
-        {"composer expanded toggle", [](Model& m) {
-            m.ui.composer.expanded = true;
-        }},
         {"frozen prefix grows", [](Model& m) {
             m.ui.frozen.seal(maya::Element{}, 1);
         }},

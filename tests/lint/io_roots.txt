@@ -16,6 +16,10 @@ src/tool/skills_cli.cpp
 # host rejected, from the top of the verb -- no reducer, no Io to inherit.
 src/runtime/run_cli.cpp
 
+# The ^E editor body: runs only inside the Cmd::suspend the reducer returns,
+# where it writes and reads back the scratch file.
+src/runtime/app/cmd_composer_editor.cpp
+
 # The ACP server: its handlers run on the RPC reader, not in a reducer.
 src/acp/server.cpp
 

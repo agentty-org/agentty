@@ -1154,7 +1154,7 @@ std::optional<Msg> on_global(const KeyEvent& ev) {
                 case U'r': case U'R': return OpenDiffReview{};
                 case U'n': case U'N': return NewThread{};
                 case U't': case U'T': return OpenTodoModal{};
-                case U'e': case U'E': return ComposerToggleExpand{};
+                case U'e': case U'E': return ComposerOpenEditor{};
                 // ^B — LOOP: send this message, then keep re-sending it after
                 // every completed turn until toggled off. Global (not
                 // composer-local) so it can also be disarmed mid-stream,

@@ -46,7 +46,7 @@ These work from the main screen.
 | [[Ctrl+U]] | On an empty composer: read thinking blocks in full, newest first. If a retrieved-context card is live, it expands or collapses that card instead |
 | [[Ctrl+L]] | Stats: tokens, cache, tools, latency for this thread |
 | [[Ctrl+Y]] | Redraw the screen (inside the composer [[Ctrl+Y]] is redo) |
-| [[Ctrl+E]] | Toggle the taller composer |
+| [[Ctrl+E]] | Edit the prompt in `$AGENTTY_EDITOR` or `$EDITOR` |
 | [[Ctrl+B]] | Loop: send this message, then send it again after every finished turn until you press it again |
 | [[S-Tab]] | Cycle permission profile (Write → Ask → Minimal) |
 | [[Ctrl+C]] | Quit |
@@ -72,7 +72,7 @@ The composer is a readline-style editor.
 | [[Enter]] | Send the message (or, while streaming, queue it) |
 | [[Shift+Enter]] | Insert a newline |
 | [[Alt+Enter]] | Insert a newline (for terminals that don't send Shift+Enter) |
-| [[Ctrl+E]] | Toggle the expanded (taller) composer |
+| [[Ctrl+E]] | Open the prompt in `$AGENTTY_EDITOR` (else `$EDITOR`); saving and quitting puts the edited text back. Not available while the prompt has attachment chips |
 | [[/]] | At the start of a line: open the `/` command menu. [[↑]]/[[↓]] or [[Ctrl+P]]/[[Ctrl+N]] move, [[Tab]] completes, [[Enter]] completes a partial name or runs an exact one, [[Esc]] hides it |
 | [[@]] | At a word boundary: open the file picker; inserts an `@file` chip |
 | [[#]] | At a word boundary: open the symbol picker; inserts a `#symbol` chip |

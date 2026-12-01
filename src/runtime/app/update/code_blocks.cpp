@@ -255,7 +255,6 @@ Cmd codeblock_update(Model& m, msg::CodeBlockMsg cm) {
             m.ui.composer.text.insert(
                 static_cast<std::size_t>(m.ui.composer.cursor), placeholder);
             m.ui.composer.cursor += static_cast<int>(placeholder.size());
-            m.ui.composer.expanded = true;
             m.ui.panel.close<pn::CodeBlocks>(); m.ui.panel.close<pn::CodeBlockResult>();
             auto toast = set_status_toast(m, "output attached to composer");
             return toast;

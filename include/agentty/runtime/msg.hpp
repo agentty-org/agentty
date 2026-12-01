@@ -63,7 +63,12 @@ struct ComposerDeleteForward {};
 struct ComposerEnter {};
 struct ComposerNewline {};
 struct ComposerSubmit {};
-struct ComposerToggleExpand {};
+// ^E: hand the composer text to $AGENTTY_EDITOR / $EDITOR on the real tty.
+struct ComposerOpenEditor {};
+// What the editor left in the buffer file, or why there is nothing to use.
+struct ComposerEditorDone {
+    std::expected<std::string, std::string> result;
+};
 // ^B — arm/disarm LOOP mode: re-send the armed message automatically after
 // every completed turn until toggled off. Arming snapshots the composer's
 // current text+attachments (see ComposerState::loop_text) and submits it
@@ -1544,7 +1549,8 @@ namespace msg {
 
 using ComposerMsg = std::variant<
     ComposerCharInput, ComposerBackspace, ComposerDeleteForward, ComposerEnter, ComposerNewline,
-    ComposerSubmit, ComposerToggleExpand, ComposerToggleLoop,
+    ComposerSubmit, ComposerToggleLoop,
+    ComposerOpenEditor, ComposerEditorDone,
     ComposerCursorLeft, ComposerCursorRight, ComposerCursorHome, ComposerCursorEnd,
     ComposerSlashMove, ComposerSlashComplete, ComposerSlashDismiss, SlashPromptRendered,
     ComposerCursorWordLeft, ComposerCursorWordRight,
