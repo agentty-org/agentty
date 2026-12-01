@@ -4,6 +4,11 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Windows builds again.** 0.9.67 shipped without Windows binaries: a
+  colour helper named locals `far` / `near`, which `<windows.h>` defines as
+  macros.
+
 ## [0.9.67] - 2026-11-30
 
 ### Added
