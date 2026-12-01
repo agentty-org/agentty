@@ -125,6 +125,38 @@ TEST_CASE("composer_edit") {
               m.ui.composer.text);
     }
 
+    // ── ^E: the reducer gates the editor and applies what it returns. ──
+    {
+        // Neither AGENTTY_EDITOR nor EDITOR: a toast, no suspend.
+        auto m = with_text("draft", 5);
+        (void)composer_update(m, agentty::ComposerOpenEditor{});
+        CHECK(m.s.status == "neither AGENTTY_EDITOR nor EDITOR is set");
+
+        // Chip bytes would not survive an editor: refused.
+        m.env.editor = "vi";
+        m.ui.composer.text += agentty::attachment::make_placeholder(0);
+        (void)composer_update(m, agentty::ComposerOpenEditor{});
+        CHECK(m.s.status == "remove attachments before editing in $EDITOR");
+    }
+    {
+        // The edit replaces the text, parks the caret at the end, and one
+        // undo brings the draft back.
+        auto m = step(with_text("draft", 2),
+                      agentty::ComposerEditorDone{std::string{"edited\nprompt"}});
+        CHECK(m.ui.composer.text == "edited\nprompt");
+        CHECK(m.ui.composer.cursor == static_cast<int>(m.ui.composer.text.size()));
+        m = step(std::move(m), ComposerUndo{});
+        CHECK(m.ui.composer.text == "draft");
+    }
+    {
+        // A failed editor leaves the draft alone and says why.
+        auto m = with_text("draft", 5);
+        (void)composer_update(m, agentty::ComposerEditorDone{
+            std::unexpected(std::string{"editor exited with 1, prompt left unchanged"})});
+        CHECK(m.ui.composer.text == "draft");
+        CHECK(m.s.status == "editor exited with 1, prompt left unchanged");
+    }
+
     // ── Undo coalescing: a run of typed chars is ONE undo unit; the
     //    first whitespace starts a fresh unit so undo rewinds word by
     //    word, not char by char. ───────────────────────────────────────

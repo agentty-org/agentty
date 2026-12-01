@@ -260,6 +260,7 @@ defaults: **[Configuration → Paste](/docs/configuration#paste)**.
 | Variable | Effect |
 |----------|--------|
 | `AGENTTY_GRID` | Grid-protocol rendering for cooperating hosts. `=0` opts out. (`AGENTTY_EMACS_GRID` is the legacy name.) |
+| `AGENTTY_EDITOR` | The editor [[Ctrl+E]] opens the prompt in, as a shell command (`nvim`, `code --wait`). A GUI editor needs its wait flag (`code --wait`, `subl -w`, `zed --wait`, `mate -w`, `open -W -n -t`); without it the editor returns at once and the edit is lost. Wins over `EDITOR`; with neither set, [[Ctrl+E]] says so. |
 | `AGENTTY_HOST` | Declare the cooperating host explicitly rather than autodetecting. |
 | `AGENTTY_PAINTED_CARET` | `=1` draws the caret manually — for terminals with broken cursor-visibility handling. |
 | `AGENTTY_REVEAL` | Master switch for the streaming reveal effect. **On by default everywhere, tmux included**; `0`/`false`/`off`/`no` turns it off, anything else forces it on. Set it to `0` if your terminal/multiplexer combination ghosts the live tail. |

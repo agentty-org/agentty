@@ -4,6 +4,17 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **[[Ctrl+E]] edits the prompt in your editor.** The composer text opens
+  in `$AGENTTY_EDITOR` (else `$EDITOR`) on the real terminal; save and quit
+  to put it back, [[Ctrl+Z]] undoes it. The buffer is a temporary
+  `.agentty/cache/agentty_<time>.md`, deleted afterwards. Prompts with
+  attachment chips are refused. Not on Windows yet.
+
+### Removed
+- **The "taller composer" toggle.** [[Ctrl+E]] had done nothing since the
+  composer started growing with its content; the key now opens the editor.
+
 ## [0.9.68] - 2026-12-01
 
 ### Fixed

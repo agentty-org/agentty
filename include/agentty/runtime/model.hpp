@@ -66,7 +66,6 @@ struct ComposerState {
 
     std::string text;
     int  cursor   = 0;
-    bool expanded = false;
     std::vector<QueuedMessage> queued;
     /// Long pastes and @file picks live here as out-of-band bodies; the
     /// composer text holds a placeholder token (\x01ATT:N\x01) per
@@ -1023,6 +1022,9 @@ struct Model {
         bool reveal_decorate      = true;
         // AGENTTY_PAINTED_CARET: always paint the composer caret.
         bool painted_caret        = false;
+        // AGENTTY_EDITOR, else EDITOR: the shell command ^E opens the
+        // composer in. Empty when neither is set.
+        std::string editor;
         // Running under a cooperating editor host (AGENTTY_HOST=emacs or
         // INSIDE_EMACS with vterm): emit file-event OSCs.
         bool host_integration     = false;

@@ -19,6 +19,7 @@
 
 #include "agentty/runtime/app/update/internal.hpp"
 #include "agentty/runtime/app/cmd_factory.hpp"   // cmd::refresh_oauth
+#include "agentty/runtime/app/cmd_composer_editor.hpp"
 #include "agentty/auth/auth.hpp"                  // oauth_proactive_refresh_token
 #include "agentty/io/clipboard.hpp"
 #include "agentty/util/logx.hpp"          // AGT_LOG — paste-path tracing
@@ -246,7 +247,6 @@ void apply_history_entry(ComposerState& cs, const HistoryEntryRef& entry) {
     cs.text        = *entry.text;
     cs.attachments = *entry.attachments;
     cs.cursor      = static_cast<int>(cs.text.size());
-    if (cs.text.find('\n') != std::string::npos) cs.expanded = true;
 }
 
 // Paste from the clipboard through richpaste: copied files, else an image,
@@ -278,7 +278,6 @@ Cmd insert_image(Model& m, std::string bytes, std::string media_type,
         auto placeholder = attachment::make_placeholder(idx);
         m.ui.composer.text.insert(m.ui.composer.cursor, placeholder);
         m.ui.composer.cursor += static_cast<int>(placeholder.size());
-        m.ui.composer.expanded = true;
         const auto& mt = m.ui.composer.attachments.back().media_type;
         if (mt != "image/png" && mt != "image/jpeg"
             && mt != "image/gif" && mt != "image/webp") {
@@ -571,11 +570,22 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             begin_edit(m.ui.composer);
             m.ui.composer.text.insert(m.ui.composer.cursor, "\n");
             m.ui.composer.cursor += 1;
-            m.ui.composer.expanded = true;
             return Cmd::none();
         },
-        [&](ComposerToggleExpand) -> Cmd {
-            m.ui.composer.expanded = !m.ui.composer.expanded;
+        [&](ComposerOpenEditor) -> Cmd {
+            if (m.env.editor.empty())
+                return set_status_toast(m, "neither AGENTTY_EDITOR nor EDITOR is set");
+            // Chips are \x01ATT:N\x01 bytes an editor would mangle.
+            if (m.ui.composer.text.find(attachment::kSentinel) != std::string::npos)
+                return set_status_toast(m, "remove attachments before editing in $EDITOR");
+            return cmd::edit_in_editor(m.ui.composer.text, m.env.editor);
+        },
+        [&](ComposerEditorDone& e) -> Cmd {
+            if (!e.result) return set_status_toast(m, std::move(e.result.error()), std::chrono::seconds{6});
+            if (*e.result == m.ui.composer.text) return Cmd::none();
+            begin_edit(m.ui.composer);
+            m.ui.composer.text   = std::move(*e.result);
+            m.ui.composer.cursor = static_cast<int>(m.ui.composer.text.size());
             return Cmd::none();
         },
         [&](ComposerToggleLoop) -> Cmd {
@@ -890,7 +900,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
                     const bool image_text = m.d.persisted.paste.decode_text && armored_partial(body);
                     prev.body.set_bytes(std::move(body));
                     prev.stalled = false;
-                    if (prev.line_count > 1) cs.expanded = true;
                     if (!image_text) return Cmd::none();
                     // Still arriving: if no more comes, say so rather than
                     // "Receiving" forever. maya ends a paste burst after 1 s
@@ -974,7 +983,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
                 auto placeholder = attachment::make_placeholder(idx);
                 m.ui.composer.text.insert(m.ui.composer.cursor, placeholder);
                 m.ui.composer.cursor += static_cast<int>(placeholder.size());
-                m.ui.composer.expanded = true;
                 return Cmd::none();
             }
 
@@ -1113,7 +1121,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             auto placeholder = attachment::make_placeholder(idx);
             m.ui.composer.text.insert(m.ui.composer.cursor, placeholder);
             m.ui.composer.cursor += static_cast<int>(placeholder.size());
-            if (lines > 1) m.ui.composer.expanded = true;
             // The terminal answered with TEXT. Whether that deserves a
             // warning depends entirely on what was on the clipboard, and we
             // cannot see that from here — a text reply to a text clipboard
@@ -1286,7 +1293,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             auto placeholder = attachment::make_placeholder(idx);
             m.ui.composer.text.insert(m.ui.composer.cursor, placeholder);
             m.ui.composer.cursor += static_cast<int>(placeholder.size());
-            m.ui.composer.expanded = true;
             return Cmd::none();
         },
         [&](ClipboardRead& e) -> Cmd { return on_clipboard_read(m, e); },
@@ -1363,11 +1369,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             m.ui.composer.text        = std::move(recalled);
             m.ui.composer.attachments = std::move(merged_atts);
             m.ui.composer.cursor      = boundary;
-            // Multi-line content → flip expanded so the composer's
-            // `expanded` cap (16 rows) takes effect, not the 8-row
-            // unexpanded cap. Same trigger as ComposerPaste.
-            if (m.ui.composer.text.find('\n') != std::string::npos)
-                m.ui.composer.expanded = true;
             // Destructive recall: queued items now live ONLY in the
             // composer buffer. Re-submit re-queues at the tail (fresh
             // tail position). Clearing the composer drops them. Same
@@ -1424,9 +1425,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             cs.attachments = cs.queued[static_cast<std::size_t>(next_idx)].attachments;
             cs.cursor = static_cast<int>(cs.text.size());
             // Peek doesn't snapshot undo (round-trip non-destructive).
-            // Multi-line peeked content → honour expanded cap.
-            if (cs.text.find('\n') != std::string::npos)
-                cs.expanded = true;
             return Cmd::none();
         },
         [&](ComposerQueuePeekNext) -> Cmd {
@@ -1459,8 +1457,6 @@ Cmd composer_update(Model& m, msg::ComposerMsg cm) {
             cs.text        = cs.queued[static_cast<std::size_t>(next_idx)].text;
             cs.attachments = cs.queued[static_cast<std::size_t>(next_idx)].attachments;
             cs.cursor      = static_cast<int>(cs.text.size());
-            if (cs.text.find('\n') != std::string::npos)
-                cs.expanded = true;
             return Cmd::none();
         },
         [&](ComposerSlashMove& e) -> Cmd {

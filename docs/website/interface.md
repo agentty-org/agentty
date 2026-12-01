@@ -19,7 +19,7 @@ Inside a git repo, a message that saved a worktree snapshot has a small `· ↺ 
 The input box at the bottom. Type and press [[Enter]] to send.
 
 - [[Shift+Enter]] or [[Alt+Enter]] inserts a newline.
-- [[Ctrl+E]] makes the composer taller for long prompts.
+- [[Ctrl+E]] opens the prompt in your editor (`$AGENTTY_EDITOR`, else `$EDITOR`) for long prompts.
 - If you type while a turn is running, your message is **queued** and sent when the turn ends. A `❚ N queued` chip shows how many are waiting. On an empty composer, [[↑]] brings every queued message back into the box for editing.
 - [[@]] [mentions a file](clip:file-mention), [[#]] picks a symbol, and [[/]] at the start of a line opens [the slash commands](clip:slash-commands). That's the same fuzzy list as [the command palette](clip:command-palette) on [[Ctrl+K]], with entries like *Compact context*, *Switch provider* and *New thread*.
 - To attach a PNG, JPEG, GIF or WebP, drop the image file's path in or press [[Ctrl+V]]. [[Ctrl+V]] also pastes copied files (small text files as their text, others saved and their path typed in). Over ssh, run `agentty paste setup` once on your laptop. See [Clipboard & Images](/docs/clipboard).

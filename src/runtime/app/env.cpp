@@ -118,6 +118,8 @@ Model::Env read_launch_env(Io io) noexcept {
     e.reveal_typewriter   = on_unless_off("AGENTTY_REVEAL_TYPEWRITER");
     e.reveal_decorate     = on_unless_off("AGENTTY_REVEAL_DECORATE");
     e.painted_caret       = set("AGENTTY_PAINTED_CARET");
+    for (const char* name : {"AGENTTY_EDITOR", "EDITOR"})
+        if (const char* v = std::getenv(name); v && *v) { e.editor = v; break; }
     e.host_integration    = ui::host::detect_integration();
     read_replay_caps(e);
     e.terminal            = ui_prefs::detect(/*tty=*/true);

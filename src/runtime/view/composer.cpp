@@ -275,7 +275,6 @@ maya::Composer::Config composer_config(const Model& m) {
     cfg.read_only       = cfg.loop;
     cfg.profile         = {.label = std::string{profile_label(m.d.profile)},
                            .color = profile_color(m.d.profile)};
-    cfg.expanded        = m.ui.composer.expanded;
 
     // Footer-row left slot: the model · provider identity, relocated here
     // from the status bar. Two reasons it reads better in this seat:
@@ -467,7 +466,6 @@ maya::Composer::Config composer_config(const Model& m) {
             static_cast<std::uint32_t>(cfg.loop_wait_secs)))
         .add(std::string_view{cfg.profile.label})
         .add(cfg.profile.color)
-        .add(static_cast<std::uint64_t>(cfg.expanded ? 1 : 0))
         // The footer's model · provider chip is an opaque Element to the
         // cache, so hash the FACTS behind it — otherwise switching model
         // or provider mid-session produces a composer the gate scores as
