@@ -129,3 +129,96 @@ TEST_CASE("oklab: a mix keeps hue, contrast lifting reaches its target") {
     const LitColor darkened = ok::ensure_contrast(LitColor::rgb(0xff, 0xd0, 0x40), {light_bg}, 4.5);
     CHECK(ok::contrast(darkened, light_bg) >= 4.5);
 }
+
+namespace {
+// The startup probe's answers, set for one test and always cleared after.
+struct TerminalAnswer {
+    TerminalAnswer(LitColor fg, LitColor bg, std::initializer_list<std::pair<int, LitColor>> pal) {
+        theme::clear_terminal_colors();
+        theme::set_terminal_colors(fg, bg);
+        for (auto [k, c] : pal) theme::set_terminal_palette(k, c);
+    }
+    ~TerminalAnswer() { theme::clear_terminal_colors(); }
+};
+LitColor hexc(unsigned v) { return LitColor::rgb((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff); }
+}  // namespace
+
+TEST_CASE("theme contract: native lifts palette inks that vanish on the terminal's background") {
+    // Kitty's "Neon Dusk": bright-black #383150 on #141221 is 1.5:1.
+    const LitColor bg = hexc(0x141221), fg = hexc(0xe6e1f7);
+    const TerminalAnswer ans{fg, bg, {{1, hexc(0xff5c7a)}, {2, hexc(0x6ef2a8)}, {3, hexc(0xffd36e)},
+                                      {4, hexc(0x4fd6ff)}, {5, hexc(0xa77bff)}, {6, hexc(0x3ff0d4)},
+                                      {8, hexc(0x383150)}, {12, hexc(0x4fd6ff)}, {13, hexc(0xa77bff)}, {14, hexc(0x3ff0d4)}}};
+    const Theme t = theme::completed(theme::native);
+
+    // Muted and placeholder become real RGB that reads on the canvas and on
+    // a card a step toward the ink, and stays quieter than the text.
+    for (LitColor c : {t.muted, t.placeholder}) {
+        REQUIRE(c.has_channels());
+        CHECK(ok::contrast(c, bg) >= theme::kQuietContrast - 0.01);
+        CHECK(ok::contrast(c, ok::mix(bg, fg, 0.12)) >= theme::kQuietContrast - 0.01);
+        CHECK(ok::contrast(c, bg) < ok::contrast(fg, bg));
+    }
+    // ...which is what lets a card tint at all: before, tinted() returned
+    // the bare background and every filled panel disappeared.
+    theme::set_live(t);
+    const auto card = theme::tinted(Color::slot(ThemeSlot::Background), Color::slot(ThemeSlot::Accent), 0.11);
+    REQUIRE(card.has_value());
+    const auto card_lit = LitColor::try_literal(*card);
+    REQUIRE(card_lit.has_value());
+    CHECK(ok::contrast(*card_lit, bg) > 1.05);
+    theme::set_live(theme::native);
+
+    // The border reaches its (gentler) structural floor.
+    REQUIRE(t.border.has_channels());
+    CHECK(ok::contrast(t.border, bg) >= 1.99);
+    // Entries that already read keep their palette NAME, and text and
+    // background stay the terminal's own default pair.
+    CHECK(t.error.kind() == ColorKind::Named);
+    CHECK(t.success.kind() == ColorKind::Named);
+    CHECK(t.info.kind() == ColorKind::Named);
+    CHECK(t.text.kind() == ColorKind::Default);
+    CHECK(t.background.kind() == ColorKind::Default);
+    // Idempotent, so per-frame publishing stays a no-op.
+    CHECK(theme::complete_theme(t) == t);
+}
+
+TEST_CASE("theme contract: native keeps a palette that already reads, and an unmeasured one") {
+    {   // A sane dark palette: nothing to fix, nothing replaced.
+        const TerminalAnswer ans{hexc(0xd0d0d0), hexc(0x1c1c1c),
+                                 {{1, hexc(0xff6060)}, {4, hexc(0x6fa8ff)}, {8, hexc(0x8a8a8a)}}};
+        const Theme t = theme::completed(theme::native);
+        CHECK(t.muted == theme::native.muted);
+        CHECK(t.border == theme::native.border);
+        CHECK(t.error == theme::native.error);
+    }
+    {   // Background known but bright-black never answered: stay named.
+        const TerminalAnswer ans{hexc(0xe6e1f7), hexc(0x141221), {}};
+        const Theme t = theme::completed(theme::native);
+        CHECK(t.muted == theme::native.muted);
+    }
+    {   // A hue the palette made too dark to read on black is lifted --
+        // same hue, enough lightness -- while its neighbours stay named.
+        const TerminalAnswer dark{hexc(0xffffff), hexc(0x000000),
+                                  {{1, hexc(0x5a0000)}, {2, hexc(0x00cd00)}}};
+        const Theme d = theme::completed(theme::native);
+        if (theme::native.error == Color::red()) {
+            REQUIRE(d.error.has_channels());
+            CHECK(ok::contrast(d.error, hexc(0x000000)) >= 2.99);
+            CHECK(d.error.r() > d.error.g());   // still red
+        }
+        if (theme::native.success == Color::green()) CHECK(d.success == theme::native.success);
+    }
+    {   // Bright-black as loud as the text on a light canvas: pulled back to quiet.
+        const TerminalAnswer light{hexc(0x2a2c33), hexc(0xfafafa), {{8, hexc(0x000000)}}};
+        const Theme t = theme::completed(theme::native);
+        REQUIRE(t.muted.has_channels());
+        CHECK(ok::contrast(t.muted, hexc(0xfafafa)) < ok::contrast(hexc(0x2a2c33), hexc(0xfafafa)));
+        CHECK(ok::contrast(t.muted, hexc(0xfafafa)) >= theme::kQuietContrast - 0.01);
+    }
+    // No answer at all: native exactly as authored (plus the derived block).
+    theme::clear_terminal_colors();
+    const Theme t = theme::completed(theme::native);
+    CHECK(t.muted == theme::native.muted);
+    CHECK(t.border == theme::native.border);
+}
