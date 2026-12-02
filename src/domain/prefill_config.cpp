@@ -7,7 +7,7 @@
 #include <string_view>
 #include <tuple>
 
-#include <jaal/core/sendable.hpp>
+#include <maya/runtime.hpp>   // maya::Sendable
 
 namespace agentty::prefill {
 namespace {
@@ -162,7 +162,7 @@ static_assert(equality_is_same_tools());
 
 // proof: by construction - every field is public and owned, so jaal walks it
 // and no opt-in is needed. None is tuple-like, which jaal would treat as opaque.
-static_assert(jaal::Sendable<Config>);
+static_assert(maya::Sendable<Config>);
 template <class T>
 concept tuple_like = requires { std::tuple_size<T>::value; };
 static_assert(!tuple_like<Config> && !tuple_like<ToolSelection> && !tuple_like<SectionSet>
