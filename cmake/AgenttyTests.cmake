@@ -42,6 +42,7 @@ set(_AGENTTY_CONSOLIDATED
     question_tool_test
     prefill_config_test
     prefill_compose_test
+    prefill_identity_test
     git_review_test
     keep_retrying_test
     tool_definition_pin_test

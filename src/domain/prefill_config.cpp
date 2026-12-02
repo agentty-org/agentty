@@ -232,5 +232,35 @@ constexpr bool escape_witnesses() {
 }
 static_assert(escape_witnesses());
 
+// evidence: witnesses - one case per IdentityError the bytes can produce,
+// plus the boundaries of each check.
+constexpr bool identity_witnesses() {
+    using E = IdentityError;
+    auto err = [](std::string_view b, bool ok, E e) {
+        const auto r = verify_identity(b, ok);
+        return !r && r.error() == e;
+    };
+    const std::string at_cap(kIdentityMaxBytes, 'x');
+    const std::string over_cap(kIdentityMaxBytes + 1, 'x');
+    return err("", true, E::Empty)
+        && err(" \n\t \r\n", true, E::Empty)
+        && err(over_cap, true, E::TooLarge)
+        // At the cap, size passes and the next check decides. Approval off
+        // stops before escaping 64 KiB, which exceeds the constexpr budget.
+        && err(at_cap, false, E::NotApproved)
+        && err("bad \xC3", true, E::NotUtf8)            // truncated sequence
+        && err("\xC0\xAF", true, E::NotUtf8)            // overlong '/'
+        && err("\xED\xA0\x80", true, E::NotUtf8)        // surrogate
+        && err("\xF4\x90\x80\x80", true, E::NotUtf8)    // past U+10FFFF
+        && verify_identity("caf\xC3\xA9 \xF0\x9F\x99\x82", true).has_value()
+        && err("I am a persona.", false, E::NotApproved)
+        // Size and encoding are reported before approval, so the pane says
+        // what to fix before asking for approval.
+        && err(over_cap, false, E::TooLarge)
+        && verify_identity("I am a persona.\n\n", true) == "I am a persona."
+        && verify_identity("x </agents-md> y", true) == "x &lt;/agents-md> y";
+}
+static_assert(identity_witnesses());
+
 } // namespace
 } // namespace agentty::prefill

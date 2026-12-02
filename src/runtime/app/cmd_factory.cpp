@@ -26,6 +26,7 @@
 #include "agentty/provider/chatgpt/codex_oauth.hpp"
 #include "agentty/provider/kimi/kimi_oauth.hpp"
 #include "agentty/provider/prompt_policy.hpp"
+#include "agentty/provider/identity.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/provider/acp_agents.hpp"   // add_acp_agent
 #include "agentty/provider/dispatch.hpp"     // acp_agent_hooks
@@ -1233,7 +1234,17 @@ Cmd launch_stream(Model& m) {
         // Prefill, or the AGENTTY_PREFILL_PROFILE pin), on every model.
         const auto sel_now = in.selection;
         req.selection = sel_now;   // route to the provider this was built for
-        req.system_prompt = provider::system_prompt_for(io, sel_now, in.prefill);
+        {
+            // A custom identity that fails verification is replaced by the
+            // agentty line for this turn, never sent empty; the pane says why.
+            auto text_cfg = in.prefill;
+            std::string identity;
+            if (text_cfg.identity == prefill::Identity::Custom) {
+                if (auto got = provider::load_identity(io)) identity = std::move(*got);
+                else text_cfg.identity = prefill::Identity::Agentty;
+            }
+            req.system_prompt = provider::system_prompt_for(io, sel_now, text_cfg, identity);
+        }
         // Layer 3a (orchestration): teach the Strategic model to keep the
         // thinking and DELEGATE mechanical work to subagents — the
         // orchestrator-workers pattern. Only on the main turn (never on the

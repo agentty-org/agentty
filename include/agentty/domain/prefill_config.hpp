@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <expected>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -447,6 +448,83 @@ namespace detail {
         ++i;
     }
     return out;
+}
+
+// What a custom identity file may fail on, in the order it is checked. The
+// pane shows the reason; the turn then sends the agentty identity instead.
+enum class IdentityError : std::uint8_t {
+    Missing,       // no such file, or not a regular file
+    OutsideRoot,   // resolves (through a symlink) outside the user root
+    Unreadable,
+    TooLarge,      // over kIdentityMaxBytes
+    NotUtf8,
+    Empty,         // nothing but whitespace
+    NotApproved,   // these exact bytes were never approved
+};
+
+inline constexpr std::size_t kIdentityMaxBytes = 64u * 1024u;
+inline constexpr std::string_view kIdentityFileName = "IDENTITY.md";
+
+[[nodiscard]] constexpr std::string_view to_string(IdentityError e) noexcept {
+    switch (e) {
+        case IdentityError::Missing:     return "missing";
+        case IdentityError::OutsideRoot: return "outside the agentty home";
+        case IdentityError::Unreadable:  return "unreadable";
+        case IdentityError::TooLarge:    return "over 64 KiB";
+        case IdentityError::NotUtf8:     return "not valid UTF-8";
+        case IdentityError::Empty:       return "empty";
+        case IdentityError::NotApproved: return "not approved";
+    }
+    std::terminate();
+}
+
+namespace detail {
+// Strict UTF-8: no overlongs, no surrogates, nothing past U+10FFFF.
+[[nodiscard]] constexpr bool valid_utf8(std::string_view s) noexcept {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        std::size_t len = 0;
+        unsigned lo = 0x80, hi = 0xBF;
+        if (c < 0x80)                    len = 1;
+        else if (c >= 0xC2 && c <= 0xDF) len = 2;
+        else if (c == 0xE0)              { len = 3; lo = 0xA0; }
+        else if (c >= 0xE1 && c <= 0xEC) len = 3;
+        else if (c == 0xED)              { len = 3; hi = 0x9F; }
+        else if (c >= 0xEE && c <= 0xEF) len = 3;
+        else if (c == 0xF0)              { len = 4; lo = 0x90; }
+        else if (c >= 0xF1 && c <= 0xF3) len = 4;
+        else if (c == 0xF4)              { len = 4; hi = 0x8F; }
+        else return false;
+        if (i + len > s.size()) return false;
+        for (std::size_t k = 1; k < len; ++k) {
+            const auto b = static_cast<unsigned char>(s[i + k]);
+            const unsigned min = k == 1 ? lo : 0x80, max = k == 1 ? hi : 0xBF;
+            if (b < min || b > max) return false;
+        }
+        i += len;
+    }
+    return true;
+}
+[[nodiscard]] constexpr bool is_space(char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+} // namespace detail
+
+// The checks that need only the bytes. `approved` is whether the store holds
+// their content hash. On success: the text to send, trailing whitespace
+// trimmed and closing tags escaped like any other user content.
+[[nodiscard]] constexpr std::expected<std::string, IdentityError>
+verify_identity(std::string_view bytes, bool approved) {
+    if (bytes.size() > kIdentityMaxBytes) return std::unexpected(IdentityError::TooLarge);
+    if (!detail::valid_utf8(bytes))       return std::unexpected(IdentityError::NotUtf8);
+    std::size_t end = bytes.size();
+    while (end > 0 && detail::is_space(bytes[end - 1])) --end;
+    std::size_t begin = 0;
+    while (begin < end && detail::is_space(bytes[begin])) ++begin;
+    if (begin == end)                     return std::unexpected(IdentityError::Empty);
+    if (!approved)                        return std::unexpected(IdentityError::NotApproved);
+    return escape_closing_tags(bytes.substr(0, end));
 }
 
 [[nodiscard]] constexpr std::string_view to_string(ToolGroup g) noexcept {
