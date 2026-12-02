@@ -40,6 +40,7 @@ set(_AGENTTY_CONSOLIDATED
     speculative_dispatch_args_test
     pre_tool_hooks_reducer_test
     question_tool_test
+    prefill_config_test
     git_review_test
     keep_retrying_test
     tool_definition_pin_test
