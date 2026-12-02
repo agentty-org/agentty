@@ -90,18 +90,26 @@ TEST_CASE("prefill pane: the General list has a door that opens it") {
 TEST_CASE("prefill pane: picking a profile writes every row and saves") {
     Model m = send(Model{}, Msg{OpenPrefill{}});
     focus_row(m, "prefill.profile");
-    // The choice cycles forward with AdjustUp: agentty -> custom (no-op) -> none.
-    m = send(std::move(m), key(form::keys::Intent::AdjustUp));
-    CHECK(m.d.persisted.prefill == pf::default_config());   // custom changes nothing
-    auto [m2, cmd] = app::update(std::move(m), key(form::keys::Intent::AdjustUp));
-    CHECK(m2.d.persisted.prefill == pf::apply_profile({}, pf::Profile::None));
+    // custom is not offered on a preset, so → from agentty wraps to none.
+    {
+        Model w = send(Model{}, Msg{OpenPrefill{}});
+        focus_row(w, "prefill.profile");
+        auto [mn, c] = app::update(std::move(w), key(form::keys::Intent::AdjustUp));
+        CHECK(mn.d.persisted.prefill == pf::apply_profile({}, pf::Profile::None));
+        CHECK(fx::count<agentty::SaveSettings>(c) == 1);
+    }
+    // One step down from agentty is local.
+    auto [m2, cmd] = app::update(std::move(m), key(form::keys::Intent::AdjustDown));
+    const auto local = pf::apply_profile({}, pf::Profile::Local);
+    CHECK(m2.d.persisted.prefill == local);
     CHECK(fx::count<agentty::SaveSettings>(cmd) == 1);
-    CHECK(choice_id(m2, "prefill.profile") == "none");
-    // Every section row now reads off.
+    CHECK(choice_id(m2, "prefill.profile") == "local");
+    CHECK(choice_id(m2, "prefill.identity") == "compact");
+    // Every section row now reads the local preset.
     for (pf::Section s : pf::kSections) {
         const auto* f = pane_of(m2).form.find("prefill.section." + std::string{pf::tag_name(s)});
         REQUIRE(f != nullptr);
-        CHECK(!std::get<form::field::Toggle>(f->value).on);
+        CHECK(std::get<form::field::Toggle>(f->value).on == local.sections.has(s));
     }
 }
 

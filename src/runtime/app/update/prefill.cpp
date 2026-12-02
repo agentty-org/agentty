@@ -171,20 +171,26 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     const auto locked = [&] { if (!lock.empty()) f.lock(lock); };
 
     // Profile: every preset, with its cost in this session when measured.
+    // "custom" is listed only while the config is custom: as a choice it
+    // does nothing, so offering it on a preset made one arrow key dead.
+    constexpr std::array<std::string_view, pf::kProfiles.size()> kHints{
+        "no text, no tools", "talk only, no tools", "hands: read, write, edit, run",
+        "+ code intelligence, refactor, verify", "+ git, processes, project docs",
+        "compact prompt for small models", "everything",
+        "your own mix: pick a preset to overwrite every row below"};
+    const auto current = pf::detect_profile(cfg);
     std::vector<std::string> labels, ids, hints;
     for (pf::Profile p : pf::kProfiles) {
+        if (p == pf::Profile::Custom && current != pf::Profile::Custom) continue;
         ids.emplace_back(pf::to_string(p));
         std::string l{pf::to_string(p)};
         if (b && p != pf::Profile::Custom)
             l += "  " + ktok(pv::tally(*b, pf::apply_profile({}, p)).total_tokens());
         labels.push_back(std::move(l));
+        hints.emplace_back(kHints[std::to_underlying(p)]);
     }
-    hints = {"no text, no tools", "talk only, no tools", "hands: read, write, edit, run",
-             "+ code intelligence, refactor, verify", "+ git, processes, project docs",
-             "compact prompt for small models", "everything",
-             "not a preset: what the row shows once you edit one below"};
     f.choice(std::string{kProfileRow}, "Profile", std::move(labels), std::move(ids),
-             pf::to_string(pf::detect_profile(cfg)),
+             pf::to_string(current),
              "sets every row below \xc2\xb7 \"custom\" once you edit one", std::move(hints));
     locked();
 
