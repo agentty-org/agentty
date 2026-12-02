@@ -96,6 +96,19 @@ TEST_CASE("prefill pane: the General list has a door that opens it") {
     CHECK(f.subtitle.find("measuring") != std::string::npos);
 }
 
+TEST_CASE("settings: General lists doors first, then rows, each alphabetical") {
+    const auto items = se::items_for(Model{}, se::Category::General);
+    const auto lower = [](std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    for (std::size_t i = 1; i < items.size(); ++i) {
+        const bool a = se::opens_pane(items[i - 1].action), b = se::opens_pane(items[i].action);
+        CHECK((a || !b));   // no door after a single row
+        if (a == b) CHECK(lower(items[i - 1].primary) <= lower(items[i].primary));
+    }
+}
+
 TEST_CASE("prefill pane: picking a profile writes every row and saves") {
     Model m = send(Model{}, Msg{OpenPrefill{}});
     focus_row(m, "prefill.profile");

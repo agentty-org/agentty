@@ -339,6 +339,14 @@ std::vector<Item> general(const Model& m) {
                             : lib.hooks_pending      ? std::string("not approved \xc2\xb7 hooks will not run")
                                                      : std::string("approved \xc2\xb7 active"));
     }
+    // Doors to panes and lists first, then the rows that act in place; each
+    // group alphabetical, case-insensitive, so a row is found by name.
+    const auto key = [](const Item& i) {
+        std::string k = i.primary;
+        for (auto& ch : k) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return std::pair{!opens_pane(i.action), std::move(k)};
+    };
+    std::ranges::stable_sort(out, {}, key);
     return out;
 }
 
