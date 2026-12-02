@@ -1043,7 +1043,7 @@ std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
     // without them, which is the refusal in #91.
     const auto sel = provider::active();
     std::string base = provider::uses_local_prompt(sel)
-        ? provider::local_system_prompt_for(sel)
+        ? provider::local_system_prompt(io)
         : provider::default_system_prompt(io, /*lean=*/true);
     base += "\n\n<subagent>\n";
     base += std::string{type.role};

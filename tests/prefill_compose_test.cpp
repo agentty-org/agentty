@@ -41,10 +41,13 @@ TEST_CASE("each tagged section follows its flag") {
     using S = pf::Section;
     for (S s : {S::FileEditing, S::Shell, S::ToolBatching, S::OutputFormatting,
                 S::ContextEconomy, S::BigCodebases, S::SearchStrategy,
-                S::InHouseLanguages, S::Environment, S::ShellNotes, S::MemoryTools}) {
+                S::InHouseLanguages, S::ConversationMemory, S::ToolRules,
+                S::DoingWork, S::OutputRules, S::Environment, S::ShellNotes,
+                S::MemoryTools}) {
         const std::string open = "<" + std::string{pf::tag_name(s)} + ">\n";
         pv::Composition with{pf::Identity::None, pf::SectionSet{s}, {}};
         pv::Composition without = of(pf::Profile::Agentty);
+        without.sections = without.sections | of(pf::Profile::Local).sections;
         without.sections.set(s, false);
         check(has(pv::compose(io(), with), open), std::string{pf::tag_name(s)} + " on");
         check(!has(pv::compose(io(), without), open), std::string{pf::tag_name(s)} + " off");

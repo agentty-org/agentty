@@ -45,9 +45,7 @@ inline constexpr prefill::SectionSet kLeanSections{
 
 // The single builder of the system prompt text. Blocks are emitted in a fixed
 // order, each only when its section is on. SmartMode is per-turn and added by
-// the turn builder, so compose ignores it. The Compact identity and the four
-// compact sections are not emitted yet (the local prompt still has its own
-// builders).
+// the turn builder, so compose ignores it.
 [[nodiscard]] std::string compose(Io, const Composition&);
 
 // The shared base system prompt with live env info (OS/shell stanza, CLAUDE.md

@@ -1,7 +1,6 @@
 #include "agentty/provider/prompt_policy.hpp"
 
 #include "agentty/provider/anthropic/transport.hpp"
-#include "agentty/provider/ollama/transport.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/prompt.hpp"
 #include "agentty/provider/selection.hpp"
@@ -30,7 +29,7 @@ std::string system_prompt_for(Io io, const Selection& selection) {
         // gpt-oss the long hosted prompt and none of the local action rules
         // (#91).
         if (uses_local_prompt(selection))
-            return local_system_prompt_for(selection);
+            return local_system_prompt(io);
 
         // Hosted OpenAI-compatible model on the shared base + any openai delta.
         return system_prompt_with_overlay(io, "openai");
@@ -50,9 +49,9 @@ bool uses_local_prompt(const Selection& selection) {
     return !ep.use_tls && openai::detail::is_local_endpoint(ep);
 }
 
-std::string local_system_prompt_for(const Selection& selection) {
-    return selection.openai_endpoint.native_api ? ollama::system_prompt()
-                                                : openai::local_model_system_prompt();
+std::string local_system_prompt(Io io) {
+    const auto c = prefill::apply_profile({}, prefill::Profile::Local);
+    return compose(io, {c.identity, c.sections, {}});
 }
 
 } // namespace agentty::provider

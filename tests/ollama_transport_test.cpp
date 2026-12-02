@@ -21,6 +21,7 @@
 
 #include "agtest.hpp"
 
+#include "agentty/provider/prompt_policy.hpp"
 #include "agentty/provider/ollama/transport.hpp"
 
 using namespace agentty;
@@ -776,13 +777,15 @@ TEST_CASE("think then tool call salvaged") {
 
 // ── 3. system_prompt ─────────────────────────────────────────────────────────
 TEST_CASE("system prompt shape") {
-    auto p = oll::system_prompt();
+    auto p = agentty::provider::local_system_prompt(::agentty::IoAccess::grant());
     CHECK(p.find("agentty") != std::string::npos);
-    CHECK(p.find("CONVERSATION MEMORY") != std::string::npos);
-    CHECK(p.find("ENVIRONMENT") != std::string::npos);
-    // The verbose Claude prose / big learned-memory dump must NOT be present.
+    CHECK(p.find("<conversation-memory>") != std::string::npos);
+    CHECK(p.find("<environment>") != std::string::npos);
+    // The long policy prose and the learned-memory dump must NOT be present.
     CHECK(p.find("<file-editing>") == std::string::npos);
     CHECK(p.find("<learned-memory") == std::string::npos);
+    // The old rule naming a `bash` tool and denying a git tool is gone.
+    CHECK(p.find("`bash`") == std::string::npos);
 }
 
 // ── NEW: JSON-protocol history round-trip ────────────────────────────────────

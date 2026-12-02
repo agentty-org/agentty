@@ -292,9 +292,9 @@ TEST_CASE("hosted models share agent prompt policy") {
     CHECK(!provider::uses_local_prompt(provider::parse_selection("groq")));
     const auto ollama = provider::parse_selection("ollama");
     CHECK(provider::uses_local_prompt(ollama));
-    CHECK(provider::local_system_prompt_for(ollama)
+    CHECK(provider::local_system_prompt(::agentty::IoAccess::grant())
           == provider::system_prompt_for(::agentty::IoAccess::grant(), ollama));
-    CHECK(provider::local_system_prompt_for(local)
+    CHECK(provider::local_system_prompt(::agentty::IoAccess::grant())
           == provider::system_prompt_for(::agentty::IoAccess::grant(), local));
 }
 

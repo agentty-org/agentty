@@ -50,13 +50,6 @@ using EventSink = std::function<void(Msg)>;
 provider::StreamResult run_stream_sync(Request req, EventSink sink,
                                        http::CancelTokenPtr cancel = {});
 
-// System prompt tuned for local models served by Ollama. Plain, firm, with an
-// explicit "use earlier messages" recall reminder and an environment block;
-// includes the user's CLAUDE.md tiers but omits the verbose Claude agentic
-// prose and the big learned-memory / skills dumps that bloat the prompt and
-// confuse small models.
-[[nodiscard]] std::string system_prompt();
-
 // Build the native messages array from our Thread. Exposed for tests.
 // `json_protocol`: render tool calls + results in the weak-model prose-JSON
 // vocabulary (assistant emits a {tool_name,tool_args} object; the result comes
