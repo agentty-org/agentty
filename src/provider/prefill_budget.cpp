@@ -22,8 +22,8 @@ namespace {
 }
 
 [[nodiscard]] std::size_t bytes_of(Io io, pf::Identity id, pf::SectionSet s,
-                                   std::string_view custom = {}) {
-    return compose(io, {id, s, custom}).size();
+                                   std::string_view custom = {}, bool no_tools = false) {
+    return compose(io, {id, s, custom, no_tools}).size();
 }
 
 } // namespace
@@ -71,6 +71,13 @@ PrefillBudget measure(Io io, const std::vector<PricedTool>& catalog,
     b.memory_overlap_bytes = b.section_bytes[std::to_underlying(S::ClaudeMd)]
                            + b.section_bytes[std::to_underlying(S::LearnedMemory)] - both;
 
+    const pf::SectionSet fmt{S::OutputFormatting};
+    b.no_tools_bytes = bytes_of(io, pf::Identity::None, fmt, {}, true)
+                     - bytes_of(io, pf::Identity::None, fmt);
+    const pf::SectionSet rules{S::OutputRules};
+    b.no_tools_compact_bytes = bytes_of(io, pf::Identity::None, rules, {}, true)
+                             - bytes_of(io, pf::Identity::None, rules);
+
     for (const auto& t : catalog) {
         if (!t.native) { b.mcp_tokens += t.tokens; continue; }
         const auto i = pf::tool_index(t.name);
@@ -92,6 +99,10 @@ PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
     }
     if (c.sections.has(S::ClaudeMd) && c.sections.has(S::LearnedMemory))
         t.yours_bytes -= b.memory_overlap_bytes;
+    if (!pf::advertises_tools(c)) {
+        if (c.sections.has(S::OutputFormatting)) t.text_bytes += b.no_tools_bytes;
+        if (c.sections.has(S::OutputRules)) t.text_bytes += b.no_tools_compact_bytes;
+    }
 
     for (std::size_t i = 0; i < b.tool_tokens.size(); ++i)
         if (c.tools.on[i]) t.tool_tokens += b.tool_tokens[i];

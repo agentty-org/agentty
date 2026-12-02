@@ -230,7 +230,6 @@ struct Prefill : WithFrom {
     std::string identity_text;
     std::string identity_sha;   // hash of identity_text; approval checks it
     bool identity_view = false; // the IDENTITY.md review instead of the main rows
-    bool oauth_preamble = false;
     bool tools_view = false;   // the Wire tools rows instead of the main ones
 };
 struct Palette  : agentty::palette::Open, WithFrom {};

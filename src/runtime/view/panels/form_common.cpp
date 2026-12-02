@@ -75,6 +75,8 @@ namespace ff = agentty::form::field;
             return maya::panel::Pick{v.label, v.placeholder};
         }
         else if constexpr (std::is_same_v<T, ff::Header>) {
+            // No label: a spacer row, blank rather than a bare rule.
+            if (f.label.empty()) return maya::panel::Label{};
             return maya::panel::Header{};
         }
         else if constexpr (std::is_same_v<T, ff::Action>) {

@@ -30,6 +30,8 @@ struct Composition {
     prefill::SectionSet sections;
     // The verified IDENTITY.md body, used when identity == Custom.
     std::string_view custom_identity;
+    // No tool is advertised: the formatting text that is on tells the model so.
+    bool no_tools = false;
 };
 
 // The sections a subagent gets: the parent's operational discipline without

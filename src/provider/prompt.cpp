@@ -293,8 +293,14 @@ constexpr std::string_view kOutputRules =
     "- Output is rendered as GitHub-flavoured markdown in a terminal. "
     "Use fenced code blocks for code. Keep tables small. LaTeX math "
     "renders too: `$\u2026$` inline, `$$\u2026$$` or a ```math fence for "
-    "display (fractions, roots, sums, matrices).\n"
-    "</output-rules>\n\n";
+    "display (fractions, roots, sums, matrices).\n";
+
+// Sent with whichever formatting text is on when no tool is advertised:
+// without it a model asked to read a file can end the turn silently.
+constexpr std::string_view kNoTools =
+    "No tools are available in this conversation. When a request needs one "
+    "(reading a file, running a command), say so plainly and answer from "
+    "what you already have.\n";
 
 // What the model needs to know about the sandbox, or "" when there is none.
 //
@@ -540,7 +546,8 @@ std::string compose(Io io, const Composition& c) {
         << "longer wait; they just tie up the turn and pile up as "
         << "cancelled calls when the user steps in.\n"
         << "</tool-batching>\n\n";
-    if (on(S::OutputFormatting)) oss << "<output-formatting>\n"
+    if (on(S::OutputFormatting)) {
+        oss << "<output-formatting>\n"
         << "  - The TUI renders GFM markdown. A table MUST start its "
         << "header row at the line beginning with `|` and be preceded by "
         << "a blank line. NEVER put lead-in prose on the same line as the "
@@ -560,8 +567,10 @@ std::string compose(Io io, const Composition& c) {
         << "when it helps (`$O(n\\log n)$`, `$$\\frac{-b\\pm\\sqrt{b^2-4ac}}"
         << "{2a}}$$`) instead of ASCII-art or plain-text formulae. Keep "
         << "unknown/exotic macros to a minimum \u2014 they degrade to their "
-        << "name rather than rendering.\n"
-        << "</output-formatting>\n\n";
+        << "name rather than rendering.\n";
+        if (c.no_tools) oss << "  - " << kNoTools;
+        oss << "</output-formatting>\n\n";
+    }
     if (on(S::ContextEconomy)) oss << "<context-economy>\n"
         << "  Every byte you ingest stays in context for the rest of "
         << "the session and pushes the conversation toward auto-"
@@ -666,7 +675,11 @@ std::string compose(Io io, const Composition& c) {
     if (on(S::ConversationMemory)) oss << kConversationMemory;
     if (on(S::ToolRules)) oss << kToolRules;
     if (on(S::DoingWork)) oss << kDoingWork;
-    if (on(S::OutputRules)) oss << kOutputRules;
+    if (on(S::OutputRules)) {
+        oss << kOutputRules;
+        if (c.no_tools) oss << "- " << kNoTools;
+        oss << "</output-rules>\n\n";
+    }
     // The sandbox stanza lives inside <environment>, so it needs both.
     if (on(S::Environment)) {
         oss << "<environment>\n"

@@ -40,6 +40,10 @@ struct PrefillBudget {
     // The <memory> wrapper counted in both ClaudeMd and LearnedMemory; taken
     // off once when both are on.
     std::size_t memory_overlap_bytes = 0;
+    // The no-tools line inside <output-formatting> and <output-rules>, sent
+    // when no tool is.
+    std::size_t no_tools_bytes = 0;
+    std::size_t no_tools_compact_bytes = 0;
 
     // Schema tokens per listed native tool, the unlisted natives together,
     // and every MCP / passthrough tool together. Withheld tools cost 0.

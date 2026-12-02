@@ -282,7 +282,6 @@ inline auto visual_parts(const Prefill& p) {
                            visual::exempt,   // identity_text: in the review rows
                            visual::exempt,   // identity_sha: bookkeeping, never drawn
                            visual::exempt,   // identity_view: decides which rows are built
-                           visual::exempt,   // oauth_preamble: in the rows
                            visual::exempt);  // tools_view: decides which rows are built
 }
 static_assert(visual::parts_cover_all<Prefill>);

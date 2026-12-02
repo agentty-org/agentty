@@ -36,7 +36,7 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
         if (p == pf::Profile::Custom) continue;
         const auto c = pf::apply_profile({}, p);
         const auto t = pv::tally(b, c);
-        const auto sent = pv::compose(io(), {c.identity, c.sections, {}}).size();
+        const auto sent = pv::compose(io(), {c.identity, c.sections, {}, !pf::advertises_tools(c)}).size();
         check(t.text_bytes + t.yours_bytes == sent, std::string{pf::to_string(p)} + " text matches");
     }
     // Both memory tiers on and off, sandbox without environment: the two
@@ -47,6 +47,22 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     const auto t = pv::tally(b, odd);
     check(t.text_bytes + t.yours_bytes == pv::compose(io(), {odd.identity, odd.sections, {}}).size(),
           "custom mix matches");
+    // Chat sends no tool, so its text carries the no-tools line.
+    pf::Config chat = pf::apply_profile({}, pf::Profile::Chat);
+    check(b.no_tools_bytes > 0, "the no-tools line is measured");
+    const auto with_note = pv::tally(b, chat).text_bytes;
+    chat.tools.set_tool("read", true);
+    check(pv::tally(b, chat).text_bytes + b.no_tools_bytes == with_note,
+          "one advertised tool drops the line");
+    // Compact formatting with no tools: the tally still equals what is sent.
+    pf::Config small = pf::apply_profile({}, pf::Profile::Chat);
+    small.sections.set(pf::Section::OutputFormatting, false);
+    small.sections.set(pf::Section::OutputRules, true);
+    check(b.no_tools_compact_bytes > 0, "the compact no-tools line is measured");
+    const auto st = pv::tally(b, small);
+    check(st.text_bytes + st.yours_bytes
+              == pv::compose(io(), {small.identity, small.sections, {}, true}).size(),
+          "compact formatting without tools matches");
 }
 
 TEST_CASE("prefill budget: custom identity is the user's, and counted") {

@@ -47,7 +47,8 @@ std::string system_prompt_for(Io io, const Selection& selection,
                               const prefill::Config& config,
                               std::string_view custom_identity) {
     if (selection.kind == Kind::ExternalAcp) return {};
-    std::string base = compose(io, {config.identity, config.sections, custom_identity});
+    std::string base = compose(io, {config.identity, config.sections, custom_identity,
+                                    !prefill::advertises_tools(config)});
     // Same overlay seam as the default path; every overlay is empty today.
     const std::string overlay = prompt_overlay(
         selection.kind != Kind::OpenAI ? "anthropic"

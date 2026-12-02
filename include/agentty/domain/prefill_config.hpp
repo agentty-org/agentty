@@ -252,6 +252,14 @@ struct Config {
     friend constexpr bool operator==(const Config&, const Config&) = default;
 };
 
+// False when the config puts no tool on the wire, so the prompt can say so.
+[[nodiscard]] constexpr bool advertises_tools(const Config& c) noexcept {
+    if (c.mcp || c.tools.other) return true;
+    for (bool b : c.tools.on)
+        if (b) return true;
+    return false;
+}
+
 namespace detail {
 
 inline constexpr SectionSet kChatSections{

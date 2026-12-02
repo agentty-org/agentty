@@ -100,6 +100,31 @@ TEST_CASE("TUI prompt follows the prefill config on every provider") {
           "none sends no text");
 }
 
+// A profile with no tool says so, so a request for one gets an answer, not an
+// empty turn; any advertised tool drops the line.
+TEST_CASE("TUI prompt says when no tool is available") {
+    namespace pr = agentty::provider;
+    const auto anthropic = pr::parse_selection("anthropic");
+    constexpr std::string_view note = "No tools are available";
+    auto chat = pf::apply_profile({}, pf::Profile::Chat);
+    check(!pf::advertises_tools(chat), "chat advertises nothing");
+    check(has(pr::system_prompt_for(io(), anthropic, chat), note), "chat carries the line");
+    check(!has(pr::system_prompt_for(io(), anthropic, pf::apply_profile({}, pf::Profile::Draft)), note),
+          "draft does not");
+    chat.mcp = true;
+    check(!has(pr::system_prompt_for(io(), anthropic, chat), note), "MCP alone drops it");
+    // The line lives in the formatting text; without one nothing is added.
+    auto bare = pf::apply_profile({}, pf::Profile::Chat);
+    bare.sections.set(pf::Section::OutputFormatting, false);
+    check(!has(pr::system_prompt_for(io(), anthropic, bare), note), "no section, no line");
+    // Compact formatting carries it inside <output-rules>.
+    bare.sections.set(pf::Section::OutputRules, true);
+    const auto compact = pr::system_prompt_for(io(), anthropic, bare);
+    check(has(compact, note) && compact.find(note) < compact.find("</output-rules>"),
+          "compact formatting carries the line");
+    check(!has(pr::default_system_prompt(io(), false), note), "never in the default prompt");
+}
+
 TEST_CASE("AGENTTY_PREFILL_PROFILE parsing") {
     namespace pr = agentty::provider;
     check(!pr::parse_prefill_pin(nullptr).pinned && pr::parse_prefill_pin(nullptr).invalid.empty(),

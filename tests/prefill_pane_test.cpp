@@ -57,6 +57,11 @@ std::string_view choice_id(const Model& m, std::string_view row) {
     return c->id();
 }
 
+// The two formatting texts are one choice row, not two toggles.
+bool is_format(pf::Section s) {
+    return s == pf::Section::OutputFormatting || s == pf::Section::OutputRules;
+}
+
 // A budget with a known cost per section and tool, for the gauge.
 pv::PrefillBudget fixed_budget() {
     pv::PrefillBudget b;
@@ -83,8 +88,11 @@ TEST_CASE("prefill pane: the General list has a door that opens it") {
     m = send(std::move(m), Msg{OpenPrefill{}});
     const auto& f = pane_of(m).form;
     CHECK(choice_id(m, "prefill.profile") == "agentty");
-    for (pf::Section s : pf::kSections)
-        CHECK(f.find("prefill.section." + std::string{pf::tag_name(s)}) != nullptr);
+    for (pf::Section s : pf::kSections) {
+        const bool row = f.find("prefill.section." + std::string{pf::tag_name(s)}) != nullptr;
+        CHECK(row == !is_format(s));
+    }
+    CHECK(choice_id(m, "prefill.formatting") == "full");
     CHECK(f.subtitle.find("measuring") != std::string::npos);
 }
 
@@ -106,8 +114,10 @@ TEST_CASE("prefill pane: picking a profile writes every row and saves") {
     CHECK(fx::count<agentty::SaveSettings>(cmd) == 1);
     CHECK(choice_id(m2, "prefill.profile") == "local");
     CHECK(choice_id(m2, "prefill.identity") == "compact");
+    CHECK(choice_id(m2, "prefill.formatting") == "compact");
     // Every section row now reads the local preset.
     for (pf::Section s : pf::kSections) {
+        if (is_format(s)) continue;
         const auto* f = pane_of(m2).form.find("prefill.section." + std::string{pf::tag_name(s)});
         REQUIRE(f != nullptr);
         CHECK(std::get<form::field::Toggle>(f->value).on == local.sections.has(s));
@@ -128,20 +138,76 @@ TEST_CASE("prefill pane: editing a row reports custom and saves") {
     CHECK(choice_id(m3, "prefill.profile") == "agentty");
 }
 
+// One choice writes both formatting bits, so at most one text is ever sent.
+TEST_CASE("prefill pane: output-formatting is full, compact or off") {
+    using S = pf::Section;
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    focus_row(m, "prefill.formatting");
+    m = send(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(choice_id(m, "prefill.formatting") == "compact");
+    CHECK(!m.d.persisted.prefill.sections.has(S::OutputFormatting));
+    CHECK(m.d.persisted.prefill.sections.has(S::OutputRules));
+    m = send(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(choice_id(m, "prefill.formatting") == "off");
+    CHECK(!m.d.persisted.prefill.sections.has(S::OutputFormatting));
+    CHECK(!m.d.persisted.prefill.sections.has(S::OutputRules));
+    m = send(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(choice_id(m, "prefill.formatting") == "full");
+    CHECK(pf::detect_profile(m.d.persisted.prefill) == pf::Profile::Agentty);
+}
+
+TEST_CASE("prefill pane: layout - spacer after Profile, compact rows grouped") {
+    const auto f = app::detail::prefill_form_for_search(Model{});
+    std::size_t profile = 0;
+    while (profile < f.fields.size() && f.fields[profile].id != "prefill.profile") ++profile;
+    REQUIRE(profile + 2 < f.fields.size());
+    // A blank header: never focused, then the Identity header.
+    CHECK(f.fields[profile + 1].is_header());
+    CHECK(f.fields[profile + 1].label.empty());
+    CHECK(f.fields[profile + 2].label == "Identity");
+
+    // The three compact rows sit under their own header, nothing else does.
+    std::string section;
+    for (const auto& row : f.fields) {
+        if (row.is_header()) { section = row.label; continue; }
+        const bool compact = row.id == "prefill.section.conversation-memory"
+                          || row.id == "prefill.section.tool-rules"
+                          || row.id == "prefill.section.doing-work";
+        CHECK((section == "Compact for local models") == compact);
+    }
+
+    // Moving up from Identity skips the spacer and lands on Profile.
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    focus_row(m, "prefill.identity");
+    m = send(std::move(m), key(form::keys::Intent::MovePrev));
+    CHECK(pane_of(m).form.focused()->id == "prefill.profile");
+}
+
 TEST_CASE("prefill pane: the gauge is the tally of the measured budget") {
     Model m = send(Model{}, Msg{OpenPrefill{}});
     const auto gen = pane_of(m).gen;
     // A stale answer is dropped.
-    m = send(std::move(m), Msg{PrefillMeasured{gen + 1, fixed_budget(), "missing", {}, {}, false}});
+    m = send(std::move(m), Msg{PrefillMeasured{gen + 1, fixed_budget(), "missing", {}, {}}});
     CHECK(!pane_of(m).budget.has_value());
-    m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "missing", {}, {}, false}});
+    m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "missing", {}, {}}});
     REQUIRE(pane_of(m).budget.has_value());
     const auto t = pv::tally(fixed_budget(), m.d.persisted.prefill);
     const auto& sub = pane_of(m).form.subtitle;
     CHECK(sub.find("measuring") == std::string::npos);
     CHECK(sub.find("tools " + std::to_string(t.tool_tokens / 1000)) != std::string::npos);
-    // The OAuth preamble row only exists when the worker says it is sent.
-    CHECK(pane_of(m).form.find("prefill.preamble") == nullptr);
+    // Every part of the gauge is set off by the same divider.
+    CHECK(sub.find(" \xc2\xb7 text ") != std::string::npos);
+    CHECK(sub.find(" \xc2\xb7 yours ") != std::string::npos);
+    CHECK(sub.find(" \xc2\xb7 tools ") != std::string::npos);
+}
+
+TEST_CASE("prefill pane: Wire tools is the last row") {
+    const auto f = app::detail::prefill_form_for_search(Model{});
+    const form::Field* last = nullptr;
+    for (const auto& row : f.fields)
+        if (!row.is_header()) last = &row;
+    REQUIRE(last != nullptr);
+    CHECK(last->id == "prefill.tools");
 }
 
 TEST_CASE("prefill pane: IDENTITY.md review shows every line, Esc cancels") {
@@ -152,7 +218,7 @@ TEST_CASE("prefill pane: IDENTITY.md review shows every line, Esc cancels") {
     m = send(std::move(m), Msg{OpenPrefill{}});
     const auto gen = pane_of(m).gen;
     m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "not approved",
-                                               text, "sha-of-text", false}});
+                                               text, "sha-of-text"}});
     focus_row(m, "prefill.identity_file");
 
     // Enter opens the review: every line of the file, nothing approved.

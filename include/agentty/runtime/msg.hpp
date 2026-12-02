@@ -940,7 +940,6 @@ struct PrefillMeasured {
     std::string identity_status;   // "verified", or why not
     std::string identity_text;     // the file's text, for review before approval
     std::string identity_sha;      // content hash of identity_text
-    bool oauth_preamble = false;   // Claude OAuth sends a fixed preamble
 };
 struct PrefillIdentityApproved { std::string status; };
 
