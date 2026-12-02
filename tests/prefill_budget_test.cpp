@@ -1,0 +1,83 @@
+// prefill_budget_test - the token calculator agrees with what is sent.
+
+#include "agtest.hpp"
+
+#include "agentty/domain/prefill_config.hpp"
+#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/provider/prompt.hpp"
+#include "agentty/tool/registry.hpp"
+#include "agentty/tool/tool_plan.hpp"
+
+#include <string>
+
+namespace pf = agentty::prefill;
+namespace pv = agentty::provider;
+namespace tools = agentty::tools;
+
+namespace {
+auto io() { return ::agentty::IoAccess::grant(); }
+}
+
+// The text bytes of the tally are exactly the composed prompt's, for every
+// preset, with this session's real AGENTS.md, CLAUDE.md, memory and skills.
+TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
+    const auto b = pv::measure(io(), tools::native_registry());
+    for (pf::Profile p : pf::kProfiles) {
+        if (p == pf::Profile::Custom) continue;
+        const auto c = pf::apply_profile({}, p);
+        const auto t = pv::tally(b, c);
+        const auto sent = pv::compose(io(), {c.identity, c.sections, {}}).size();
+        check(t.text_bytes + t.yours_bytes == sent, std::string{pf::to_string(p)} + " text matches");
+    }
+    // Both memory tiers on and off, sandbox without environment: the two
+    // corrections hold off the presets too.
+    pf::Config odd = pf::apply_profile({}, pf::Profile::Agentty);
+    odd.sections.set(pf::Section::Environment, false);
+    odd.sections.set(pf::Section::ClaudeMd, false);
+    const auto t = pv::tally(b, odd);
+    check(t.text_bytes + t.yours_bytes == pv::compose(io(), {odd.identity, odd.sections, {}}).size(),
+          "custom mix matches");
+}
+
+TEST_CASE("prefill budget: custom identity is the user's, and counted") {
+    const std::string persona = "You are a terse reviewer.";
+    const auto b = pv::measure(io(), {}, persona);
+    pf::Config c{};
+    c.identity = pf::Identity::Custom;
+    const auto t = pv::tally(b, c);
+    check(t.text_bytes == 0, "no agentty text");
+    check(t.yours_bytes == pv::compose(io(), {pf::Identity::Custom, {}, persona}).size(),
+          "persona bytes counted as yours");
+    // Unverified: the turn sends the agentty line, so the calculator does too.
+    const auto fallback = pv::measure(io(), {});
+    check(pv::tally(fallback, c).yours_bytes
+              == pv::compose(io(), {pf::Identity::Agentty, {}, {}}).size(),
+          "fallback priced as the agentty line");
+}
+
+TEST_CASE("prefill budget: tools follow the selection") {
+    const auto& natives = tools::native_registry();
+    const auto b = pv::measure(io(), natives);
+    std::size_t all = 0;
+    for (const auto& t : natives)
+        if (t.advertise && !tools::withheld_by_policy(t)) all += tools::plan::schema_tokens(t);
+
+    const auto agentty = pf::apply_profile({}, pf::Profile::Agentty);
+    check(pv::tally(b, agentty).tool_tokens == all, "agentty prices every advertised native");
+    check(pv::tally(b, pf::apply_profile({}, pf::Profile::Chat)).tool_tokens == 0, "chat has no tools");
+
+    auto less = agentty;
+    less.tools.set_tool("edit", false);
+    const auto edit = b.tool_tokens[pf::tool_index("edit")];
+    check(edit > 0, "edit has a cost");
+    check(pv::tally(b, less).tool_tokens == all - edit, "turning a tool off removes its cost");
+
+    // The ladder costs more at every rung.
+    std::size_t prev = 0;
+    for (pf::Profile p : {pf::Profile::Chat, pf::Profile::Draft, pf::Profile::Refine,
+                          pf::Profile::Build, pf::Profile::Agentty}) {
+        const auto n = pv::tally(b, pf::apply_profile({}, p)).total_tokens();
+        check(n >= prev, std::string{pf::to_string(p)} + " costs at least the rung below");
+        prev = n;
+    }
+}

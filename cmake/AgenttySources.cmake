@@ -78,6 +78,7 @@ set(AGENTTY_PROVIDER_SOURCES
     src/provider/anthropic/wire_body.cpp
     src/provider/prompt.cpp
     src/provider/identity.cpp
+    src/provider/prefill_budget.cpp
     src/provider/chatgpt/provider.cpp
     src/provider/chatgpt/codex_oauth.cpp
     src/provider/chatgpt/responses.cpp

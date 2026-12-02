@@ -1,0 +1,100 @@
+// agentty::provider - the prefill token calculator. See prefill_budget.hpp.
+
+#include "agentty/provider/prefill_budget.hpp"
+
+#include "agentty/provider/prompt.hpp"
+#include "agentty/tool/tool_plan.hpp"
+
+#include <cmath>
+#include <utility>
+
+namespace agentty::provider {
+
+namespace pf = prefill;
+using S = pf::Section;
+
+namespace {
+
+// The blocks that are the user's words rather than agentty's.
+[[nodiscard]] constexpr bool is_yours(S s) noexcept {
+    return s == S::AgentsMd || s == S::ClaudeMd || s == S::LearnedMemory || s == S::Skills;
+}
+
+[[nodiscard]] std::size_t bytes_of(Io io, pf::Identity id, pf::SectionSet s,
+                                   std::string_view custom = {}) {
+    return compose(io, {id, s, custom}).size();
+}
+
+} // namespace
+
+std::size_t tokens_of_bytes(std::size_t bytes) noexcept {
+    return static_cast<std::size_t>(std::ceil(static_cast<double>(bytes) / 3.5));
+}
+
+std::size_t PrefillTally::text_tokens() const noexcept { return tokens_of_bytes(text_bytes); }
+std::size_t PrefillTally::yours_tokens() const noexcept { return tokens_of_bytes(yours_bytes); }
+std::size_t PrefillTally::total_tokens() const noexcept {
+    return text_tokens() + yours_tokens() + tool_tokens;
+}
+
+PrefillBudget measure(Io io, const std::vector<tools::ToolDef>& catalog,
+                      std::string_view custom_identity) {
+    PrefillBudget b;
+    for (pf::Identity id : pf::kIdentities)
+        b.identity_bytes[std::to_underlying(id)] = bytes_of(io, id, {}, custom_identity);
+    // A custom identity that is not verified falls back to the agentty line.
+    if (custom_identity.empty())
+        b.identity_bytes[std::to_underlying(pf::Identity::Custom)] =
+            b.identity_bytes[std::to_underlying(pf::Identity::Agentty)];
+
+    for (S s : pf::kSections)
+        b.section_bytes[std::to_underlying(s)] = bytes_of(io, pf::Identity::None, {s});
+    const auto env = bytes_of(io, pf::Identity::None, {S::Environment});
+    b.section_bytes[std::to_underlying(S::SandboxStanza)] =
+        bytes_of(io, pf::Identity::None, {S::Environment, S::SandboxStanza}) - env;
+
+    // ClaudeMd and LearnedMemory share one <memory> wrapper; this is what the
+    // two separate measurements count twice (0 when either is empty).
+    const auto both = bytes_of(io, pf::Identity::None, {S::ClaudeMd, S::LearnedMemory});
+    b.memory_overlap_bytes = b.section_bytes[std::to_underlying(S::ClaudeMd)]
+                           + b.section_bytes[std::to_underlying(S::LearnedMemory)] - both;
+
+    for (const auto& t : catalog) {
+        if (!t.advertise) continue;
+        if (t.origin != tools::ToolOrigin::Native) {
+            b.mcp_tokens += tools::plan::schema_tokens(t);
+            continue;
+        }
+        if (tools::withheld_by_policy(t)) continue;
+        const auto i = pf::tool_index(t.name.value);
+        if (i < b.tool_tokens.size()) b.tool_tokens[i] += tools::plan::schema_tokens(t);
+        else b.other_tool_tokens += tools::plan::schema_tokens(t);
+    }
+    return b;
+}
+
+PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
+    PrefillTally t;
+    const auto id = b.identity_bytes[std::to_underlying(c.identity)];
+    (c.identity == pf::Identity::Custom ? t.yours_bytes : t.text_bytes) += id;
+
+    for (S s : pf::kSections) {
+        if (!c.sections.has(s)) continue;
+        if (s == S::SandboxStanza && !c.sections.has(S::Environment)) continue;
+        (is_yours(s) ? t.yours_bytes : t.text_bytes) += b.section_bytes[std::to_underlying(s)];
+    }
+    if (c.sections.has(S::ClaudeMd) && c.sections.has(S::LearnedMemory))
+        t.yours_bytes -= b.memory_overlap_bytes;
+
+    for (std::size_t i = 0; i < b.tool_tokens.size(); ++i)
+        if (c.tools.on[i]) t.tool_tokens += b.tool_tokens[i];
+    if (c.tools.other) t.tool_tokens += b.other_tool_tokens;
+    if (c.mcp) t.tool_tokens += b.mcp_tokens;
+    return t;
+}
+
+std::size_t section_tokens(const PrefillBudget& b, pf::Section s) {
+    return tokens_of_bytes(b.section_bytes[std::to_underlying(s)]);
+}
+
+} // namespace agentty::provider
