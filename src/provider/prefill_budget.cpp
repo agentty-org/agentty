@@ -50,8 +50,10 @@ std::vector<PricedTool> priced_catalog() {
 }
 
 PrefillBudget measure(Io io, const std::vector<PricedTool>& catalog,
-                      std::string_view custom_identity) {
+                      std::string_view custom_identity, bool orchestrating) {
     PrefillBudget b;
+    b.orchestrating = orchestrating;
+    b.smart_mode_bytes = smart_mode_block(smart::Complexity::Standard).size();
     for (pf::Identity id : pf::kIdentities)
         b.identity_bytes[std::to_underlying(id)] = bytes_of(io, id, {}, custom_identity);
     // A custom identity that is not verified falls back to the agentty line.
@@ -103,6 +105,7 @@ PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
         if (c.sections.has(S::OutputFormatting)) t.text_bytes += b.no_tools_bytes;
         if (c.sections.has(S::OutputRules)) t.text_bytes += b.no_tools_compact_bytes;
     }
+    if (sends_smart_mode(c, b.orchestrating)) t.text_bytes += b.smart_mode_bytes;
 
     for (std::size_t i = 0; i < b.tool_tokens.size(); ++i)
         if (c.tools.on[i]) t.tool_tokens += b.tool_tokens[i];

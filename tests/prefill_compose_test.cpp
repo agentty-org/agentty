@@ -125,6 +125,29 @@ TEST_CASE("TUI prompt says when no tool is available") {
     check(!has(pr::default_system_prompt(io(), false), note), "never in the default prompt");
 }
 
+// <smart-mode> is sent only when the row is on, Smart Mode orchestrates and
+// `task` is on the wire; its last sentence follows the turn's complexity.
+TEST_CASE("smart-mode block and when it is sent") {
+    namespace pr = agentty::provider;
+    namespace sm = agentty::smart;
+    auto cfg = pf::default_config();
+    check(pr::sends_smart_mode(cfg, true), "agentty + orchestrating sends it");
+    check(!pr::sends_smart_mode(cfg, false), "not without orchestration");
+    cfg.tools.set_tool("task", false);
+    check(!pr::sends_smart_mode(cfg, true), "not without `task`");
+    cfg = pf::default_config();
+    cfg.sections.set(pf::Section::SmartMode, false);
+    check(!pr::sends_smart_mode(cfg, true), "not with the row off");
+    check(!pr::sends_smart_mode(pf::apply_profile({}, pf::Profile::Build), true),
+          "build has no smart-mode row on");
+
+    const auto trivial = pr::smart_mode_block(sm::Complexity::Trivial);
+    const auto complex = pr::smart_mode_block(sm::Complexity::Complex);
+    check(has(trivial, "<smart-mode>") && has(trivial, "</smart-mode>"), "tagged");
+    check(has(trivial, "This turn is trivial") && has(complex, "This turn is complex"),
+          "the last sentence follows complexity");
+}
+
 TEST_CASE("AGENTTY_PREFILL_PROFILE parsing") {
     namespace pr = agentty::provider;
     check(!pr::parse_prefill_pin(nullptr).pinned && pr::parse_prefill_pin(nullptr).invalid.empty(),

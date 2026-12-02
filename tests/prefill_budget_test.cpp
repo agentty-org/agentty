@@ -63,6 +63,20 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     check(st.text_bytes + st.yours_bytes
               == pv::compose(io(), {small.identity, small.sections, {}, true}).size(),
           "compact formatting without tools matches");
+
+    // smart-mode costs nothing unless Smart Mode orchestrates; then it is the
+    // standard block, and switching `task` off removes it again.
+    const auto full = pf::default_config();
+    const auto idle = pv::tally(b, full).text_bytes;
+    const auto busy = pv::measure(io(), natives(), {}, true);
+    check(busy.smart_mode_bytes
+              == pv::smart_mode_block(agentty::smart::Complexity::Standard).size(),
+          "the standard block is measured");
+    check(pv::tally(busy, full).text_bytes == idle + busy.smart_mode_bytes,
+          "orchestrating adds the block");
+    auto no_task = full;
+    no_task.tools.set_tool("task", false);
+    check(pv::tally(busy, no_task).text_bytes == idle, "no `task`, no block");
 }
 
 TEST_CASE("prefill budget: custom identity is the user's, and counted") {

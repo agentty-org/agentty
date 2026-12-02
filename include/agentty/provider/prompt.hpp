@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "agentty/domain/complexity.hpp"
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/provider/provider.hpp"   // provider::ToolSpec
 #include "agentty/util/io.hpp"
@@ -49,6 +50,14 @@ inline constexpr prefill::SectionSet kLeanSections{
 // order, each only when its section is on. SmartMode is per-turn and added by
 // the turn builder, so compose ignores it.
 [[nodiscard]] std::string compose(Io, const Composition&);
+
+// The per-turn <smart-mode> orchestration block, appended to the system
+// prompt by the turn builder. Its last sentence scales with the turn.
+[[nodiscard]] std::string smart_mode_block(smart::Complexity);
+
+// Whether the block is sent: the row is on, Smart Mode orchestrates, and
+// `task`, the tool it tells the model to delegate with, is on the wire.
+[[nodiscard]] bool sends_smart_mode(const prefill::Config&, bool orchestrating) noexcept;
 
 // compose() with the agentty identity and either the agentty preset's
 // sections (the full prompt) or kLeanSections (lean = true, for subagents,

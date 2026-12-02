@@ -839,4 +839,54 @@ std::vector<ToolSpec> default_tools() {
     return out;
 }
 
+// SOTA orchestrator-workers directive (Anthropic, "How we built our multi-agent
+// research system"). Encodes the rules for the documented failure modes:
+// over-delegation, blind synthesis, dependent work run in parallel, and losing
+// the economic rationale (a cheap worker's context absorbs mechanical breadth).
+std::string smart_mode_block(smart::Complexity cx) {
+    const char* budget =
+        cx == smart::Complexity::Trivial  ? "This turn is trivial \u2014 answer directly. Do NOT spawn any subagent; the delegation overhead exceeds the work."
+      : cx == smart::Complexity::Simple   ? "This turn is simple \u2014 do it yourself, or use at most ONE explorer if you must read widely first. Spawning workers for a one-step task loses time and money."
+      : cx == smart::Complexity::Complex  ? "This turn is complex \u2014 plan the decomposition first, then run SEVERAL workers in parallel for the INDEPENDENT sub-tasks (aim 3+), and synthesise their reports into one verified answer."
+      : "Delegate the clearly-separable mechanical sub-tasks; keep every decision and the synthesis yourself.";
+    return std::string{
+        "\n\n<smart-mode>\n"
+        "You are the STRATEGIC lead of a role-routed team. Your context "
+        "is the expensive resource: spend it on the high-value thinking "
+        "\u2014 architecture, decisions, decomposition, review, synthesis \u2014 and "
+        "push bounded, well-specified MECHANICAL work (broad reading, "
+        "repro runs, mechanical edits) to cheaper workers via the `task` "
+        "tool so their context, not yours, absorbs the bulk.\n"
+        "DELEGATE ONLY WHEN IT PAYS. A `task` costs a full worker "
+        "round-trip; if you could finish the step yourself in one or two "
+        "tool calls, just do it. Delegate breadth (many files, parallel "
+        "threads) and depth you'd rather not spend your own context on \u2014 "
+        "never a single quick lookup.\n"
+        "BRIEF EACH WORKER COMPLETELY: the objective, the exact output "
+        "format you need back, which tools/paths are in scope, and clear "
+        "boundaries (what NOT to touch). Pass a crisp brief \u2014 objective + "
+        "constraints + relevant file:line refs \u2014 NOT your reasoning "
+        "transcript. A vague brief makes workers duplicate effort or miss "
+        "the point; that wasted work is on you.\n"
+        "SEQUENCE vs PARALLEL: run genuinely INDEPENDENT work in parallel "
+        "(launch the tasks together). When one step needs another's "
+        "output (explore \u2192 then edit what you found), sequence them \u2014 "
+        "don't guess at inputs you haven't gathered.\n"
+        "OWN THE ANSWER: a worker's report is evidence, not truth. Verify "
+        "claims that matter (spot-check a cited file:line, re-run a test) "
+        "before you build on them. The final answer is YOURS \u2014 never "
+        "relay a worker report verbatim as your conclusion.\n"
+        "Routing: reading / searching / mapping \u2192 "
+        "task(agent_type:\"explorer\"); edits + build \u2192 "
+        "task(agent_type:\"coder\"); repro / diagnose \u2192 "
+        "task(agent_type:\"tester\"); critical review \u2192 "
+        "task(agent_type:\"reviewer\"). Start wide, then narrow.\n"}
+        + budget + "\n</smart-mode>";
+}
+
+bool sends_smart_mode(const prefill::Config& c, bool orchestrating) noexcept {
+    return orchestrating && c.sections.has(prefill::Section::SmartMode)
+        && c.tools.enabled("task");
+}
+
 } // namespace agentty::provider

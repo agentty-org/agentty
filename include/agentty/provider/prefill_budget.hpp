@@ -44,6 +44,10 @@ struct PrefillBudget {
     // when no tool is.
     std::size_t no_tools_bytes = 0;
     std::size_t no_tools_compact_bytes = 0;
+    // The <smart-mode> block at standard complexity, and whether Smart Mode
+    // orchestrates now; the block is sent only then (sends_smart_mode).
+    std::size_t smart_mode_bytes = 0;
+    bool orchestrating = false;
 
     // Schema tokens per listed native tool, the unlisted natives together,
     // and every MCP / passthrough tool together. Withheld tools cost 0.
@@ -67,7 +71,8 @@ struct PrefillTally {
 
 // `custom_identity` is the verified IDENTITY.md text, or empty.
 [[nodiscard]] PrefillBudget measure(Io, const std::vector<PricedTool>& catalog,
-                                    std::string_view custom_identity = {});
+                                    std::string_view custom_identity = {},
+                                    bool orchestrating = false);
 
 [[nodiscard]] PrefillTally tally(const PrefillBudget&, const prefill::Config&);
 

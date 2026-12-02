@@ -108,7 +108,7 @@ constexpr std::size_t kReviewWidth = 64;
         case pf::Section::ClaudeMd:           return "user, project and local files";
         case pf::Section::LearnedMemory:      return "facts saved with `remember`";
         case pf::Section::Skills:             return "catalog of skill names";
-        case pf::Section::SmartMode:          return "added each turn while Smart Mode orchestrates";
+        case pf::Section::SmartMode:          return "delegation rules, only while Smart Mode orchestrates";
     }
     std::terminate();
 }
@@ -262,12 +262,20 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         }
         for (pf::Section s : g.rows) {
             std::string help;
-            if (s == pf::Section::SmartMode) help = "per turn";
-            else if (b) help = tok(pv::section_tokens(*b, s));
+            if (s == pf::Section::SmartMode) {
+                if (b) help = tok(pv::tokens_of_bytes(b->smart_mode_bytes));
+            } else if (b) {
+                help = tok(pv::section_tokens(*b, s));
+            }
             if (!help.empty()) help += " \xc2\xb7 ";
             help += section_blurb(s);
             f.toggle(section_id(s), std::string{section_label(s)}, cfg.sections.has(s), std::move(help));
             locked();
+            // The block needs orchestration and `task`; without them the row changes nothing.
+            if (s == pf::Section::SmartMode && b && lock.empty() && !b->orchestrating)
+                f.lock("Smart Mode is not orchestrating: nothing is sent");
+            else if (s == pf::Section::SmartMode && lock.empty() && !cfg.tools.enabled("task"))
+                f.lock("`task` is off in Wire tools: nothing is sent");
         }
     }
 
@@ -404,10 +412,10 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
 }
 
 // Measure off the UI thread: file reads, and wire_tools() may connect MCP.
-[[nodiscard]] Cmd measure(pn::Prefill& o) {
+[[nodiscard]] Cmd measure(const Model& m, pn::Prefill& o) {
     return cmd::io_task_isolated(
         [](Io io, const maya::unlocked&, maya::Sink<Msg> out, std::stop_token,
-           std::uint64_t gen) {
+           std::uint64_t gen, bool orchestrating) {
             PrefillMeasured r;
             r.gen = gen;
             const auto id = pv::load_identity(io);
@@ -424,10 +432,11 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
                     }
                 }
             }
-            r.budget = pv::measure(io, pv::priced_catalog(), id ? std::string_view{*id} : std::string_view{});
+            r.budget = pv::measure(io, pv::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
+                                   orchestrating);
             out.send(Msg{std::move(r)});
         },
-        ++o.gen);
+        ++o.gen, m.d.smart.orchestration());
 }
 
 // Apply one settled row to the stored config. Returns false for a row that
@@ -481,7 +490,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
             pn::Prefill o;
             rebuild(m, o);
             (void)form::focus_row(o.form, e.focus);
-            Cmd c = measure(o);
+            Cmd c = measure(m, o);
             m.ui.panel.descend(std::move(o));
             return c;
         },
@@ -510,7 +519,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
             o->identity_view = false;
             o->identity_status = std::move(e.status);
             rebuild(m, *o, kIdentityFile);
-            return measure(*o);   // the identity now counts as yours
+            return measure(m, *o);   // the identity now counts as yours
         },
         [&](PrefillKey& e) -> Cmd {
             auto* o = m.ui.panel.get<pn::Prefill>();
@@ -572,7 +581,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
             rebuild(m, *o, row.id);
             o->form.dirty = false;   // just saved: don't say "unsaved"
             if (identity_changed && m.d.persisted.prefill.identity == pf::Identity::Custom)
-                return Cmd::batch(std::move(out), measure(*o));
+                return Cmd::batch(std::move(out), measure(m, *o));
             return out;
         },
     }, pm);
