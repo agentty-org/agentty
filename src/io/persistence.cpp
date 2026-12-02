@@ -3214,6 +3214,54 @@ store::Settings load_settings(Io io) {
 }
 
 namespace {
+// The "prefill" key. A preset is stored by name, so it picks up sections
+// and tools added in later releases; a custom config is stored as what the
+// user turned off, so additions arrive on there too. Unknown names are
+// ignored; anything unreadable falls back to the default (agentty).
+[[nodiscard]] prefill::Config prefill_from_json(const json& j) {
+    namespace pf = prefill;
+    if (!j.is_object()) return pf::default_config();
+    if (j.contains("profile") && j["profile"].is_string()) {
+        const auto p = pf::parse_profile(j["profile"].get<std::string>());
+        return p ? pf::apply_profile({}, *p) : pf::default_config();
+    }
+    // Everything on, then the stored offs applied.
+    pf::Config c;
+    c.tools = pf::ToolSelection{pf::detail::kAllTools};
+    for (pf::Section s : pf::kSections) c.sections.set(s, true);
+    if (j.contains("identity") && j["identity"].is_string())
+        if (auto id = pf::parse_identity(j["identity"].get<std::string>())) c.identity = *id;
+    if (j.contains("sections_off") && j["sections_off"].is_array())
+        for (const auto& v : j["sections_off"])
+            if (v.is_string())
+                if (auto s = pf::parse_section(v.get<std::string>())) c.sections.set(*s, false);
+    if (j.contains("tools_off") && j["tools_off"].is_array())
+        for (const auto& v : j["tools_off"])
+            if (v.is_string() && pf::tool_index(v.get<std::string>()) < pf::kToolTable.size())
+                c.tools.set_tool(v.get<std::string>(), false);
+    c.tools.other = j.value("other_tools", true);
+    c.mcp = j.value("mcp", true);
+    return c;
+}
+
+// Null when the config is the default, so the key is left out.
+[[nodiscard]] json prefill_to_json(const prefill::Config& c) {
+    namespace pf = prefill;
+    const auto p = pf::detect_profile(c);
+    if (p == pf::Profile::Agentty) return nullptr;
+    if (p != pf::Profile::Custom) return json{{"profile", std::string{pf::to_string(p)}}};
+    json off_s = json::array(), off_t = json::array();
+    for (pf::Section s : pf::kSections)
+        if (!c.sections.has(s)) off_s.push_back(std::string{pf::tag_name(s)});
+    for (std::size_t i = 0; i < pf::kToolTable.size(); ++i)
+        if (!c.tools.on[i]) off_t.push_back(std::string{pf::kToolTable[i].name});
+    return json{{"identity", std::string{pf::to_string(c.identity)}},
+                {"sections_off", std::move(off_s)},
+                {"tools_off", std::move(off_t)},
+                {"other_tools", c.tools.other},
+                {"mcp", c.mcp}};
+}
+
 store::Settings load_settings_from_disk() {
     store::Settings s;
     std::ifstream ifs(settings_path());
@@ -3383,6 +3431,7 @@ store::Settings load_settings_from_disk() {
             s.tool_loading = j["tool_loading"].get<std::string>();
         if (j.contains("tool_profile") && j["tool_profile"].is_string())
             s.tool_profile = j["tool_profile"].get<std::string>();
+        if (j.contains("prefill")) s.prefill = prefill_from_json(j["prefill"]);
 
         // Sandbox policy. Every field falls back to the CURRENT value rather
         // than a literal, so the defaults live in one place (the struct) and a
@@ -3763,10 +3812,10 @@ namespace {
 //
 // tests/settings_merge_test.cpp checks that the writer emits nothing
 // outside this list, so a new setting can't silently become "unknown".
-constexpr std::array<std::string_view, 32> kSettingsKeys{
+constexpr std::array<std::string_view, 33> kSettingsKeys{
     "always_allow_tools", "auto_compact", "auto_title", "commit_attribution",
     "context_overrides", "effort", "entitlements", "favorite_models",
-    "keep_retrying", "learned_effort_sets", "model_id", "paste", "probe_hosts",
+    "keep_retrying", "learned_effort_sets", "model_id", "paste", "prefill", "probe_hosts",
     "profile", "provider", "provider_keys", "provider_models", "questions", "rag",
     "reasoning_echo", "reasoning_effort_overrides", "recent_models",
     "rejected_fields", "sandbox", "session_headers", "show_changes_strip",
@@ -3902,6 +3951,8 @@ json settings_document(const store::Settings& s) {
         j["tool_loading"] = s.tool_loading;
     if (!s.tool_profile.empty() && s.tool_profile != "auto")
         j["tool_profile"] = s.tool_profile;
+    // Prefill: absent while it is the agentty preset (the default).
+    if (auto pj = prefill_to_json(s.prefill); !pj.is_null()) j["prefill"] = std::move(pj);
 
     // Sandbox policy, written only once the user has edited it. Until then
     // the runtime keeps its shipped posture, so upgrading never silently

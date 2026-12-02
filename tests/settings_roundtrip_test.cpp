@@ -495,3 +495,62 @@ TEST_CASE("settings safety: two instances adding different provider keys both ke
     maya::thread_root([&](const maya::unlocked& c) { persistence::save_settings(io, c, c2); });
     CHECK(!persistence::load_settings(io).provider_keys.contains("openai"));
 }
+
+// Prefill: a preset is stored by name; a custom config by what is switched
+// off; the default is not stored at all.
+TEST_CASE("settings round-trip: prefill presets, custom configs and the default") {
+    namespace pf = agentty::prefill;
+    TmpHome home{"prefill"};
+    const auto settings_json = [&] {
+        std::ifstream f(home.dir / "settings.json");
+        return std::string{std::istreambuf_iterator<char>{f}, {}};
+    };
+
+    agentty::store::Settings s;
+    s = save_and_reload(s);
+    CHECK(s.prefill == pf::default_config());
+    CHECK(settings_json().find("\"prefill\"") == std::string::npos);
+
+    for (pf::Profile p : pf::kProfiles) {
+        if (p == pf::Profile::Custom) continue;
+        s.prefill = pf::apply_profile({}, p);
+        const auto back = save_and_reload(s);
+        CHECK(back.prefill == s.prefill);
+        CHECK(pf::detect_profile(back.prefill) == p);
+    }
+
+    // A custom mix: a section, a tool and MCP off, a custom identity.
+    s.prefill = pf::apply_profile({}, pf::Profile::Build);
+    s.prefill.identity = pf::Identity::Custom;
+    s.prefill.sections.set(pf::Section::InHouseLanguages, false);
+    s.prefill.tools.set_tool("git_rebase", false);
+    s.prefill.mcp = false;
+    const auto back = save_and_reload(s);
+    CHECK(back.prefill == s.prefill);
+    CHECK(pf::detect_profile(back.prefill) == pf::Profile::Custom);
+    const auto text = settings_json();
+    CHECK(text.find("\"git_rebase\"") != std::string::npos);
+    CHECK(text.find("\"custom\"") != std::string::npos);
+}
+
+TEST_CASE("settings load: a broken prefill block falls back to the default") {
+    namespace pf = agentty::prefill;
+    TmpHome home{"prefill-bad"};
+    for (const char* bad : {R"({"prefill": "draft"})", R"({"prefill": {"profile": "custom"}})",
+                            R"({"prefill": {"profile": 7}})"}) {
+        std::ofstream(home.dir / "settings.json", std::ios::trunc) << bad;
+        CHECK(persistence::load_settings(::agentty::IoAccess::grant()).prefill
+              == pf::default_config());
+    }
+    // Unknown names in a custom block are ignored, known ones still apply.
+    std::ofstream(home.dir / "settings.json", std::ios::trunc)
+        << R"({"prefill": {"identity": "none", "sections_off": ["bogus", "skills"],
+                           "tools_off": ["no_such_tool", "edit"], "mcp": false}})";
+    const auto c = persistence::load_settings(::agentty::IoAccess::grant()).prefill;
+    CHECK(c.identity == pf::Identity::None);
+    CHECK(!c.sections.has(pf::Section::Skills));
+    CHECK(c.sections.has(pf::Section::Shell));
+    CHECK(!c.tools.enabled("edit"));
+    CHECK(c.tools.enabled("read"));
+    CHECK(!c.mcp);
+}
