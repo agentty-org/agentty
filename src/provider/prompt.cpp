@@ -322,6 +322,8 @@ constexpr std::string_view kCompactIdentity =
 
 } // namespace
 
+// The system prompt the model gets each turn: the identity line, then every
+// section the Composition turns on, always in the same order.
 std::string compose(Io io, const Composition& c) {
 #if MAYA_OS_WINDOWS
     constexpr const char* os_name  = "Windows";
