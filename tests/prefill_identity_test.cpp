@@ -7,10 +7,12 @@
 
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/provider/identity.hpp"
+#include "agentty/scope/scope.hpp"
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -47,6 +49,12 @@ struct ScratchHome {
     }
 };
 
+// The hash the review would show for the file as it is now.
+std::string reviewed() {
+    std::ifstream f(pv::identity_path(), std::ios::binary);
+    return agentty::scope::content_hash(std::string{std::istreambuf_iterator<char>{f}, {}});
+}
+
 bool fails_with(pf::IdentityError e) {
     const auto r = pv::load_identity(io());
     return !r && r.error() == e;
@@ -62,7 +70,7 @@ TEST_CASE("IDENTITY.md: missing, then pending, then approved") {
     home.write("You are a terse reviewer.\n");
     check(fails_with(pf::IdentityError::NotApproved), "new file: NotApproved");
 
-    check(pv::approve_identity(io(), agtest::cap()).has_value(), "approve succeeds");
+    check(pv::approve_identity(io(), agtest::cap(), reviewed()).has_value(), "approve succeeds");
     const auto ok = pv::load_identity(io());
     check(ok.has_value() && *ok == "You are a terse reviewer.", "approved bytes are used, trimmed");
 }
@@ -70,7 +78,7 @@ TEST_CASE("IDENTITY.md: missing, then pending, then approved") {
 TEST_CASE("IDENTITY.md: any edit needs approving again") {
     ScratchHome home;
     home.write("first persona");
-    check(pv::approve_identity(io(), agtest::cap()).has_value(), "approve first");
+    check(pv::approve_identity(io(), agtest::cap(), reviewed()).has_value(), "approve first");
     check(pv::load_identity(io()).has_value(), "first is approved");
 
     // Different size, so the cache key changes even on a coarse mtime clock.
@@ -78,13 +86,23 @@ TEST_CASE("IDENTITY.md: any edit needs approving again") {
     check(fails_with(pf::IdentityError::NotApproved), "edited bytes are pending");
 }
 
+TEST_CASE("IDENTITY.md: an edit after the review is refused") {
+    ScratchHome home;
+    home.write("reviewed persona");
+    const auto sha = reviewed();
+    home.write("swapped persona, after the review");
+    const auto r = pv::approve_identity(io(), agtest::cap(), sha);
+    check(!r && r.error() == pf::IdentityError::Changed, "changed file refused");
+    check(fails_with(pf::IdentityError::NotApproved), "nothing was approved");
+}
+
 TEST_CASE("IDENTITY.md: broken files are never approved") {
     ScratchHome home;
     home.write("  \n\t\n");
-    const auto r = pv::approve_identity(io(), agtest::cap());
+    const auto r = pv::approve_identity(io(), agtest::cap(), reviewed());
     check(!r && r.error() == pf::IdentityError::Empty, "empty file refused");
     home.write(std::string(pf::kIdentityMaxBytes + 1, 'x'));
-    const auto big = pv::approve_identity(io(), agtest::cap());
+    const auto big = pv::approve_identity(io(), agtest::cap(), reviewed());
     check(!big && big.error() == pf::IdentityError::TooLarge, "oversized file refused");
 }
 
@@ -97,7 +115,7 @@ TEST_CASE("IDENTITY.md: a symlink out of the user root is refused") {
     fs::create_symlink(outside, home.dir / std::string{pf::kIdentityFileName}, ec);
     check(!ec, "symlink created");
     check(fails_with(pf::IdentityError::OutsideRoot), "escape refused");
-    const auto r = pv::approve_identity(io(), agtest::cap());
+    const auto r = pv::approve_identity(io(), agtest::cap(), reviewed());
     check(!r && r.error() == pf::IdentityError::OutsideRoot, "escape never approved");
     fs::remove(outside, ec);
 }

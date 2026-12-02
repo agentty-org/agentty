@@ -228,7 +228,8 @@ struct Prefill : WithFrom {
     std::uint64_t gen = 0;
     std::string identity_status;   // "" until measured
     std::string identity_text;
-    bool reviewing_identity = false;   // first Enter shown the text; next approves
+    std::string identity_sha;   // hash of identity_text; approval checks it
+    bool identity_view = false; // the IDENTITY.md review instead of the main rows
     bool oauth_preamble = false;
     bool tools_view = false;   // the Wire tools rows instead of the main ones
 };

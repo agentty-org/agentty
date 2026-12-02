@@ -11,6 +11,7 @@
 #include <expected>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #include <maya/runtime.hpp>   // maya::unlocked
 
@@ -26,8 +27,11 @@ namespace agentty::provider {
 // costs one stat(); an edit or an approval is seen on the next call.
 [[nodiscard]] std::expected<std::string, prefill::IdentityError> load_identity(Io);
 
-// Approves the file's current bytes. Fails with the reason when the file
-// does not pass the other checks, so a broken file is never approved.
-[[nodiscard]] std::expected<void, prefill::IdentityError> approve_identity(Io, const maya::unlocked&);
+// Approves the file's current bytes, only if their content hash is
+// `reviewed_sha`, the hash the user was shown (else Changed). Fails with the
+// reason when the file does not pass the other checks, so a broken file is
+// never approved.
+[[nodiscard]] std::expected<void, prefill::IdentityError>
+approve_identity(Io, const maya::unlocked&, std::string_view reviewed_sha);
 
 } // namespace agentty::provider

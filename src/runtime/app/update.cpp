@@ -206,6 +206,8 @@ Cmd publish_derived(Model& m, Cmd c) {
 
     // A local model on a profile other than `local`: say so once per switch.
     // It sets nothing (D9). An empty model id is a catalog still loading.
+    // Longer than the 3 s default: it names a setting and where to find it.
+    constexpr std::chrono::seconds kLocalNoticeTtl{8};
     Cmd notice_effect = Cmd::none();
     if (!m.d.model_id.value.empty()) {
         std::pair<std::string, std::string> now{provider, m.d.model_id.value};
@@ -216,7 +218,7 @@ Cmd publish_derived(Model& m, Cmd c) {
                 ::agentty::provider::effective_prefill(m.d.persisted.prefill),
                 ::agentty::provider::prefill_pin().pinned.has_value());
             if (!text.empty())
-                notice_effect = detail::set_status_toast(m, text, std::chrono::seconds{8});
+                notice_effect = detail::set_status_toast(m, text, kLocalNoticeTtl);
         }
     }
 

@@ -279,8 +279,9 @@ inline auto visual_parts(const Prefill& p) {
                            visual::exempt,   // budget: projected into form rows
                            visual::exempt,   // gen: bookkeeping, never drawn
                            visual::exempt,   // identity_status: in the rows
-                           visual::exempt,   // identity_text: in form.note
-                           visual::exempt,   // reviewing_identity: in form.note
+                           visual::exempt,   // identity_text: in the review rows
+                           visual::exempt,   // identity_sha: bookkeeping, never drawn
+                           visual::exempt,   // identity_view: decides which rows are built
                            visual::exempt,   // oauth_preamble: in the rows
                            visual::exempt);  // tools_view: decides which rows are built
 }

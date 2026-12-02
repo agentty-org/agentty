@@ -22,6 +22,19 @@ TEST_CASE("every native tool has a prefill group") {
     check(missing.empty(), "add to prefill::kToolTable: " + missing);
 }
 
+// The reverse: a table entry for a removed or renamed tool would be counted
+// in "n / 46 on" and get a pane row that switches nothing.
+TEST_CASE("every prefill tool-table entry is a native tool") {
+    std::string stale;
+    for (const auto& e : pf::kToolTable) {
+        bool found = false;
+        for (const auto& t : tools::native_registry())
+            if (t.origin == tools::ToolOrigin::Native && t.name.value == e.name) found = true;
+        if (!found) stale += std::string{e.name} + " ";
+    }
+    check(stale.empty(), "remove from prefill::kToolTable: " + stale);
+}
+
 // `draft` is built around the lean tool set; the two lists must not drift.
 TEST_CASE("the core group is exactly the lean core") {
     for (auto n : tools::plan::kLeanCore)

@@ -1,14 +1,15 @@
 #pragma once
 // agentty::prefill - what an interactive TUI turn sends in front of the user's
 // prompt: the identity line, each policy section, the context blocks, and which
-// native tool groups are advertised. See blueprint.md.
+// native tool groups are advertised.
 //
 // A profile is a named preset over these dials, the same shape as the sandbox
 // posture (sandbox_config.hpp): apply_profile WRITES every dial, and
 // detect_profile DERIVES the profile by comparing against the presets. Custom
 // is never stored, so the label cannot disagree with the dials.
 //
-// Pure: no IO, no globals, no allocation outside ToolSelection's override list.
+// Pure: no IO and no globals. Everything is constexpr; the string-returning
+// helpers (escape_closing_tags, verify_identity) allocate.
 
 #include <array>
 #include <cstddef>
@@ -305,7 +306,7 @@ inline constexpr ToolGroupSet kAllTools =
 
 // Picking a profile overwrites every dial; picking Custom changes nothing.
 [[nodiscard]] constexpr Config apply_profile(const Config& c, Profile p) {
-    if (auto preset = detail::preset(p)) return *std::move(preset);
+    if (const auto preset = detail::preset(p)) return *preset;
     return c;
 }
 
@@ -413,6 +414,36 @@ namespace detail {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
         || c == '-' || c == '_';
 }
+// Strict UTF-8: no overlongs, no surrogates, nothing past U+10FFFF.
+[[nodiscard]] constexpr bool valid_utf8(std::string_view s) noexcept {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        std::size_t len = 0;
+        unsigned lo = 0x80, hi = 0xBF;
+        if (c < 0x80)                    len = 1;
+        else if (c >= 0xC2 && c <= 0xDF) len = 2;
+        else if (c == 0xE0)              { len = 3; lo = 0xA0; }
+        else if (c >= 0xE1 && c <= 0xEC) len = 3;
+        else if (c == 0xED)              { len = 3; hi = 0x9F; }
+        else if (c >= 0xEE && c <= 0xEF) len = 3;
+        else if (c == 0xF0)              { len = 4; lo = 0x90; }
+        else if (c >= 0xF1 && c <= 0xF3) len = 4;
+        else if (c == 0xF4)              { len = 4; hi = 0x8F; }
+        else return false;
+        if (i + len > s.size()) return false;
+        for (std::size_t k = 1; k < len; ++k) {
+            const auto b = static_cast<unsigned char>(s[i + k]);
+            const unsigned min = k == 1 ? lo : 0x80, max = k == 1 ? hi : 0xBF;
+            if (b < min || b > max) return false;
+        }
+        i += len;
+    }
+    return true;
+}
+[[nodiscard]] constexpr bool is_space(char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
 } // namespace detail
 
 // True when `name` is a tag agentty itself emits, in any letter case.
@@ -460,6 +491,7 @@ enum class IdentityError : std::uint8_t {
     NotUtf8,
     Empty,         // nothing but whitespace
     NotApproved,   // these exact bytes were never approved
+    Changed,       // approval only: the file changed after it was reviewed
 };
 
 inline constexpr std::size_t kIdentityMaxBytes = 64u * 1024u;
@@ -474,42 +506,11 @@ inline constexpr std::string_view kIdentityFileName = "IDENTITY.md";
         case IdentityError::NotUtf8:     return "not valid UTF-8";
         case IdentityError::Empty:       return "empty";
         case IdentityError::NotApproved: return "not approved";
+        case IdentityError::Changed:     return "changed since review";
     }
     std::terminate();
 }
 
-namespace detail {
-// Strict UTF-8: no overlongs, no surrogates, nothing past U+10FFFF.
-[[nodiscard]] constexpr bool valid_utf8(std::string_view s) noexcept {
-    std::size_t i = 0;
-    while (i < s.size()) {
-        const auto c = static_cast<unsigned char>(s[i]);
-        std::size_t len = 0;
-        unsigned lo = 0x80, hi = 0xBF;
-        if (c < 0x80)                    len = 1;
-        else if (c >= 0xC2 && c <= 0xDF) len = 2;
-        else if (c == 0xE0)              { len = 3; lo = 0xA0; }
-        else if (c >= 0xE1 && c <= 0xEC) len = 3;
-        else if (c == 0xED)              { len = 3; hi = 0x9F; }
-        else if (c >= 0xEE && c <= 0xEF) len = 3;
-        else if (c == 0xF0)              { len = 4; lo = 0x90; }
-        else if (c >= 0xF1 && c <= 0xF3) len = 4;
-        else if (c == 0xF4)              { len = 4; hi = 0x8F; }
-        else return false;
-        if (i + len > s.size()) return false;
-        for (std::size_t k = 1; k < len; ++k) {
-            const auto b = static_cast<unsigned char>(s[i + k]);
-            const unsigned min = k == 1 ? lo : 0x80, max = k == 1 ? hi : 0xBF;
-            if (b < min || b > max) return false;
-        }
-        i += len;
-    }
-    return true;
-}
-[[nodiscard]] constexpr bool is_space(char c) noexcept {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
-}
-} // namespace detail
 
 // The checks that need only the bytes. `approved` is whether the store holds
 // their content hash. On success: the text to send, trailing whitespace

@@ -89,9 +89,11 @@ std::expected<std::string, IdentityError> load_identity(Io) {
     return key.result;
 }
 
-std::expected<void, IdentityError> approve_identity(Io io, const maya::unlocked& cap) {
+std::expected<void, IdentityError> approve_identity(Io io, const maya::unlocked& cap,
+                                                   std::string_view reviewed_sha) {
     const auto bytes = read_identity(identity_path());
     if (!bytes) return std::unexpected(bytes.error());
+    if (scope::content_hash(*bytes) != reviewed_sha) return std::unexpected(IdentityError::Changed);
     const auto checked = prefill::verify_identity(*bytes, /*approved=*/true);
     if (!checked) return std::unexpected(checked.error());
 

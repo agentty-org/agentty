@@ -926,7 +926,7 @@ struct ClosePasteSettings {};
 struct PasteSettingsKey { form::keys::Action action; };
 struct PasteSettingsPaste { std::string text; };   // into a focused text row
 
-// ── Prefill (Settings → Prefill) ────────────────────────────────────
+// ── Prefill (Settings -> Prefill) ────────────────────────────────────
 // What the TUI turn sends before the prompt. The token budget is measured on
 // a worker (it reads files and may connect MCP) and arrives as
 // PrefillMeasured; `gen` drops a stale answer.
@@ -939,6 +939,7 @@ struct PrefillMeasured {
     provider::PrefillBudget budget;
     std::string identity_status;   // "verified", or why not
     std::string identity_text;     // the file's text, for review before approval
+    std::string identity_sha;      // content hash of identity_text
     bool oauth_preamble = false;   // Claude OAuth sends a fixed preamble
 };
 struct PrefillIdentityApproved { std::string status; };

@@ -48,17 +48,9 @@ inline constexpr prefill::SectionSet kLeanSections{
 // the turn builder, so compose ignores it.
 [[nodiscard]] std::string compose(Io, const Composition&);
 
-// The shared base system prompt with live env info (OS/shell stanza, CLAUDE.md
-// tiers, learned-memory blocks, skills catalog).
-//
-// `lean` builds a trimmed variant for SUBAGENTS: it keeps the operational
-// discipline (file-editing, shell, context-economy, big-codebases,
-// in-house-languages, environment) but OMITS the memory-tools protocol and the
-// on-demand skills catalog — a subagent never calls remember/forget/wipe (not
-// in its allowlist) and doesn't persist facts, so that large block is pure
-// billed dead-weight on its prefix. Default (false) is the full parent prompt.
-// Equivalent to compose() with the agentty preset's text (lean = false) or
-// kLeanSections (lean = true), both with the agentty identity.
+// compose() with the agentty identity and either the agentty preset's
+// sections (the full prompt) or kLeanSections (lean = true, for subagents,
+// which never call the memory tools and do not drive skills).
 [[nodiscard]] std::string default_system_prompt(Io, bool lean = false);
 
 // Per-provider prompt OVERLAY — a small delta appended to the shared base so a

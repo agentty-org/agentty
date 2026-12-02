@@ -31,6 +31,7 @@
 #include "agentty/runtime/view/helpers.hpp"   // context_window_label
 #include "agentty/runtime/app/deps.hpp"     // auth_snapshot
 #include "agentty/util/capped_read.hpp"
+#include "agentty/scope/scope.hpp"         // content_hash
 
 namespace pn = agentty::ui::panel;
 namespace pf = agentty::prefill;
@@ -52,6 +53,11 @@ constexpr std::string_view kPreambleRow  = "prefill.preamble";
 constexpr std::string_view kGroupPre     = "prefill.group.";
 constexpr std::string_view kToolPre      = "prefill.tool.";
 constexpr std::string_view kOtherRow     = "prefill.tool_other";
+constexpr std::string_view kApproveRow   = "prefill.identity_approve";
+constexpr std::string_view kLinePre      = "prefill.identity_line.";
+// Review lines are wrapped here, in code points: the panel would otherwise
+// cut a long line at its edge and hide the rest of it.
+constexpr std::size_t kReviewWidth = 64;
 
 // One line per row, so the help column can carry the cost after it.
 [[nodiscard]] std::string_view section_label(pf::Section s) noexcept {
@@ -155,9 +161,12 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     if (b) {
         const auto t = pv::tally(*b, cfg);
         std::string sub = tok(t.total_tokens());
-        if (window > 0)
-            sub += " \xc2\xb7 " + std::to_string(t.total_tokens() * 100 / static_cast<std::size_t>(window))
+        if (window > 0) {
+            const auto pct = t.total_tokens() * 100 / static_cast<std::size_t>(window);
+            sub += " \xc2\xb7 " + (pct == 0 && t.total_tokens() > 0 ? std::string{"<1"}
+                                                                    : std::to_string(pct))
                  + "% of " + ui::context_window_label(window);
+        }
         sub += "   text " + ktok(t.text_tokens()) + " \xc2\xb7 yours " + ktok(t.yours_tokens())
              + " \xc2\xb7 tools " + ktok(t.tool_tokens);
         f.subtitle(std::move(sub));
@@ -231,6 +240,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     std::string tools_help = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size()) + " on";
     if (b) tools_help += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
     f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "Enter: choose");
+    locked();
     f.toggle(std::string{kMcpRow}, "MCP tools", cfg.mcp,
              (b ? tok(b->mcp_tokens) + " at most \xc2\xb7 " : std::string{})
                  + "which ones: Settings \xe2\x86\x92 Plugins");
@@ -243,9 +253,6 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         f.lock("not a setting: the endpoint requires it");
     }
 
-    if (pane && pane->reviewing_identity)
-        f.note("IDENTITY.md \xe2\x80\x94 " + pane->identity_text
-               + "   \xc2\xb7 Enter again: approve these exact bytes \xc2\xb7 Esc: cancel");
     return f.build();
 }
 
@@ -260,7 +267,7 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
     std::string sub = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size())
                     + " built-in tools on";
     if (b) sub += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
-    sub += " \xc2\xb7 Esc: back";
+    sub += " \xc2\xb7 off = not advertised; tool_search can still load it \xc2\xb7 Esc: back";
     f.subtitle(std::move(sub));
     const std::string lock = pin.pinned
         ? "pinned by AGENTTY_PREFILL_PROFILE=" + std::string{pf::to_string(*pin.pinned)}
@@ -297,6 +304,57 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
     return f.build();
 }
 
+namespace {
+
+// Split `text` into display lines no wider than kReviewWidth code points.
+// Control characters become U+FFFD so the file cannot drive the terminal;
+// a tab becomes four spaces. Empty lines stay, as an empty row.
+[[nodiscard]] std::vector<std::string> review_lines(std::string_view text) {
+    std::vector<std::string> out;
+    std::string cur;
+    std::size_t width = 0;
+    const auto flush = [&] { out.push_back(std::move(cur)); cur.clear(); width = 0; };
+    for (std::size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c == '\n') { flush(); ++i; continue; }
+        if (c == '\r') { ++i; continue; }
+        std::size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (i + len > text.size()) len = text.size() - i;
+        std::string glyph = c == '\t' ? std::string(4, ' ')
+                          : (c < 0x20 || c == 0x7F) ? std::string{"\xef\xbf\xbd"}
+                          : std::string{text.substr(i, len)};
+        const std::size_t w = c == '\t' ? 4 : 1;
+        if (width + w > kReviewWidth) flush();
+        cur += glyph;
+        width += w;
+        i += len;
+    }
+    if (!cur.empty() || out.empty()) flush();
+    return out;
+}
+
+} // namespace
+
+// The IDENTITY.md review: every line of the file, then the approval. What is
+// shown and what is approved are the same bytes: approval passes the hash of
+// this text, and a file changed since is refused.
+form::Form prefill_identity_form(const pn::Prefill& pane) {
+    form::Builder f{" Prefill \xc2\xb7 IDENTITY.md "};
+    const auto lines = review_lines(pane.identity_text);
+    f.subtitle(std::to_string(pane.identity_text.size()) + " bytes \xc2\xb7 "
+               + std::to_string(lines.size()) + " lines \xc2\xb7 sha256 "
+               + pane.identity_sha.substr(0, 12) + " \xc2\xb7 Esc: back without approving");
+    f.header("File");
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        f.action(std::string{kLinePre} + std::to_string(i), lines[i], {}, {});
+        f.lock({});
+    }
+    f.header("Approve");
+    f.action(std::string{kApproveRow}, "Approve these exact bytes",
+             "any later edit needs approving again", "Enter: approve");
+    return f.build();
+}
+
 form::Form prefill_form_for_search(const Model& m) {
     return prefill_form(pv::effective_prefill(m.d.persisted.prefill), nullptr, 0, pv::prefill_pin());
 }
@@ -309,10 +367,10 @@ namespace {
 
 void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
     const auto cfg = pv::effective_prefill(m.d.persisted.prefill);
-    form::rebuild(o.form, o.tools_view ? prefill_tools_form(cfg, &o, pv::prefill_pin())
-                                       : prefill_form(cfg, &o, window_of(m), pv::prefill_pin()),
+    form::rebuild(o.form, o.identity_view ? prefill_identity_form(o)
+                        : o.tools_view    ? prefill_tools_form(cfg, &o, pv::prefill_pin())
+                                          : prefill_form(cfg, &o, window_of(m), pv::prefill_pin()),
                   prefer);
-    o.form.note_replaces_grammar = o.reviewing_identity;
 }
 
 // Measure off the UI thread: file reads, and wire_tools() may connect MCP.
@@ -333,7 +391,10 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
                 // The text to review before approving, when only approval is missing.
                 if (id.error() == pf::IdentityError::NotApproved) {
                     const auto raw = util::capped_read(pv::identity_path(), pf::kIdentityMaxBytes);
-                    if (const auto* c = std::get_if<util::Content>(&raw)) r.identity_text = c->text;
+                    if (const auto* c = std::get_if<util::Content>(&raw)) {
+                        r.identity_text = c->text;
+                        r.identity_sha = scope::content_hash(c->text);
+                    }
                 }
             }
             r.budget = pv::measure(io, pv::priced_catalog(), id ? std::string_view{*id} : std::string_view{});
@@ -407,6 +468,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
             o->budget = std::move(e.budget);
             o->identity_status = std::move(e.identity_status);
             o->identity_text = std::move(e.identity_text);
+            o->identity_sha = std::move(e.identity_sha);
             o->oauth_preamble = e.oauth_preamble;
             if (!o->form.editing()) rebuild(m, *o);
             return Cmd::none();
@@ -414,28 +476,22 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
         [&](PrefillIdentityApproved& e) -> Cmd {
             auto* o = m.ui.panel.get<pn::Prefill>();
             if (!o) return Cmd::none();
-            o->reviewing_identity = false;
+            o->identity_view = false;
             o->identity_status = std::move(e.status);
-            rebuild(m, *o);
+            rebuild(m, *o, kIdentityFile);
             return measure(m, *o);   // the identity now counts as yours
         },
         [&](PrefillKey& e) -> Cmd {
             auto* o = m.ui.panel.get<pn::Prefill>();
             if (!o) return Cmd::none();
 
-            // Esc while reviewing IDENTITY.md cancels the review, not the pane.
-            if (o->reviewing_identity && e.action.intent == form::keys::Intent::Close) {
-                o->reviewing_identity = false;
-                rebuild(m, *o);
-                return Cmd::none();
-            }
-
             const auto applied = form::keys::apply(o->form, e.action);
             if (applied.close) {
-                // Esc in the tools view goes back to the main rows.
-                if (o->tools_view) {
-                    o->tools_view = false;
-                    rebuild(m, *o, kToolsRow);
+                // Esc in a sub-view goes back to the main rows.
+                if (o->tools_view || o->identity_view) {
+                    const auto back = o->tools_view ? kToolsRow : kIdentityFile;
+                    o->tools_view = o->identity_view = false;
+                    rebuild(m, *o, back);
                     return Cmd::none();
                 }
                 return prefill_update(m, msg::PrefillMsg{ClosePrefill{}});
@@ -448,22 +504,25 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
                     rebuild(m, *o);
                     return Cmd::none();
                 }
-                if (!f || f->id != kIdentityFile) return Cmd::none();
-                if (o->identity_status != "not approved") return Cmd::none();
-                if (!o->reviewing_identity) {   // step one: show the text
-                    o->reviewing_identity = true;
-                    rebuild(m, *o, kIdentityFile);
+                // Step one: open the review of the whole file.
+                if (f && f->id == kIdentityFile) {
+                    if (o->identity_status != "not approved" || o->identity_sha.empty())
+                        return Cmd::none();
+                    o->identity_view = true;
+                    rebuild(m, *o, kApproveRow);
                     return Cmd::none();
                 }
-                // Step two: approve the bytes on disk. approve_identity re-reads
-                // them, so an edit between the steps is refused as unverified.
-                o->reviewing_identity = false;
+                // Step two: approve exactly the bytes shown. A file edited since
+                // has another hash and is refused as changed.
+                if (!f || f->id != kApproveRow) return Cmd::none();
                 return cmd::io_task_isolated(
-                    [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token) {
-                        const auto r = pv::approve_identity(io, cap);
+                    [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token,
+                       std::string sha) {
+                        const auto r = pv::approve_identity(io, cap, sha);
                         out.send(Msg{PrefillIdentityApproved{
                             r ? std::string{"verified"} : std::string{pf::to_string(r.error())}}});
-                    });
+                    },
+                    o->identity_sha);
             }
 
             // Mid-edit keystrokes must leave the form alone (see web_search.cpp).

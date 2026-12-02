@@ -16,9 +16,9 @@ namespace agentty::provider {
 
 struct Selection;
 
-// Build the product-level system prompt for a selected backend. Hosted capable
-// models share the full agent prompt; constrained local endpoints receive the
-// compact local profile. External ACP agents own their own prompt/session.
+// The system prompt for every entry point except the TUI turn (ACP, run,
+// subagents): hosted models get the full prompt, self-hosted endpoints the
+// `local` profile. External ACP agents own their own prompt.
 [[nodiscard]] std::string system_prompt_for(Io, const Selection& selection);
 
 // The interactive TUI turn: the user's prefill config decides the text on
