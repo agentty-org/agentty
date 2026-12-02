@@ -180,3 +180,37 @@ TEST_CASE("prefill pane: Esc closes it, and close_msg names it") {
     m = send(std::move(m), Msg{ClosePrefill{}});
     CHECK(m.ui.panel.get<pn::Prefill>() == nullptr);
 }
+
+TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    focus_row(m, "prefill.tools");
+    m = send(std::move(m), key(form::keys::Intent::Activate));
+    REQUIRE(pane_of(m).tools_view);
+    for (const auto& e : pf::kToolTable)
+        CHECK(pane_of(m).form.find("prefill.tool." + std::string{e.name}) != nullptr);
+    CHECK(pane_of(m).form.find("prefill.profile") == nullptr);
+
+    // One tool off: saved, and the config is now custom.
+    focus_row(m, "prefill.tool.git_rebase");
+    auto [m2, c] = app::update(std::move(m), key(form::keys::Intent::Activate));
+    CHECK(!m2.d.persisted.prefill.tools.enabled("git_rebase"));
+    CHECK(pf::detect_profile(m2.d.persisted.prefill) == pf::Profile::Custom);
+    CHECK(fx::count<agentty::SaveSettings>(c) == 1);
+    // The group row reads off now that one of its tools is.
+    const auto* grp = pane_of(m2).form.find("prefill.group.git");
+    REQUIRE(grp != nullptr);
+    CHECK(!std::get<form::field::Toggle>(grp->value).on);
+
+    // Switching the group on restores every git tool: agentty again.
+    focus_row(m2, "prefill.group.git");
+    auto m3 = send(std::move(m2), key(form::keys::Intent::Activate));
+    CHECK(pf::detect_profile(m3.d.persisted.prefill) == pf::Profile::Agentty);
+
+    // Esc returns to the main rows, on the Wire tools row; a second Esc closes.
+    m3 = send(std::move(m3), key(form::keys::Intent::Close));
+    REQUIRE(m3.ui.panel.get<pn::Prefill>() != nullptr);
+    CHECK(!pane_of(m3).tools_view);
+    CHECK(pane_of(m3).form.focused()->id == "prefill.tools");
+    m3 = send(std::move(m3), key(form::keys::Intent::Close));
+    CHECK(m3.ui.panel.get<pn::Prefill>() == nullptr);
+}

@@ -49,6 +49,9 @@ constexpr std::string_view kSectionPre   = "prefill.section.";
 constexpr std::string_view kToolsRow     = "prefill.tools";
 constexpr std::string_view kMcpRow       = "prefill.mcp";
 constexpr std::string_view kPreambleRow  = "prefill.preamble";
+constexpr std::string_view kGroupPre     = "prefill.group.";
+constexpr std::string_view kToolPre      = "prefill.tool.";
+constexpr std::string_view kOtherRow     = "prefill.tool_other";
 
 // One line per row, so the help column can carry the cost after it.
 [[nodiscard]] std::string_view section_label(pf::Section s) noexcept {
@@ -227,7 +230,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     for (bool v : cfg.tools.on) on += v ? 1u : 0u;
     std::string tools_help = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size()) + " on";
     if (b) tools_help += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
-    f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "per-tool choice: next release");
+    f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "Enter: choose");
     f.toggle(std::string{kMcpRow}, "MCP tools", cfg.mcp,
              (b ? tok(b->mcp_tokens) + " at most \xc2\xb7 " : std::string{})
                  + "which ones: Settings \xe2\x86\x92 Plugins");
@@ -246,6 +249,54 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     return f.build();
 }
 
+// The Wire tools view: a switch per group, then one per tool under it. A
+// group reads on only when every tool in it is on; switching it sets them all.
+form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
+                              const pv::PrefillPin& pin) {
+    const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
+    form::Builder f{" Prefill \xc2\xb7 Wire tools "};
+    std::size_t on = 0;
+    for (bool v : cfg.tools.on) on += v ? 1u : 0u;
+    std::string sub = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size())
+                    + " built-in tools on";
+    if (b) sub += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    sub += " \xc2\xb7 Esc: back";
+    f.subtitle(std::move(sub));
+    const std::string lock = pin.pinned
+        ? "pinned by AGENTTY_PREFILL_PROFILE=" + std::string{pf::to_string(*pin.pinned)}
+        : std::string{};
+    const auto locked = [&] { if (!lock.empty()) f.lock(lock); };
+
+    for (pf::ToolGroup g : pf::kToolGroups) {
+        const auto c = cfg.tools.count(g);
+        f.header(std::string{pf::to_string(g)});
+        if (g == pf::ToolGroup::Other) {
+            f.toggle(std::string{kOtherRow}, "unlisted tools", cfg.tools.other,
+                     (b ? tok(b->other_tool_tokens) + " \xc2\xb7 " : std::string{})
+                         + "built-in tools added after this table; none today");
+            locked();
+            continue;
+        }
+        std::size_t cost = 0;
+        if (b)
+            for (std::size_t i = 0; i < pf::kToolTable.size(); ++i)
+                if (pf::kToolTable[i].group == g) cost += b->tool_tokens[i];
+        f.toggle(std::string{kGroupPre} + std::string{pf::to_string(g)},
+                 "all " + std::string{pf::to_string(g)}, c.on == c.of,
+                 std::to_string(c.on) + " / " + std::to_string(c.of) + " on"
+                     + (b ? " \xc2\xb7 " + tok(cost) : std::string{}));
+        locked();
+        for (std::size_t i = 0; i < pf::kToolTable.size(); ++i) {
+            const auto& e = pf::kToolTable[i];
+            if (e.group != g) continue;
+            f.toggle(std::string{kToolPre} + std::string{e.name}, std::string{e.name},
+                     cfg.tools.on[i], b ? tok(b->tool_tokens[i]) : std::string{});
+            locked();
+        }
+    }
+    return f.build();
+}
+
 form::Form prefill_form_for_search(const Model& m) {
     return prefill_form(pv::effective_prefill(m.d.persisted.prefill), nullptr, 0, pv::prefill_pin());
 }
@@ -257,8 +308,9 @@ namespace {
 }
 
 void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
-    form::rebuild(o.form, prefill_form(pv::effective_prefill(m.d.persisted.prefill), &o,
-                                       window_of(m), pv::prefill_pin()),
+    const auto cfg = pv::effective_prefill(m.d.persisted.prefill);
+    form::rebuild(o.form, o.tools_view ? prefill_tools_form(cfg, &o, pv::prefill_pin())
+                                       : prefill_form(cfg, &o, window_of(m), pv::prefill_pin()),
                   prefer);
     o.form.note_replaces_grammar = o.reviewing_identity;
 }
@@ -306,6 +358,19 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
     if (f.id == kMcpRow) {
         if (const auto* t = std::get_if<form::field::Toggle>(&f.value)) { cfg.mcp = t->on; return true; }
         return false;
+    }
+    if (const auto* t = std::get_if<form::field::Toggle>(&f.value)) {
+        const std::string_view id{f.id};
+        if (id == kOtherRow) { cfg.tools.other = t->on; return true; }
+        if (id.starts_with(kGroupPre))
+            if (auto g = pf::parse_tool_group(id.substr(kGroupPre.size()))) {
+                cfg.tools.set_group(*g, t->on);
+                return true;
+            }
+        if (id.starts_with(kToolPre)) {
+            const auto name = id.substr(kToolPre.size());
+            if (pf::tool_index(name) < pf::kToolTable.size()) { cfg.tools.set_tool(name, t->on); return true; }
+        }
     }
     if (std::string_view{f.id}.starts_with(kSectionPre)) {
         const auto s = pf::parse_section(std::string_view{f.id}.substr(kSectionPre.size()));
@@ -366,10 +431,23 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
             }
 
             const auto applied = form::keys::apply(o->form, e.action);
-            if (applied.close) return prefill_update(m, msg::PrefillMsg{ClosePrefill{}});
+            if (applied.close) {
+                // Esc in the tools view goes back to the main rows.
+                if (o->tools_view) {
+                    o->tools_view = false;
+                    rebuild(m, *o, kToolsRow);
+                    return Cmd::none();
+                }
+                return prefill_update(m, msg::PrefillMsg{ClosePrefill{}});
+            }
 
             if (applied.fired) {
                 const auto* f = o->form.focused();
+                if (f && f->id == kToolsRow) {
+                    o->tools_view = true;
+                    rebuild(m, *o);
+                    return Cmd::none();
+                }
                 if (!f || f->id != kIdentityFile) return Cmd::none();
                 if (o->identity_status != "not approved") return Cmd::none();
                 if (!o->reviewing_identity) {   // step one: show the text

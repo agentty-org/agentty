@@ -230,6 +230,7 @@ struct Prefill : WithFrom {
     std::string identity_text;
     bool reviewing_identity = false;   // first Enter shown the text; next approves
     bool oauth_preamble = false;
+    bool tools_view = false;   // the Wire tools rows instead of the main ones
 };
 struct Palette  : agentty::palette::Open, WithFrom {};
 struct Mention         : agentty::mention::Open, WithFrom {};
