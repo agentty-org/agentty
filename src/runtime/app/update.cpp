@@ -12,6 +12,7 @@
 #include <maya/core/overload.hpp>
 
 #include "agentty/runtime/app/update/internal.hpp"
+#include "agentty/provider/prompt_policy.hpp"   // local_prefill_notice
 
 namespace agentty::app {
 
@@ -203,15 +204,33 @@ Cmd publish_derived(Model& m, Cmd c) {
         questions_effect = Cmd(PublishQuestions{m.d.persisted.questions});
     }
 
+    // A local model on a profile other than `local`: say so once per switch.
+    // It sets nothing (D9). An empty model id is a catalog still loading.
+    Cmd notice_effect = Cmd::none();
+    if (!m.d.model_id.value.empty()) {
+        std::pair<std::string, std::string> now{provider, m.d.model_id.value};
+        if (m.prefill_notice_for != now) {
+            m.prefill_notice_for = std::move(now);
+            const auto text = ::agentty::provider::local_prefill_notice(
+                m.d.selection, m.d.model_id.value,
+                ::agentty::provider::effective_prefill(m.d.persisted.prefill),
+                ::agentty::provider::prefill_pin().pinned.has_value());
+            if (!text.empty())
+                notice_effect = detail::set_status_toast(m, text, std::chrono::seconds{8});
+        }
+    }
+
     // Nothing moved — the common case, every keystroke — costs no batch.
     if (sel_effect.is_none() && sub_effect.is_none() && web_search_effect.is_none()
-        && paste_effect.is_none() && loading_effect.is_none() && questions_effect.is_none())
+        && paste_effect.is_none() && loading_effect.is_none() && questions_effect.is_none()
+        && notice_effect.is_none())
         return c;
     // The selection is published before the subagent view, so a worker that
     // reads both sees them describe the same provider.
     return Cmd::batch(std::move(c), std::move(sel_effect), std::move(sub_effect),
                       std::move(web_search_effect), std::move(paste_effect),
-                      std::move(loading_effect), std::move(questions_effect));
+                      std::move(loading_effect), std::move(questions_effect),
+                      std::move(notice_effect));
 }
 
 namespace {

@@ -7,6 +7,7 @@
 
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/provider/prefill_budget.hpp"
+#include "agentty/provider/selection.hpp"
 #include "agentty/runtime/app/update.hpp"
 #include "agentty/runtime/app/update/internal.hpp"
 #include "agentty/runtime/model.hpp"
@@ -213,4 +214,24 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     CHECK(pane_of(m3).form.focused()->id == "prefill.tools");
     m3 = send(std::move(m3), key(form::keys::Intent::Close));
     CHECK(m3.ui.panel.get<pn::Prefill>() == nullptr);
+}
+
+TEST_CASE("prefill: the local notice is shown once per model, never per turn") {
+    Model m;
+    m.d.selection = provider::parse_selection("ollama");
+    m.d.model_id = ModelId{"gemma3:4b"};
+    m = send(std::move(m), Msg{OpenPrefill{}});   // any fold runs the check
+    CHECK(m.s.status.find("gemma3:4b") != std::string::npos);
+    m.s.status.clear();
+    m = send(std::move(m), Msg{ClosePrefill{}});
+    CHECK(m.s.status.empty());                    // same model: not again
+    m.d.model_id = ModelId{"qwen3:8b"};
+    m = send(std::move(m), Msg{OpenPrefill{}});
+    CHECK(m.s.status.find("qwen3:8b") != std::string::npos);
+    // On the local profile there is nothing to say.
+    m.s.status.clear();
+    m.d.persisted.prefill = pf::apply_profile({}, pf::Profile::Local);
+    m.d.model_id = ModelId{"llama3.2:3b"};
+    m = send(std::move(m), Msg{ClosePrefill{}});
+    CHECK(m.s.status.empty());
 }

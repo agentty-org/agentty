@@ -112,3 +112,28 @@ TEST_CASE("AGENTTY_PREFILL_PROFILE parsing") {
     const auto typo = pr::parse_prefill_pin("Draft");
     check(!typo.pinned && typo.invalid == "Draft", "names are case-sensitive");
 }
+
+// D15: Ollama cloud models go through the local daemon but are not local.
+// D9: the notice only speaks, and only when the profile is not `local`.
+TEST_CASE("local prefill notice") {
+    namespace pr = agentty::provider;
+    const auto ollama = pr::parse_selection("ollama");
+    const auto anthropic = pr::parse_selection("anthropic");
+    check(pr::is_local_model(ollama, "gemma3:4b"), "an Ollama model is local");
+    check(!pr::is_local_model(ollama, "gpt-oss:120b-cloud"), "-cloud is not local");
+    check(!pr::is_local_model(ollama, "qwen3-coder:480b:cloud"), ":cloud is not local");
+    check(!pr::is_local_model(anthropic, "claude-sonnet-4-5"), "hosted is not local");
+
+    const auto agentty_cfg = pf::default_config();
+    const auto local_cfg = pf::apply_profile({}, pf::Profile::Local);
+    const auto n = pr::local_prefill_notice(ollama, "gemma3:4b", agentty_cfg, false);
+    check(n.find("gemma3:4b") != std::string::npos && n.find("Settings") != std::string::npos,
+          "names the model and where to change it");
+    check(pr::local_prefill_notice(ollama, "gemma3:4b", agentty_cfg, true).find("AGENTTY_PREFILL_PROFILE")
+              != std::string::npos, "under a pin, names the pin");
+    check(pr::local_prefill_notice(ollama, "gemma3:4b", local_cfg, false).empty(), "silent on local");
+    check(pr::local_prefill_notice(ollama, "gpt-oss:120b-cloud", agentty_cfg, false).empty(),
+          "silent on a cloud model");
+    check(pr::local_prefill_notice(anthropic, "claude-sonnet-4-5", agentty_cfg, false).empty(),
+          "silent on hosted");
+}

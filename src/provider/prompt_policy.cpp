@@ -83,6 +83,22 @@ bool uses_local_prompt(const Selection& selection) {
     return !ep.use_tls && openai::detail::is_local_endpoint(ep);
 }
 
+bool is_local_model(const Selection& selection, std::string_view model_id) {
+    if (!uses_local_prompt(selection)) return false;
+    return !(model_id.ends_with("-cloud") || model_id.ends_with(":cloud"));
+}
+
+std::string local_prefill_notice(const Selection& selection, std::string_view model_id,
+                                 const prefill::Config& effective, bool pinned) {
+    if (!is_local_model(selection, model_id)) return {};
+    if (prefill::detect_profile(effective) == prefill::Profile::Local) return {};
+    std::string name = model_id.empty() ? std::string{"this model"} : std::string{model_id};
+    return name + " runs on a local server: the local prefill profile usually performs "
+           "best there \xc2\xb7 "
+         + (pinned ? std::string{"pinned by AGENTTY_PREFILL_PROFILE"}
+                   : std::string{"Settings \xe2\x86\x92 Prefill \xe2\x86\x92 Profile"});
+}
+
 std::string local_system_prompt(Io io) {
     const auto c = prefill::apply_profile({}, prefill::Profile::Local);
     return compose(io, {c.identity, c.sections, {}});

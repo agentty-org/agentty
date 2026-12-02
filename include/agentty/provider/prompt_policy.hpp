@@ -47,6 +47,18 @@ struct PrefillPin {
 // subagents / `agentty run` can't disagree about which prompt a model gets.
 [[nodiscard]] bool uses_local_prompt(const Selection& selection);
 
+// A model served by a server you run: uses_local_prompt, minus Ollama cloud
+// models (`*-cloud`, `*:cloud`), which the local daemon forwards to
+// ollama.com and which are large hosted models (D15).
+[[nodiscard]] bool is_local_model(const Selection& selection, std::string_view model_id);
+
+// The one-line notice for a local model on a profile other than `local`, or
+// empty when there is nothing to say. It sets nothing (D9).
+[[nodiscard]] std::string local_prefill_notice(const Selection& selection,
+                                               std::string_view model_id,
+                                               const prefill::Config& effective,
+                                               bool pinned);
+
 // The compact prompt for a selection uses_local_prompt() accepts: the `local`
 // prefill profile, the same text on every endpoint.
 [[nodiscard]] std::string local_system_prompt(Io);
