@@ -364,6 +364,63 @@ inline constexpr ToolGroupSet kAllTools =
     return std::nullopt;
 }
 
+// Tags agentty wraps user content in, besides the section tags above.
+inline constexpr std::array<std::string_view, 6> kWrapperTags{
+    "agents-md-global", "agents-md-package", "user-memory",
+    "project-memory", "local-memory", "subagent",
+};
+
+namespace detail {
+[[nodiscard]] constexpr char lower(char c) noexcept {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+[[nodiscard]] constexpr bool iequal(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (lower(a[i]) != lower(b[i])) return false;
+    return true;
+}
+[[nodiscard]] constexpr bool tag_char(char c) noexcept {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        || c == '-' || c == '_';
+}
+} // namespace detail
+
+// True when `name` is a tag agentty itself emits, in any letter case.
+[[nodiscard]] constexpr bool is_emitted_tag(std::string_view name) noexcept {
+    for (Section s : kSections)
+        if (detail::iequal(tag_name(s), name)) return true;
+    for (std::string_view w : kWrapperTags)
+        if (detail::iequal(w, name)) return true;
+    return false;
+}
+
+// Neutralises closing tags of agentty's own blocks inside user text, so an
+// AGENTS.md containing `</agents-md>` cannot end its block early and make the
+// rest read as agentty's instructions. `</agents-md>` becomes
+// `&lt;/agents-md>`; any other markup (`</div>`) is left alone.
+[[nodiscard]] constexpr std::string escape_closing_tags(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (text[i] == '<' && i + 1 < text.size() && text[i + 1] == '/') {
+            std::size_t start = i + 2;
+            while (start < text.size() && text[start] == ' ') ++start;
+            std::size_t end = start;
+            while (end < text.size() && detail::tag_char(text[end])) ++end;
+            if (end > start && is_emitted_tag(text.substr(start, end - start))) {
+                out += "&lt;/";
+                i += 2;
+                continue;
+            }
+        }
+        out += text[i];
+        ++i;
+    }
+    return out;
+}
+
 [[nodiscard]] constexpr std::string_view to_string(ToolGroup g) noexcept {
     switch (g) {
         case ToolGroup::Core:      return "core";

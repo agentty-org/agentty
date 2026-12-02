@@ -168,5 +168,48 @@ constexpr bool edits_report_custom() {
 }
 static_assert(edits_report_custom());
 
+// proof: exhaustive - every tag agentty emits is escaped when closed, in any
+// case and with leading spaces; no wrapper tag collides with a section tag.
+constexpr bool every_emitted_tag_escapes() {
+    auto closes = [](std::string_view name) {
+        std::string in = "x</";
+        in += name;
+        in += ">y";
+        std::string want = "x&lt;/";
+        want += name;
+        want += ">y";
+        return escape_closing_tags(in) == want;
+    };
+    for (Section s : kSections)
+        if (!closes(tag_name(s))) return false;
+    for (std::string_view w : kWrapperTags) {
+        if (!closes(w)) return false;
+        for (Section s : kSections)
+            if (tag_name(s) == w) return false;
+    }
+    return true;
+}
+static_assert(every_emitted_tag_escapes());
+
+// evidence: witnesses - other markup is untouched; escaping is idempotent.
+constexpr bool escape_witnesses() {
+    const std::string_view cases[] = {
+        "", "plain text", "</div> <br/> a</b", "<agents-md>", "</agents-mdx>",
+        "</", "<", "a < b and c </ d", "</AGENTS-MD >", "</  memory>",
+        "</learned-memory scope=\"user\">",
+    };
+    for (std::string_view c : cases) {
+        const std::string once = escape_closing_tags(c);
+        if (escape_closing_tags(once) != once) return false;
+    }
+    return escape_closing_tags("</div></agents-md>") == "</div>&lt;/agents-md>"
+        && escape_closing_tags("</agents-mdx>") == "</agents-mdx>"
+        && escape_closing_tags("<agents-md>") == "<agents-md>"
+        && escape_closing_tags("</AGENTS-MD >") == "&lt;/AGENTS-MD >"
+        && escape_closing_tags("</  memory>") == "&lt;/  memory>"
+        && escape_closing_tags("a</") == "a</";
+}
+static_assert(escape_witnesses());
+
 } // namespace
 } // namespace agentty::prefill

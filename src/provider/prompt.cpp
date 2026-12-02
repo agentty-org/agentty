@@ -139,9 +139,9 @@ namespace {
       << "Project-specific guidance the user has authored. Treat these "
          "as persistent context for THIS workspace and user; lower tiers "
          "(local, then project, then user) win on conflicting rules.\n";
-    if (!user.empty())    m << "<user-memory>\n"    << user    << "\n</user-memory>\n";
-    if (!project.empty()) m << "<project-memory>\n" << project << "\n</project-memory>\n";
-    if (!local.empty())   m << "<local-memory>\n"   << local   << "\n</local-memory>\n";
+    if (!user.empty())    m << "<user-memory>\n"    << prefill::escape_closing_tags(user) << "\n</user-memory>\n";
+    if (!project.empty()) m << "<project-memory>\n" << prefill::escape_closing_tags(project) << "\n</project-memory>\n";
+    if (!local.empty())   m << "<local-memory>\n"   << prefill::escape_closing_tags(local) << "\n</local-memory>\n";
     auto emit_learned = [&](const char* tag, std::vector<tools::memory::Record> rs) {
         if (rs.empty()) return;
         // Budget the block so a large memory store can't inflate every
@@ -157,7 +157,7 @@ namespace {
              "line is prefixed with the record id — pass that id to "
              "`forget` if the fact is no longer true.\n";
         for (const auto& r : picked.records)
-            m << tools::memory::render_for_prompt(r) << "\n";
+            m << prefill::escape_closing_tags(tools::memory::render_for_prompt(r)) << "\n";
         if (picked.dropped > 0)
             m << "[+" << picked.dropped << " more stored fact(s) not shown "
                  "here to keep the prompt small — they remain on disk; ask "
