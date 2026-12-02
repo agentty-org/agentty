@@ -1,0 +1,407 @@
+// prefill.cpp - Settings -> Prefill: what the TUI turn sends before the prompt.
+//
+// One form pane. The rows are a projection of m.d.persisted.prefill (or the
+// AGENTTY_PREFILL_PROFILE pin), rebuilt after every commit, like Paste.
+//
+// Picking a profile writes every row (apply_profile); editing any row stores
+// the edited config, and the profile row then reports `custom` because it is
+// derived (detect_profile), never stored. The same contract as the Sandbox
+// posture.
+//
+// Token costs need files and the tool catalog, so they are measured on a
+// worker when the pane opens (PrefillMeasured) and re-totalled here, purely,
+// on every toggle. Until the answer lands the gauge says "measuring".
+//
+// IDENTITY.md approval is two steps (D6): the first Enter shows the file's
+// text in the footer, the second approves exactly those bytes on a worker.
+
+#include "agentty/runtime/app/update/internal.hpp"
+#include "agentty/runtime/app/update.hpp"
+
+#include <string>
+#include <utility>
+#include <variant>
+
+#include <maya/core/overload.hpp>
+
+#include "agentty/domain/prefill_config.hpp"
+#include "agentty/provider/identity.hpp"
+#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/runtime/view/helpers.hpp"   // context_window_label
+#include "agentty/runtime/app/deps.hpp"     // auth_snapshot
+#include "agentty/util/capped_read.hpp"
+
+namespace pn = agentty::ui::panel;
+namespace pf = agentty::prefill;
+namespace pv = agentty::provider;
+
+namespace agentty::app::detail {
+
+using maya::overload;
+
+namespace {
+
+constexpr std::string_view kProfileRow   = "prefill.profile";
+constexpr std::string_view kIdentityRow  = "prefill.identity";
+constexpr std::string_view kIdentityFile = "prefill.identity_file";
+constexpr std::string_view kSectionPre   = "prefill.section.";
+constexpr std::string_view kToolsRow     = "prefill.tools";
+constexpr std::string_view kMcpRow       = "prefill.mcp";
+constexpr std::string_view kPreambleRow  = "prefill.preamble";
+
+// One line per row, so the help column can carry the cost after it.
+[[nodiscard]] std::string_view section_label(pf::Section s) noexcept {
+    switch (s) {
+        case pf::Section::FileEditing:        return "file-editing";
+        case pf::Section::Shell:              return "shell";
+        case pf::Section::OutputFormatting:   return "output-formatting";
+        case pf::Section::ToolBatching:       return "tool-batching";
+        case pf::Section::SearchStrategy:     return "search-strategy";
+        case pf::Section::ContextEconomy:     return "context-economy";
+        case pf::Section::BigCodebases:       return "big-codebases";
+        case pf::Section::InHouseLanguages:   return "in-house-languages";
+        case pf::Section::ConversationMemory: return "conversation-memory";
+        case pf::Section::ToolRules:          return "tool-rules";
+        case pf::Section::DoingWork:          return "doing-work";
+        case pf::Section::OutputRules:        return "output-rules";
+        case pf::Section::Environment:        return "environment";
+        case pf::Section::SandboxStanza:      return "sandbox";
+        case pf::Section::ShellNotes:         return "shell-notes";
+        case pf::Section::MemoryTools:        return "memory-tools";
+        case pf::Section::AgentsMd:           return "AGENTS.md";
+        case pf::Section::ClaudeMd:           return "CLAUDE.md";
+        case pf::Section::LearnedMemory:      return "learned memory";
+        case pf::Section::Skills:             return "skills";
+        case pf::Section::SmartMode:          return "smart-mode";
+    }
+    std::terminate();
+}
+
+[[nodiscard]] std::string_view section_blurb(pf::Section s) noexcept {
+    switch (s) {
+        case pf::Section::FileEditing:        return "edit over write; never shell file IO";
+        case pf::Section::Shell:              return "write for the host shell; native tools";
+        case pf::Section::OutputFormatting:   return "GFM tables, LaTeX math";
+        case pf::Section::ToolBatching:       return "independent calls in one message";
+        case pf::Section::SearchStrategy:     return "grep > structural > semantic";
+        case pf::Section::ContextEconomy:     return "bounded reads, spill files";
+        case pf::Section::BigCodebases:       return "repo_map first, then go direct";
+        case pf::Section::InHouseLanguages:   return "search_docs, imitate real files";
+        case pf::Section::ConversationMemory: return "compact: use earlier messages";
+        case pf::Section::ToolRules:          return "compact: when and how to call tools";
+        case pf::Section::DoingWork:          return "compact: act with tools, never paste";
+        case pf::Section::OutputRules:        return "compact: markdown and math";
+        case pf::Section::Environment:        return "OS, shell, working folder";
+        case pf::Section::SandboxStanza:      return "the walls, inside environment";
+        case pf::Section::ShellNotes:         return "per-OS tool hint";
+        case pf::Section::MemoryTools:        return "the remember/forget protocol";
+        case pf::Section::AgentsMd:           return "global, root and package files";
+        case pf::Section::ClaudeMd:           return "user, project and local files";
+        case pf::Section::LearnedMemory:      return "facts saved with `remember`";
+        case pf::Section::Skills:             return "catalog of skill names";
+        case pf::Section::SmartMode:          return "added each turn while Smart Mode orchestrates";
+    }
+    std::terminate();
+}
+
+// "~4.5k tok" or "~430 tok".
+[[nodiscard]] std::string tok(std::size_t n) {
+    if (n < 1000) return "~" + std::to_string(n) + " tok";
+    const auto tenths = (n + 50) / 100;
+    return "~" + std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + "k tok";
+}
+[[nodiscard]] std::string ktok(std::size_t n) {
+    if (n < 1000) return std::to_string(n);
+    const auto tenths = (n + 50) / 100;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + "k";
+}
+
+struct Groups {
+    std::string_view title;
+    std::initializer_list<pf::Section> rows;
+};
+constexpr std::array kGroups{
+    Groups{"agentty's instructions",
+           {pf::Section::FileEditing, pf::Section::Shell, pf::Section::OutputFormatting,
+            pf::Section::ToolBatching, pf::Section::SearchStrategy, pf::Section::ContextEconomy,
+            pf::Section::BigCodebases, pf::Section::InHouseLanguages,
+            pf::Section::ConversationMemory, pf::Section::ToolRules, pf::Section::DoingWork,
+            pf::Section::OutputRules}},
+    Groups{"Environment",
+           {pf::Section::Environment, pf::Section::SandboxStanza, pf::Section::ShellNotes}},
+    Groups{"Your context",
+           {pf::Section::AgentsMd, pf::Section::ClaudeMd, pf::Section::LearnedMemory,
+            pf::Section::Skills, pf::Section::MemoryTools}},
+    Groups{"Per turn", {pf::Section::SmartMode}},
+};
+
+[[nodiscard]] std::string section_id(pf::Section s) {
+    return std::string{kSectionPre} + std::string{pf::tag_name(s)};
+}
+
+} // namespace
+
+// The pane's form, from the config, the measured budget (if any) and the
+// identity status. Pure: the search index uses it with no budget.
+form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int window,
+                        const pv::PrefillPin& pin) {
+    const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
+    form::Builder f{" Prefill "};
+
+    if (b) {
+        const auto t = pv::tally(*b, cfg);
+        std::string sub = tok(t.total_tokens());
+        if (window > 0)
+            sub += " \xc2\xb7 " + std::to_string(t.total_tokens() * 100 / static_cast<std::size_t>(window))
+                 + "% of " + ui::context_window_label(window);
+        sub += "   text " + ktok(t.text_tokens()) + " \xc2\xb7 yours " + ktok(t.yours_tokens())
+             + " \xc2\xb7 tools " + ktok(t.tool_tokens);
+        f.subtitle(std::move(sub));
+    } else {
+        f.subtitle("measuring this session's prefill\xe2\x80\xa6");
+    }
+    if (!pin.invalid.empty())
+        f.error("AGENTTY_PREFILL_PROFILE=" + pin.invalid
+                + " names no profile (none, chat, draft, refine, build, local, agentty); ignored");
+
+    const std::string lock = pin.pinned
+        ? "pinned by AGENTTY_PREFILL_PROFILE=" + std::string{pf::to_string(*pin.pinned)}
+        : std::string{};
+    const auto locked = [&] { if (!lock.empty()) f.lock(lock); };
+
+    // Profile: every preset, with its cost in this session when measured.
+    std::vector<std::string> labels, ids, hints;
+    for (pf::Profile p : pf::kProfiles) {
+        ids.emplace_back(pf::to_string(p));
+        std::string l{pf::to_string(p)};
+        if (b && p != pf::Profile::Custom)
+            l += "  " + ktok(pv::tally(*b, pf::apply_profile({}, p)).total_tokens());
+        labels.push_back(std::move(l));
+    }
+    hints = {"no text, no tools", "talk only, no tools", "hands: read, write, edit, run",
+             "+ code intelligence, refactor, verify", "+ git, processes, project docs",
+             "compact prompt for small models", "everything",
+             "not a preset: what the row shows once you edit one below"};
+    f.choice(std::string{kProfileRow}, "Profile", std::move(labels), std::move(ids),
+             pf::to_string(pf::detect_profile(cfg)),
+             "sets every row below \xc2\xb7 \"custom\" once you edit one", std::move(hints));
+    locked();
+
+    f.header("Identity");
+    f.choice(std::string{kIdentityRow}, "Identity", {"agentty", "compact", "none", "custom"}, {},
+             pf::to_string(cfg.identity),
+             "custom reads ~/.agentty/IDENTITY.md once approved");
+    locked();
+    if (cfg.identity == pf::Identity::Custom) {
+        const std::string st = pane && !pane->identity_status.empty() ? pane->identity_status
+                                                                      : std::string{"checking\xe2\x80\xa6"};
+        const bool ok = st == "verified";
+        f.action(std::string{kIdentityFile}, "IDENTITY.md",
+                 ok ? std::string{"in use"}
+                    : "not in use: " + st + " \xc2\xb7 the agentty line is sent instead",
+                 ok ? "verified" : (st == "not approved" ? "Enter: review & approve" : st));
+    }
+
+    for (const auto& g : kGroups) {
+        f.header(std::string{g.title});
+        for (pf::Section s : g.rows) {
+            std::string help;
+            if (s == pf::Section::SmartMode) help = "per turn";
+            else if (b) help = tok(pv::section_tokens(*b, s));
+            if (!help.empty()) help += " \xc2\xb7 ";
+            help += section_blurb(s);
+            f.toggle(section_id(s), std::string{section_label(s)}, cfg.sections.has(s), std::move(help));
+            locked();
+        }
+    }
+
+    f.header("Tools");
+    std::size_t on = 0;
+    for (bool v : cfg.tools.on) on += v ? 1u : 0u;
+    std::string tools_help = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size()) + " on";
+    if (b) tools_help += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "per-tool choice: next release");
+    f.toggle(std::string{kMcpRow}, "MCP tools", cfg.mcp,
+             (b ? tok(b->mcp_tokens) + " at most \xc2\xb7 " : std::string{})
+                 + "which ones: Settings \xe2\x86\x92 Plugins");
+    locked();
+
+    if (pane && pane->oauth_preamble) {
+        f.header("Fixed");
+        f.action(std::string{kPreambleRow}, "Claude OAuth preamble",
+                 "required by the Claude login; always sent first", "always sent");
+        f.lock("not a setting: the endpoint requires it");
+    }
+
+    if (pane && pane->reviewing_identity)
+        f.note("IDENTITY.md \xe2\x80\x94 " + pane->identity_text
+               + "   \xc2\xb7 Enter again: approve these exact bytes \xc2\xb7 Esc: cancel");
+    return f.build();
+}
+
+form::Form prefill_form_for_search(const Model& m) {
+    return prefill_form(pv::effective_prefill(m.d.persisted.prefill), nullptr, 0, pv::prefill_pin());
+}
+
+namespace {
+
+[[nodiscard]] int window_of(const Model& m) {
+    return resolved_context_max(m, active_provider_id(m));
+}
+
+void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
+    form::rebuild(o.form, prefill_form(pv::effective_prefill(m.d.persisted.prefill), &o,
+                                       window_of(m), pv::prefill_pin()),
+                  prefer);
+    o.form.note_replaces_grammar = o.reviewing_identity;
+}
+
+// Measure off the UI thread: file reads, and wire_tools() may connect MCP.
+[[nodiscard]] Cmd measure(const Model& m, pn::Prefill& o) {
+    return cmd::io_task_isolated(
+        [](Io io, const maya::unlocked&, maya::Sink<Msg> out, std::stop_token,
+           std::uint64_t gen, provider::Selection sel) {
+            PrefillMeasured r;
+            r.gen = gen;
+            // Claude OAuth sends a fixed preamble the endpoint requires.
+            r.oauth_preamble = sel.kind == provider::Kind::Anthropic
+                && std::holds_alternative<auth::BearerHeader>(auth_snapshot(io, sel));
+            const auto id = pv::load_identity(io);
+            if (id) {
+                r.identity_status = "verified";
+            } else {
+                r.identity_status = std::string{pf::to_string(id.error())};
+                // The text to review before approving, when only approval is missing.
+                if (id.error() == pf::IdentityError::NotApproved) {
+                    const auto raw = util::capped_read(pv::identity_path(), pf::kIdentityMaxBytes);
+                    if (const auto* c = std::get_if<util::Content>(&raw)) r.identity_text = c->text;
+                }
+            }
+            r.budget = pv::measure(io, pv::priced_catalog(), id ? std::string_view{*id} : std::string_view{});
+            out.send(Msg{std::move(r)});
+        },
+        ++o.gen, m.d.selection);
+}
+
+// Apply one settled row to the stored config. Returns false for a row that
+// is not a setting (headers, actions).
+[[nodiscard]] bool commit_row(pf::Config& cfg, const form::Field& f) {
+    if (f.id == kProfileRow) {
+        if (const auto* c = std::get_if<form::field::Choice>(&f.value))
+            if (auto p = pf::parse_profile(c->id())) { cfg = pf::apply_profile(cfg, *p); return true; }
+        return false;   // custom: a no-op by construction
+    }
+    if (f.id == kIdentityRow) {
+        if (const auto* c = std::get_if<form::field::Choice>(&f.value))
+            if (auto id = pf::parse_identity(c->id())) { cfg.identity = *id; return true; }
+        return false;
+    }
+    if (f.id == kMcpRow) {
+        if (const auto* t = std::get_if<form::field::Toggle>(&f.value)) { cfg.mcp = t->on; return true; }
+        return false;
+    }
+    if (std::string_view{f.id}.starts_with(kSectionPre)) {
+        const auto s = pf::parse_section(std::string_view{f.id}.substr(kSectionPre.size()));
+        const auto* t = std::get_if<form::field::Toggle>(&f.value);
+        if (s && t) { cfg.sections.set(*s, t->on); return true; }
+    }
+    return false;
+}
+
+} // namespace
+
+Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
+    return std::visit(overload{
+        [&](OpenPrefill& e) -> Cmd {
+            pn::Prefill o;
+            rebuild(m, o);
+            (void)form::focus_row(o.form, e.focus);
+            Cmd c = measure(m, o);
+            m.ui.panel.descend(std::move(o));
+            return c;
+        },
+        [&](ClosePrefill) -> Cmd {
+            ascend(m);
+            return Cmd::none();
+        },
+        [&](PrefillPaste& e) -> Cmd {
+            if (auto* o = m.ui.panel.get<pn::Prefill>())
+                (void)form::paste_into_focused(o->form, e.text);
+            return Cmd::none();
+        },
+        [&](PrefillMeasured& e) -> Cmd {
+            auto* o = m.ui.panel.get<pn::Prefill>();
+            if (!o || e.gen != o->gen) return Cmd::none();   // closed, or a newer read is out
+            o->budget = std::move(e.budget);
+            o->identity_status = std::move(e.identity_status);
+            o->identity_text = std::move(e.identity_text);
+            o->oauth_preamble = e.oauth_preamble;
+            if (!o->form.editing()) rebuild(m, *o);
+            return Cmd::none();
+        },
+        [&](PrefillIdentityApproved& e) -> Cmd {
+            auto* o = m.ui.panel.get<pn::Prefill>();
+            if (!o) return Cmd::none();
+            o->reviewing_identity = false;
+            o->identity_status = std::move(e.status);
+            rebuild(m, *o);
+            return measure(m, *o);   // the identity now counts as yours
+        },
+        [&](PrefillKey& e) -> Cmd {
+            auto* o = m.ui.panel.get<pn::Prefill>();
+            if (!o) return Cmd::none();
+
+            // Esc while reviewing IDENTITY.md cancels the review, not the pane.
+            if (o->reviewing_identity && e.action.intent == form::keys::Intent::Close) {
+                o->reviewing_identity = false;
+                rebuild(m, *o);
+                return Cmd::none();
+            }
+
+            const auto applied = form::keys::apply(o->form, e.action);
+            if (applied.close) return prefill_update(m, msg::PrefillMsg{ClosePrefill{}});
+
+            if (applied.fired) {
+                const auto* f = o->form.focused();
+                if (!f || f->id != kIdentityFile) return Cmd::none();
+                if (o->identity_status != "not approved") return Cmd::none();
+                if (!o->reviewing_identity) {   // step one: show the text
+                    o->reviewing_identity = true;
+                    rebuild(m, *o, kIdentityFile);
+                    return Cmd::none();
+                }
+                // Step two: approve the bytes on disk. approve_identity re-reads
+                // them, so an edit between the steps is refused as unverified.
+                o->reviewing_identity = false;
+                return cmd::io_task_isolated(
+                    [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token) {
+                        const auto r = pv::approve_identity(io, cap);
+                        out.send(Msg{PrefillIdentityApproved{
+                            r ? std::string{"verified"} : std::string{pf::to_string(r.error())}}});
+                    });
+            }
+
+            // Mid-edit keystrokes must leave the form alone (see web_search.cpp).
+            if (applied.settled < 0) return Cmd::none();
+            if (pv::prefill_pin().pinned) return Cmd::none();   // every row is locked
+
+            const auto& row = o->form.fields[static_cast<std::size_t>(applied.settled)];
+            pf::Config cfg = m.d.persisted.prefill;
+            if (!commit_row(cfg, row) || cfg == m.d.persisted.prefill) {
+                rebuild(m, *o, row.id);
+                return Cmd::none();
+            }
+            const bool identity_changed = cfg.identity != m.d.persisted.prefill.identity;
+            m.d.persisted.prefill = std::move(cfg);
+            Cmd out = save_record(m);
+            rebuild(m, *o, row.id);
+            o->form.dirty = false;   // just saved: don't say "unsaved"
+            if (identity_changed && m.d.persisted.prefill.identity == pf::Identity::Custom)
+                return Cmd::batch(std::move(out), measure(m, *o));
+            return out;
+        },
+    }, pm);
+}
+
+} // namespace agentty::app::detail

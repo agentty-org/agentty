@@ -9,6 +9,7 @@
 #include "agentty/tool/tool_plan.hpp"
 
 #include <string>
+#include <vector>
 
 namespace pf = agentty::prefill;
 namespace pv = agentty::provider;
@@ -16,12 +17,21 @@ namespace tools = agentty::tools;
 
 namespace {
 auto io() { return ::agentty::IoAccess::grant(); }
+
+// The native registry priced the way priced_catalog() prices the live one.
+std::vector<pv::PricedTool> natives() {
+    std::vector<pv::PricedTool> out;
+    for (const auto& t : tools::native_registry())
+        if (t.advertise && !tools::withheld_by_policy(t))
+            out.push_back({t.name.value, true, tools::plan::schema_tokens(t)});
+    return out;
+}
 }
 
 // The text bytes of the tally are exactly the composed prompt's, for every
 // preset, with this session's real AGENTS.md, CLAUDE.md, memory and skills.
 TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
-    const auto b = pv::measure(io(), tools::native_registry());
+    const auto b = pv::measure(io(), natives());
     for (pf::Profile p : pf::kProfiles) {
         if (p == pf::Profile::Custom) continue;
         const auto c = pf::apply_profile({}, p);
@@ -56,11 +66,10 @@ TEST_CASE("prefill budget: custom identity is the user's, and counted") {
 }
 
 TEST_CASE("prefill budget: tools follow the selection") {
-    const auto& natives = tools::native_registry();
-    const auto b = pv::measure(io(), natives);
+    const auto cat = natives();
+    const auto b = pv::measure(io(), cat);
     std::size_t all = 0;
-    for (const auto& t : natives)
-        if (t.advertise && !tools::withheld_by_policy(t)) all += tools::plan::schema_tokens(t);
+    for (const auto& t : cat) all += t.tokens;
 
     const auto agentty = pf::apply_profile({}, pf::Profile::Agentty);
     check(pv::tally(b, agentty).tool_tokens == all, "agentty prices every advertised native");

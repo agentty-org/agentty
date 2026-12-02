@@ -93,6 +93,7 @@ std::pair<Model, Cmd> update(Model m, Msg msg,
         [&](msg::SmartModeMsg sm)    { return detail::smart_mode_update   (m, std::move(sm)); },
         [&](msg::WebSearchMsg wm)    { return detail::web_search_update   (m, std::move(wm)); },
         [&](msg::PasteSettingsMsg pm) { return detail::paste_settings_update(m, std::move(pm)); },
+        [&](msg::PrefillMsg pm) { return detail::prefill_update(m, std::move(pm)); },
         [&](msg::PluginEditMsg pm)   { return detail::plugin_edit_update  (m, std::move(pm)); },
         [&](msg::AppearanceMsg am)   { return detail::appearance_update   (m, std::move(am)); },
         [&](msg::SandboxMsg sm)      { return detail::sandbox_update      (m, std::move(sm)); },
@@ -277,6 +278,7 @@ AGENTTY_DOMAIN_UPDATE(DiffReviewMsg,   diff_review_update)
 AGENTTY_DOMAIN_UPDATE(SmartModeMsg,    smart_mode_update)
 AGENTTY_DOMAIN_UPDATE(WebSearchMsg,    web_search_update)
 AGENTTY_DOMAIN_UPDATE(PasteSettingsMsg, paste_settings_update)
+AGENTTY_DOMAIN_UPDATE(PrefillMsg, prefill_update)
 AGENTTY_DOMAIN_UPDATE(PluginEditMsg,   plugin_edit_update)
 AGENTTY_DOMAIN_UPDATE(AppearanceMsg,   appearance_update)
 AGENTTY_DOMAIN_UPDATE(SandboxMsg,      sandbox_update)

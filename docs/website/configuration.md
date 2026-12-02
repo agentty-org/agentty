@@ -23,6 +23,7 @@ Your settings live in `~/.agentty/settings.json` (under `$AGENTTY_HOME` if you s
 | Tool profile (`"tool_profile"`: auto, lean, full) | [[Ctrl+K]] → Settings → Tool profile, or `AGENTTY_TOOL_PROFILE` for one run ([details](/docs/tools#tool-profiles-small-and-local-models)) |
 | Web search (`"web_search"`) | [[Ctrl+K]] → Settings → Web Search ([below](#web-search)) |
 | Paste (`"paste"`) | Settings → Paste, or `agentty paste config` ([below](#paste)) |
+| Prefill (`"prefill"`: none, chat, draft, refine, build, local, agentty, or a custom mix) | Settings → **Prefill**: what each TUI turn sends before your prompt, with its token cost. `AGENTTY_PREFILL_PROFILE` pins a profile for one run and locks the pane. A custom identity is `~/.agentty/IDENTITY.md`, used once approved in the pane |
 | Automatic thread names (`"auto_title"`) | Settings → **Chat names** |
 
 To use a different project folder without `cd`, see [Choosing a workspace](#choosing-a-workspace).

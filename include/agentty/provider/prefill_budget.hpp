@@ -12,14 +12,25 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/tool/registry.hpp"
 #include "agentty/util/io.hpp"
 
 namespace agentty::provider {
+
+// One advertised tool as the calculator sees it. Plain values, so this header
+// stays below tool/registry.hpp, which the panel slot cannot include.
+struct PricedTool {
+    std::string name;
+    bool native = true;
+    std::size_t tokens = 0;   // tools::plan::schema_tokens
+};
+
+// The catalog to price: advertised, non-withheld tools (tool/registry.hpp).
+[[nodiscard]] std::vector<PricedTool> priced_catalog();
 
 struct PrefillBudget {
     // Bytes each block adds when on. SandboxStanza is measured inside
@@ -51,7 +62,7 @@ struct PrefillTally {
 [[nodiscard]] std::size_t tokens_of_bytes(std::size_t bytes) noexcept;
 
 // `custom_identity` is the verified IDENTITY.md text, or empty.
-[[nodiscard]] PrefillBudget measure(Io, const std::vector<tools::ToolDef>& catalog,
+[[nodiscard]] PrefillBudget measure(Io, const std::vector<PricedTool>& catalog,
                                     std::string_view custom_identity = {});
 
 [[nodiscard]] PrefillTally tally(const PrefillBudget&, const prefill::Config&);

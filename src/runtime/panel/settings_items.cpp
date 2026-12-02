@@ -15,6 +15,7 @@
 #include "agentty/tool/commands.hpp"
 #include "agentty/tool/hooks.hpp"
 #include "agentty/tool/util/sandbox.hpp"   // is_active/describe_state/config_enforceable
+#include "agentty/provider/prompt_policy.hpp"   // prefill_pin, effective_prefill
 
 #include "agentty/runtime/fuzzy.hpp"      // settings search scoring
 
@@ -282,6 +283,21 @@ std::vector<Item> general(const Model& m) {
                                      : routes + " \xc2\xb7 up to " + std::to_string(p.max_mb) + " MB";
         i.hint   = "Enter: configure";
         i.action = Action::OpenPaste;
+        out.push_back(std::move(i));
+    }
+
+    // Prefill. The profile, and whether the env pins it; no token count here,
+    // that needs files and the tool catalog, which the pane measures itself.
+    {
+        Item i;
+        i.primary = "Prefill";
+        const auto& pin = provider::prefill_pin();
+        const auto cfg = provider::effective_prefill(m.d.persisted.prefill);
+        i.secondary = std::string{prefill::to_string(prefill::detect_profile(cfg))};
+        if (pin.pinned) i.secondary += " \xc2\xb7 pinned by env";
+        i.secondary += " \xc2\xb7 what each turn sends before your prompt";
+        i.hint   = "Enter: configure";
+        i.action = Action::OpenPrefill;
         out.push_back(std::move(i));
     }
 
@@ -573,6 +589,7 @@ const char* pane_label(ListOpen::Pane p) noexcept {
         case ListOpen::Pane::Sandbox:    return "Sandbox";
         case ListOpen::Pane::WebSearch:  return "Web Search";
         case ListOpen::Pane::Paste:      return "Paste";
+        case ListOpen::Pane::Prefill:    return "Prefill";
         case ListOpen::Pane::General:    return "General";
     }
     return "";

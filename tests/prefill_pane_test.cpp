@@ -1,0 +1,174 @@
+// prefill_pane_test - Settings -> Prefill: the door, picking a profile writes
+// every row, an edit reports custom and saves, the gauge matches tally(),
+// IDENTITY.md approval takes two steps.
+
+#include "agtest.hpp"
+#include "agtest_fx.hpp"
+
+#include "agentty/domain/prefill_config.hpp"
+#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/runtime/app/update.hpp"
+#include "agentty/runtime/app/update/internal.hpp"
+#include "agentty/runtime/model.hpp"
+#include "agentty/runtime/msg.hpp"
+#include "agentty/runtime/panel/nav.hpp"
+#include "agentty/runtime/panel/settings/items.hpp"
+
+#include <string>
+
+using namespace agentty;
+namespace pn = agentty::ui::panel;
+namespace pf = agentty::prefill;
+namespace pv = agentty::provider;
+namespace se = agentty::settings;
+namespace fx = agtest::fx;
+
+namespace {
+
+Model send(Model m, Msg msg) {
+    auto [mm, _] = app::update(std::move(m), std::move(msg));
+    (void)_;
+    return std::move(mm);
+}
+
+const pn::Prefill& pane_of(const Model& m) {
+    const auto* o = m.ui.panel.get<pn::Prefill>();
+    REQUIRE(o != nullptr);
+    return *o;
+}
+
+Msg key(form::keys::Intent i) { return Msg{PrefillKey{form::keys::Action{i, 0}}}; }
+
+void focus_row(Model& m, std::string_view row_id) {
+    for (int guard = 0; guard < 64; ++guard) {
+        const auto* row = pane_of(m).form.focused();
+        if (row && row->id == row_id) return;
+        m = send(std::move(m), key(form::keys::Intent::MoveNext));
+    }
+    CHECK(false);   // not a prefill row
+}
+
+std::string_view choice_id(const Model& m, std::string_view row) {
+    const auto* f = pane_of(m).form.find(row);
+    REQUIRE(f != nullptr);
+    const auto* c = std::get_if<form::field::Choice>(&f->value);
+    REQUIRE(c != nullptr);
+    return c->id();
+}
+
+// A budget with a known cost per section and tool, for the gauge.
+pv::PrefillBudget fixed_budget() {
+    pv::PrefillBudget b;
+    for (auto& x : b.section_bytes) x = 35;   // 10 tokens each
+    for (auto& x : b.identity_bytes) x = 70;
+    for (auto& x : b.tool_tokens) x = 100;
+    b.mcp_tokens = 1000;
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("prefill pane: the General list has a door that opens it") {
+    Model m;
+    const se::Item* door = nullptr;
+    const auto items = se::items_for(m, se::Category::General);
+    for (const auto& i : items)
+        if (i.action == se::Action::OpenPrefill) door = &i;
+    REQUIRE(door != nullptr);
+    CHECK(door->primary == "Prefill");
+    CHECK(door->secondary.starts_with("agentty"));
+    CHECK(se::opens_pane(door->action));
+
+    m = send(std::move(m), Msg{OpenPrefill{}});
+    const auto& f = pane_of(m).form;
+    CHECK(choice_id(m, "prefill.profile") == "agentty");
+    for (pf::Section s : pf::kSections)
+        CHECK(f.find("prefill.section." + std::string{pf::tag_name(s)}) != nullptr);
+    CHECK(f.subtitle.find("measuring") != std::string::npos);
+}
+
+TEST_CASE("prefill pane: picking a profile writes every row and saves") {
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    focus_row(m, "prefill.profile");
+    // The choice cycles forward with AdjustUp: agentty -> custom (no-op) -> none.
+    m = send(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(m.d.persisted.prefill == pf::default_config());   // custom changes nothing
+    auto [m2, cmd] = app::update(std::move(m), key(form::keys::Intent::AdjustUp));
+    CHECK(m2.d.persisted.prefill == pf::apply_profile({}, pf::Profile::None));
+    CHECK(fx::count<agentty::SaveSettings>(cmd) == 1);
+    CHECK(choice_id(m2, "prefill.profile") == "none");
+    // Every section row now reads off.
+    for (pf::Section s : pf::kSections) {
+        const auto* f = pane_of(m2).form.find("prefill.section." + std::string{pf::tag_name(s)});
+        REQUIRE(f != nullptr);
+        CHECK(!std::get<form::field::Toggle>(f->value).on);
+    }
+}
+
+TEST_CASE("prefill pane: editing a row reports custom and saves") {
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    focus_row(m, "prefill.section.shell");
+    auto [m2, cmd] = app::update(std::move(m), key(form::keys::Intent::Activate));
+    CHECK(!m2.d.persisted.prefill.sections.has(pf::Section::Shell));
+    CHECK(pf::detect_profile(m2.d.persisted.prefill) == pf::Profile::Custom);
+    CHECK(choice_id(m2, "prefill.profile") == "custom");
+    CHECK(fx::count<agentty::SaveSettings>(cmd) == 1);
+    // Turning it back on is the agentty preset again.
+    auto m3 = send(std::move(m2), key(form::keys::Intent::Activate));
+    CHECK(pf::detect_profile(m3.d.persisted.prefill) == pf::Profile::Agentty);
+    CHECK(choice_id(m3, "prefill.profile") == "agentty");
+}
+
+TEST_CASE("prefill pane: the gauge is the tally of the measured budget") {
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    const auto gen = pane_of(m).gen;
+    // A stale answer is dropped.
+    m = send(std::move(m), Msg{PrefillMeasured{gen + 1, fixed_budget(), "missing", {}, false}});
+    CHECK(!pane_of(m).budget.has_value());
+    m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "missing", {}, false}});
+    REQUIRE(pane_of(m).budget.has_value());
+    const auto t = pv::tally(fixed_budget(), m.d.persisted.prefill);
+    const auto& sub = pane_of(m).form.subtitle;
+    CHECK(sub.find("measuring") == std::string::npos);
+    CHECK(sub.find("tools " + std::to_string(t.tool_tokens / 1000)) != std::string::npos);
+    // The OAuth preamble row only exists when the worker says it is sent.
+    CHECK(pane_of(m).form.find("prefill.preamble") == nullptr);
+}
+
+TEST_CASE("prefill pane: IDENTITY.md approval takes two Enters, Esc cancels") {
+    Model m;
+    m.d.persisted.prefill.identity = pf::Identity::Custom;
+    m = send(std::move(m), Msg{OpenPrefill{}});
+    const auto gen = pane_of(m).gen;
+    m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "not approved",
+                                               "You are a terse reviewer.", false}});
+    focus_row(m, "prefill.identity_file");
+
+    // First Enter: the text is shown, nothing is approved.
+    auto [m2, c1] = app::update(std::move(m), key(form::keys::Intent::Activate));
+    CHECK(pane_of(m2).reviewing_identity);
+    CHECK(pane_of(m2).form.note.find("terse reviewer") != std::string::npos);
+    CHECK(fx::count<agentty::SaveSettings>(c1) == 0);
+
+    // Esc cancels the review and keeps the pane open.
+    auto m3 = send(std::move(m2), key(form::keys::Intent::Close));
+    REQUIRE(m3.ui.panel.get<pn::Prefill>() != nullptr);
+    CHECK(!pane_of(m3).reviewing_identity);
+
+    // Enter twice: the second starts the approval (a worker task).
+    focus_row(m3, "prefill.identity_file");
+    auto m4 = send(std::move(m3), key(form::keys::Intent::Activate));
+    auto [m5, c2] = app::update(std::move(m4), key(form::keys::Intent::Activate));
+    (void)c2;   // the approval task itself is covered by prefill_identity_test
+    CHECK(!pane_of(m5).reviewing_identity);
+    auto m6 = send(std::move(m5), Msg{PrefillIdentityApproved{"verified"}});
+    CHECK(pane_of(m6).identity_status == "verified");
+}
+
+TEST_CASE("prefill pane: Esc closes it, and close_msg names it") {
+    const Msg cm = pn::close_msg(pn::Kind::Prefill);
+    CHECK(std::holds_alternative<msg::PrefillMsg>(cm));
+    Model m = send(Model{}, Msg{OpenPrefill{}});
+    m = send(std::move(m), Msg{ClosePrefill{}});
+    CHECK(m.ui.panel.get<pn::Prefill>() == nullptr);
+}

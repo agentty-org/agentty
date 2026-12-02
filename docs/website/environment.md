@@ -138,6 +138,7 @@ by meaning turns on by itself. `agentty diagnostics` shows what is in use.
 | `AGENTTY_MCP_TIMEOUT_MS` · `AGENTTY_MCP_CONNECT_TIMEOUT_MS` | Per-call and initial-connect timeouts for MCP servers. |
 | `AGENTTY_MCP_TOOL_BUDGET` | Most tools (built-in plus plugin) one request loads. Past it, plugin tools load on demand through `tool_search`; none are hidden. Default is the provider's limit: 128 on OpenAI-style providers, none on Anthropic. `0` removes the cap; bad values keep the default. |
 | `AGENTTY_TOOL_PROFILE` | `lean`, `full` or `auto`: which built-in tools ride every request, for this run only. Overrides Settings → Tool profile. See [Tool profiles](/docs/tools#tool-profiles-small-and-local-models). |
+| `AGENTTY_PREFILL_PROFILE` | `none`, `chat`, `draft`, `refine`, `build`, `local` or `agentty`: what each TUI turn sends before your prompt, for this run only. Never saved; Settings → Prefill is locked while it is set. Any other value is ignored with a warning. |
 | `AGENTTY_MCP_CLIENT_ID` | OAuth client id for MCP servers that require one. |
 | `AGENTTY_SUBAGENT_MAX_SECONDS` | Time limit in seconds for one `task` subagent run. Default 900 (15 min); values outside 1–86399 keep the default. It catches a backend that keeps a stream open without finishing. When time runs out, the subagent reports what it has, marked incomplete. For `agentty run`, `--timeout` overrides it. |
 | `AGENTTY_ACP_AGENTS` | Path to the ACP agent config (same precedence chain as MCP). |

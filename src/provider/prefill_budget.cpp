@@ -3,6 +3,7 @@
 #include "agentty/provider/prefill_budget.hpp"
 
 #include "agentty/provider/prompt.hpp"
+#include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
 
 #include <cmath>
@@ -37,7 +38,18 @@ std::size_t PrefillTally::total_tokens() const noexcept {
     return text_tokens() + yours_tokens() + tool_tokens;
 }
 
-PrefillBudget measure(Io io, const std::vector<tools::ToolDef>& catalog,
+std::vector<PricedTool> priced_catalog() {
+    std::vector<PricedTool> out;
+    for (const auto& t : *tools::wire_tools()) {
+        if (!t.advertise) continue;
+        const bool native = t.origin == tools::ToolOrigin::Native;
+        if (native && tools::withheld_by_policy(t)) continue;
+        out.push_back({t.name.value, native, tools::plan::schema_tokens(t)});
+    }
+    return out;
+}
+
+PrefillBudget measure(Io io, const std::vector<PricedTool>& catalog,
                       std::string_view custom_identity) {
     PrefillBudget b;
     for (pf::Identity id : pf::kIdentities)
@@ -60,15 +72,10 @@ PrefillBudget measure(Io io, const std::vector<tools::ToolDef>& catalog,
                            + b.section_bytes[std::to_underlying(S::LearnedMemory)] - both;
 
     for (const auto& t : catalog) {
-        if (!t.advertise) continue;
-        if (t.origin != tools::ToolOrigin::Native) {
-            b.mcp_tokens += tools::plan::schema_tokens(t);
-            continue;
-        }
-        if (tools::withheld_by_policy(t)) continue;
-        const auto i = pf::tool_index(t.name.value);
-        if (i < b.tool_tokens.size()) b.tool_tokens[i] += tools::plan::schema_tokens(t);
-        else b.other_tool_tokens += tools::plan::schema_tokens(t);
+        if (!t.native) { b.mcp_tokens += t.tokens; continue; }
+        const auto i = pf::tool_index(t.name);
+        if (i < b.tool_tokens.size()) b.tool_tokens[i] += t.tokens;
+        else b.other_tool_tokens += t.tokens;
     }
     return b;
 }

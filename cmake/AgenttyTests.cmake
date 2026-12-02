@@ -44,6 +44,7 @@ set(_AGENTTY_CONSOLIDATED
     prefill_compose_test
     prefill_identity_test
     prefill_budget_test
+    prefill_pane_test
     git_review_test
     keep_retrying_test
     tool_definition_pin_test

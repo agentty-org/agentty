@@ -55,7 +55,7 @@ struct ListOpen {
     // or field added to any of those is searchable automatically.
     std::string query;
     // Where a search hit lives: a form pane, or the General hub itself.
-    enum class Pane : std::uint8_t { Rag, Smart, Appearance, Sandbox, WebSearch, Paste, General };
+    enum class Pane : std::uint8_t { Rag, Smart, Appearance, Sandbox, WebSearch, Paste, Prefill, General };
     struct Hit {
         std::string label;      // the row's label, as the pane shows it
         std::string help;

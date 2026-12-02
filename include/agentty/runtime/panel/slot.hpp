@@ -53,6 +53,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -76,6 +77,7 @@
 #include "agentty/runtime/panel/appearance.hpp"
 #include "agentty/runtime/panel/sandbox.hpp"
 #include "agentty/runtime/panel/form.hpp"
+#include "agentty/provider/prefill_budget.hpp"   // Prefill::budget
 
 namespace agentty::ui::panel {
 
@@ -212,6 +214,23 @@ struct PasteSettings : WithFrom {
         return s;
     }();
 };
+// Settings -> Prefill. The rows are rebuilt from the Model after a commit;
+// what is kept here is the measured budget (from a worker, `gen` guards a
+// stale answer) and the IDENTITY.md review state of the two-step approval.
+struct Prefill : WithFrom {
+    agentty::form::Form form;
+    mutable maya::ScrollState scroll = [] {
+        maya::ScrollState s;
+        s.auto_dispatch = false;   // the form layer owns movement
+        return s;
+    }();
+    std::optional<agentty::provider::PrefillBudget> budget;   // none until measured
+    std::uint64_t gen = 0;
+    std::string identity_status;   // "" until measured
+    std::string identity_text;
+    bool reviewing_identity = false;   // first Enter shown the text; next approves
+    bool oauth_preamble = false;
+};
 struct Palette  : agentty::palette::Open, WithFrom {};
 struct Mention         : agentty::mention::Open, WithFrom {};
 struct Symbol          : agentty::symbol::Open, WithFrom {};
@@ -270,7 +289,7 @@ struct Skills          : agentty::skills_panel::Open, WithFrom {};
 
 using Variant = std::variant<
     None,
-    Models, Providers, ThreadList, SmartMode, WebSearch, PasteSettings,
+    Models, Providers, ThreadList, SmartMode, WebSearch, PasteSettings, Prefill,
     Palette, Mention, Symbol,
     CodeBlocks, CodeBlockResult, ToolOutput, Checkpoints,
     Rag, SettingsList, PluginEdit, Appearance, Sandbox, SandboxList, Fork,
@@ -511,6 +530,7 @@ enum class Kind {
     SmartMode,
     WebSearch,
     PasteSettings,
+    Prefill,
     DiffReview,
     Todo,
     Stats,
@@ -528,6 +548,7 @@ enum class Kind {
         Kind operator()(const SmartMode&)       const { return Kind::SmartMode; }
         Kind operator()(const WebSearch&)       const { return Kind::WebSearch; }
         Kind operator()(const PasteSettings&)   const { return Kind::PasteSettings; }
+        Kind operator()(const Prefill&)         const { return Kind::Prefill; }
         Kind operator()(const Palette&)  const { return Kind::Palette; }
         Kind operator()(const Mention&)         const { return Kind::Mention; }
         Kind operator()(const Symbol&)          const { return Kind::Symbol; }
