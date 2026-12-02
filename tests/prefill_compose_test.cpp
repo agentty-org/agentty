@@ -6,6 +6,8 @@
 
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/provider/prompt.hpp"
+#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/provider/selection.hpp"
 
 #include <string>
 #include <string_view>
@@ -77,4 +79,36 @@ TEST_CASE("prompt size follows the ladder") {
         check(n >= prev, std::string{pf::to_string(p)} + " >= previous rung");
         prev = n;
     }
+}
+
+// The TUI turn's overload: the stored config decides the text on every model,
+// so the default config reproduces today's hosted prompt and `local` today's
+// local one, whichever endpoint is selected.
+TEST_CASE("TUI prompt follows the prefill config on every provider") {
+    namespace pr = agentty::provider;
+    const auto anthropic = pr::parse_selection("anthropic");
+    const auto ollama = pr::parse_selection("ollama");
+    const auto agentty_cfg = pf::default_config();
+    const auto local_cfg = pf::apply_profile({}, pf::Profile::Local);
+    check(pr::system_prompt_for(io(), anthropic, agentty_cfg) == pr::system_prompt_for(io(), anthropic),
+          "default config == today's hosted prompt");
+    check(pr::system_prompt_for(io(), ollama, local_cfg) == pr::system_prompt_for(io(), ollama),
+          "local config == today's local prompt");
+    check(pr::system_prompt_for(io(), ollama, agentty_cfg) == pr::default_system_prompt(io(), false),
+          "a local endpoint can take the full prompt");
+    check(pr::system_prompt_for(io(), anthropic, pf::apply_profile({}, pf::Profile::None)).empty(),
+          "none sends no text");
+}
+
+TEST_CASE("AGENTTY_PREFILL_PROFILE parsing") {
+    namespace pr = agentty::provider;
+    check(!pr::parse_prefill_pin(nullptr).pinned && pr::parse_prefill_pin(nullptr).invalid.empty(),
+          "unset pins nothing");
+    check(!pr::parse_prefill_pin("").pinned && pr::parse_prefill_pin("").invalid.empty(),
+          "empty pins nothing");
+    check(pr::parse_prefill_pin("draft").pinned == pf::Profile::Draft, "draft pins draft");
+    const auto bad = pr::parse_prefill_pin("custom");
+    check(!bad.pinned && bad.invalid == "custom", "custom is not a preset");
+    const auto typo = pr::parse_prefill_pin("Draft");
+    check(!typo.pinned && typo.invalid == "Draft", "names are case-sensitive");
 }

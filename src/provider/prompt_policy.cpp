@@ -1,5 +1,7 @@
 #include "agentty/provider/prompt_policy.hpp"
 
+#include <cstdlib>
+
 #include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/prompt.hpp"
@@ -39,6 +41,38 @@ std::string system_prompt_for(Io io, const Selection& selection) {
     // agent/tool/RAG policy plus its provider overlay. Provider adapters only
     // decide how this string is encoded on their wire.
     return system_prompt_with_overlay(io, "anthropic");
+}
+
+std::string system_prompt_for(Io io, const Selection& selection,
+                              const prefill::Config& config,
+                              std::string_view custom_identity) {
+    if (selection.kind == Kind::ExternalAcp) return {};
+    std::string base = compose(io, {config.identity, config.sections, custom_identity});
+    // Same overlay seam as the default path; every overlay is empty today.
+    const std::string overlay = prompt_overlay(
+        selection.kind != Kind::OpenAI ? "anthropic"
+        : selection.is_oauth_native()  ? "chatgpt"
+                                       : "openai");
+    if (overlay.empty()) return base;
+    if (!base.empty() && base.back() != '\n') base.push_back('\n');
+    base.push_back('\n');
+    return base + overlay;
+}
+
+PrefillPin parse_prefill_pin(const char* env_value) {
+    if (env_value == nullptr || *env_value == '\0') return {};
+    if (auto p = prefill::parse_profile(env_value)) return {p, {}};
+    return {std::nullopt, env_value};
+}
+
+const PrefillPin& prefill_pin() noexcept {
+    static const PrefillPin pin = parse_prefill_pin(std::getenv("AGENTTY_PREFILL_PROFILE"));
+    return pin;
+}
+
+prefill::Config effective_prefill(const prefill::Config& stored) {
+    if (const auto& p = prefill_pin().pinned) return prefill::apply_profile(stored, *p);
+    return stored;
 }
 
 bool uses_local_prompt(const Selection& selection) {

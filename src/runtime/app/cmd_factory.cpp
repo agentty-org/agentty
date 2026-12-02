@@ -84,6 +84,14 @@ namespace {
     return std::string_view{id.value}.starts_with("call_salvaged_");
 }
 
+// Whether the prefill config advertises this tool: natives by their group and
+// the per-tool exceptions, MCP and passthrough tools by the MCP switch. Which
+// MCP tools are enabled stays the Plugins pane's call.
+[[nodiscard]] bool prefill_allows(const prefill::Config& c, const tools::ToolDef& t) {
+    if (t.origin == tools::ToolOrigin::Native) return c.tools.enabled(t.name.value);
+    return c.mcp;
+}
+
 } // namespace
 
 // Resolve every PENDING salvaged call in the back assistant message that
@@ -1157,6 +1165,9 @@ Cmd launch_stream(Model& m) {
         // on the worker, meant a turn launched just before a provider switch
         // could build its prompt for the provider the user had already left.
         provider::Selection selection;
+        // Captured from the model like the selection, so a settings change
+        // mid-turn cannot reach a turn already launched.
+        prefill::Config prefill;
     };
 
     return cmd::io_task(
@@ -1218,17 +1229,16 @@ Cmd launch_stream(Model& m) {
         // hosted models). The Ollama transport turns this into options.num_ctx
         // so long agent conversations aren't truncated to Ollama's tiny default.
         req.context_window = model_context_window;
-        // Prompt policy is shared by every entry point. Hosted Claude, Codex,
-        // and OpenAI-compatible models receive the same complete agent/tool/RAG
-        // instructions; only constrained local endpoints use a compact profile.
+        // The TUI turn's text is the user's prefill config (Settings ->
+        // Prefill, or the AGENTTY_PREFILL_PROFILE pin), on every model.
         const auto sel_now = in.selection;
         req.selection = sel_now;   // route to the provider this was built for
-        req.system_prompt = provider::system_prompt_for(io, sel_now);
+        req.system_prompt = provider::system_prompt_for(io, sel_now, in.prefill);
         // Layer 3a (orchestration): teach the Strategic model to keep the
         // thinking and DELEGATE mechanical work to subagents — the
         // orchestrator-workers pattern. Only on the main turn (never on the
         // text-only compaction pass).
-        if (orchestrate && !compacting) {
+        if (orchestrate && !compacting && in.prefill.sections.has(prefill::Section::SmartMode)) {
             // SOTA orchestrator-workers directive (Anthropic, "How we built our
             // multi-agent research system" + the wider orchestrator-workers
             // literature). Encodes the decision RULES for the documented failure
@@ -1522,6 +1532,7 @@ Cmd launch_stream(Model& m) {
                 for (const auto& t : *cat) {
                     if (tools::withheld_by_policy(t)) continue;
                     if (weak_model && weak_hidden(t.name.value)) continue;
+                    if (!prefill_allows(in.prefill, t)) continue;
                     tr.pool.push_back(&t);
                 }
                 tr.loaded = std::move(loaded_tools);
@@ -1594,6 +1605,7 @@ Cmd launch_stream(Model& m) {
             .model_context_window    = model_context_window,
             .cancel                  = cancel,
             .selection               = m.d.selection,
+            .prefill                 = provider::effective_prefill(m.d.persisted.prefill),
         });
 }
 

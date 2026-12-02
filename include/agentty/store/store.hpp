@@ -16,6 +16,7 @@
 #include "agentty/domain/sandbox_config.hpp"
 #include "agentty/domain/web_search_config.hpp"
 #include "agentty/domain/paste_config.hpp"
+#include "agentty/domain/prefill_config.hpp"
 #include "agentty/domain/ui_prefs.hpp"
 #include "agentty/domain/smart_mode.hpp"
 
@@ -293,6 +294,10 @@ struct Settings {
     // field. `configured` stays false until a deliberate edit, so upgrading
     // never changes anyone's sandbox.
     sandbox_cfg::Config sandbox;
+
+    // What the TUI turn sends before the user's prompt (Settings -> Prefill).
+    // The profile is derived from it, never stored.
+    prefill::Config prefill = prefill::default_config();
 
     // Smart Mode (role-based execution routing, docs/design/smart-mode.md).
     // Off by default.
