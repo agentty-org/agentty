@@ -14,6 +14,7 @@ Element providers_panel(const Model& m) {
     if (!picker) return maya::Panel::empty();
 
     Panel::Config cfg;
+    cfg.header_rule = false;   // accent headings stand apart from their rows
     cfg.title      = " Providers ";
     cfg.accent     = highlight;
     cfg.min_width  = kPanelStandard;

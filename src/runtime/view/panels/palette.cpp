@@ -23,6 +23,7 @@ Element palette_panel(const Model& m) {
     for (const auto& s : scored) matches.push_back(s.cmd);
 
     Panel::Config cfg;
+    cfg.header_rule = false;   // accent headings stand apart from their rows
     cfg.title      = " Command Palette ";
     cfg.accent     = highlight;
     cfg.min_width  = kPanelStandard;
