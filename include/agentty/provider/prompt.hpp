@@ -15,12 +15,40 @@
 #include <string_view>
 #include <vector>
 
+#include "agentty/domain/prefill_config.hpp"
 #include "agentty/provider/provider.hpp"   // provider::ToolSpec
 #include "agentty/util/io.hpp"
 
 namespace agentty::provider {
 
 using ToolSpec = provider::ToolSpec;
+
+// The text parts of a prefill: who the model is and which blocks are emitted.
+// Tools are not text; they are planned separately.
+struct Composition {
+    prefill::Identity identity = prefill::Identity::Agentty;
+    prefill::SectionSet sections;
+    // The verified IDENTITY.md body, used when identity == Custom.
+    std::string_view custom_identity;
+};
+
+// The sections a subagent gets: the parent's operational discipline without
+// memory-tools, AGENTS.md, memory, skills or smart-mode.
+inline constexpr prefill::SectionSet kLeanSections{
+    prefill::Section::FileEditing, prefill::Section::Shell,
+    prefill::Section::ToolBatching, prefill::Section::OutputFormatting,
+    prefill::Section::ContextEconomy, prefill::Section::BigCodebases,
+    prefill::Section::SearchStrategy, prefill::Section::InHouseLanguages,
+    prefill::Section::Environment, prefill::Section::SandboxStanza,
+    prefill::Section::ShellNotes,
+};
+
+// The single builder of the system prompt text. Blocks are emitted in a fixed
+// order, each only when its section is on. SmartMode is per-turn and added by
+// the turn builder, so compose ignores it. The Compact identity and the four
+// compact sections are not emitted yet (the local prompt still has its own
+// builders).
+[[nodiscard]] std::string compose(Io, const Composition&);
 
 // The shared base system prompt with live env info (OS/shell stanza, CLAUDE.md
 // tiers, learned-memory blocks, skills catalog).
@@ -31,6 +59,8 @@ using ToolSpec = provider::ToolSpec;
 // on-demand skills catalog — a subagent never calls remember/forget/wipe (not
 // in its allowlist) and doesn't persist facts, so that large block is pure
 // billed dead-weight on its prefix. Default (false) is the full parent prompt.
+// Equivalent to compose() with the agentty preset's text (lean = false) or
+// kLeanSections (lean = true), both with the agentty identity.
 [[nodiscard]] std::string default_system_prompt(Io, bool lean = false);
 
 // Per-provider prompt OVERLAY — a small delta appended to the shared base so a
