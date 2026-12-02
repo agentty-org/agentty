@@ -5,6 +5,9 @@
 
 #include <array>
 #include <string_view>
+#include <tuple>
+
+#include <jaal/core/sendable.hpp>
 
 namespace agentty::prefill {
 namespace {
@@ -55,7 +58,7 @@ constexpr bool ladder_is_cumulative() {
         const Config lo = *detail::preset(rungs[i]);
         const Config hi = *detail::preset(rungs[i + 1]);
         if (!lo.sections.subset_of(hi.sections)) return false;
-        if (!lo.tools.groups().subset_of(hi.tools.groups())) return false;
+        if (!lo.tools.subset_of(hi.tools)) return false;
         if (lo.mcp && !hi.mcp) return false;
         if (lo.identity != hi.identity) return false;
     }
@@ -63,12 +66,12 @@ constexpr bool ladder_is_cumulative() {
 }
 static_assert(ladder_is_cumulative());
 
-// proof: exhaustive - no preset carries per-tool exceptions or a custom identity.
+// proof: exhaustive - every preset sets whole groups and no custom identity.
 constexpr bool presets_are_plain() {
     for (Profile p : kProfiles) {
         if (p == Profile::Custom) continue;
         const Config c = *detail::preset(p);
-        if (c.tools.has_exceptions() || c.identity == Identity::Custom) return false;
+        if (!c.tools.whole_groups() || c.identity == Identity::Custom) return false;
     }
     return true;
 }
@@ -117,35 +120,53 @@ constexpr bool tool_table_well_formed() {
 static_assert(tool_table_well_formed());
 static_assert(group_of("not_a_tool") == ToolGroup::Other);
 
-// evidence: witnesses - ToolSelection keeps one representation per selection.
+// proof: exhaustive - one value per advertised set. Turning a group on and
+// turning each of its tools on one by one give equal selections, for every
+// group; toggling a tool away and back restores the value.
 constexpr bool tool_selection_is_canonical() {
-    const ToolSelection base{ToolGroupSet{ToolGroup::Core}};
-
-    // A no-op toggle stores nothing.
-    ToolSelection a = base;
-    a.set_tool("read", true);
-    a.set_tool("git_log", false);
-    if (!(a == base)) return false;
-
-    // Toggle away and back: the exception is removed again.
-    a.set_tool("read", false);
-    if (a.enabled("read") || !a.has_exceptions()) return false;
-    a.set_tool("read", true);
-    if (!(a == base)) return false;
-
-    // Insertion order does not matter.
-    ToolSelection b = base, c = base;
-    b.set_tool("git_log", true);  b.set_tool("edit", false);
-    c.set_tool("edit", false);    c.set_tool("git_log", true);
-    if (!(b == c) || !b.enabled("git_log") || b.enabled("edit")) return false;
-
-    // A group switch drops that group's exceptions and keeps the others.
-    b.set_group(ToolGroup::Core, true);
-    if (b.exceptions().size() != 1 || !b.enabled("edit") || !b.enabled("git_log")) return false;
-    b.set_group(ToolGroup::Git, false);
-    return b == base;
+    for (ToolGroup g : kToolGroups) {
+        ToolSelection by_group{}, by_tool{};
+        by_group.set_group(g, true);
+        for (const auto& e : kToolTable)
+            if (e.group == g) by_tool.set_tool(e.name, true);
+        if (g == ToolGroup::Other) by_tool.set_tool("not_in_the_table", true);
+        if (!(by_group == by_tool)) return false;
+        if (!by_group.groups().has(g) || !by_group.whole_groups()) return false;
+    }
+    for (const auto& e : kToolTable) {
+        ToolSelection a = ToolSelection{detail::kAllTools};
+        const ToolSelection before = a;
+        a.set_tool(e.name, false);
+        if (a.enabled(e.name) || a == before) return false;
+        a.set_tool(e.name, true);
+        if (!(a == before)) return false;
+    }
+    return true;
 }
 static_assert(tool_selection_is_canonical());
+
+// proof: exhaustive - == is "advertises the same tools": for every pair of
+// presets, equal selections agree on every listed tool and vice versa.
+constexpr bool equality_is_same_tools() {
+    for (Profile p : kProfiles)
+        for (Profile q : kProfiles) {
+            if (p == Profile::Custom || q == Profile::Custom) continue;
+            const auto a = detail::preset(p)->tools, b = detail::preset(q)->tools;
+            bool same = a.other == b.other;
+            for (const auto& e : kToolTable) same = same && a.enabled(e.name) == b.enabled(e.name);
+            if (same != (a == b)) return false;
+        }
+    return true;
+}
+static_assert(equality_is_same_tools());
+
+// proof: by construction - every field is public and owned, so jaal walks it
+// and no opt-in is needed. None is tuple-like, which jaal would treat as opaque.
+static_assert(jaal::Sendable<Config>);
+template <class T>
+concept tuple_like = requires { std::tuple_size<T>::value; };
+static_assert(!tuple_like<Config> && !tuple_like<ToolSelection> && !tuple_like<SectionSet>
+              && !tuple_like<ToolGroupSet>);
 
 // evidence: witnesses - any edit off a preset reports Custom.
 constexpr bool edits_report_custom() {

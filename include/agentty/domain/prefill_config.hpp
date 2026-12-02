@@ -19,7 +19,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace agentty::prefill {
 
@@ -75,44 +74,47 @@ static_assert(std::to_underlying(Identity::Custom) + 1u == kIdentities.size());
 static_assert(std::to_underlying(Section::SmartMode) + 1u == kSections.size());
 static_assert(std::to_underlying(ToolGroup::Other) + 1u == kToolGroups.size());
 
-// A set of enumerators of E, as a bit mask. Equal sets have equal masks, so
-// the defaulted == is set equality.
+// A set of enumerators of E: one bool per enumerator. Every value is a valid
+// set, so the fields can be public: jaal sees inside it (Sendable without an
+// opt-in) and the defaulted == is set equality. Never give it a tuple
+// protocol: jaal treats a tuple-like class as opaque.
 template <class E, std::size_t N>
-class Flags {
-    static_assert(N <= 32);
+struct Flags {
+    std::array<bool, N> on{};
 
-public:
     constexpr Flags() = default;
     constexpr Flags(std::initializer_list<E> es) noexcept {
         for (E e : es) set(e, true);
     }
 
-    [[nodiscard]] constexpr bool has(E e) const noexcept { return (bits_ >> bit(e)) & 1u; }
-    constexpr void set(E e, bool on) noexcept {
-        if (on) bits_ |= std::uint32_t{1} << bit(e);
-        else    bits_ &= ~(std::uint32_t{1} << bit(e));
+    [[nodiscard]] constexpr bool has(E e) const noexcept { return on[index(e)]; }
+    constexpr void set(E e, bool v) noexcept { on[index(e)] = v; }
+    [[nodiscard]] constexpr bool subset_of(const Flags& o) const noexcept {
+        for (std::size_t i = 0; i < N; ++i)
+            if (on[i] && !o.on[i]) return false;
+        return true;
     }
-    [[nodiscard]] constexpr bool subset_of(Flags o) const noexcept {
-        return (bits_ & ~o.bits_) == 0;
+    [[nodiscard]] constexpr bool empty() const noexcept {
+        for (bool b : on)
+            if (b) return false;
+        return true;
     }
-    [[nodiscard]] constexpr bool empty() const noexcept { return bits_ == 0; }
-    [[nodiscard]] constexpr Flags operator|(Flags o) const noexcept {
+    [[nodiscard]] constexpr Flags operator|(const Flags& o) const noexcept {
         Flags r;
-        r.bits_ = bits_ | o.bits_;
+        for (std::size_t i = 0; i < N; ++i) r.on[i] = on[i] || o.on[i];
         return r;
     }
 
-    friend constexpr bool operator==(Flags, Flags) = default;
+    friend constexpr bool operator==(const Flags&, const Flags&) = default;
 
 private:
-    // Enum values only come from the enumerator lists above; a value past N
-    // would make the shift UB, so it is a broken invariant.
-    [[nodiscard]] static constexpr std::uint32_t bit(E e) noexcept {
-        const auto i = static_cast<std::uint32_t>(std::to_underlying(e));
+    // Enum values only come from the enumerator lists above; one past N is a
+    // broken invariant, not an input.
+    [[nodiscard]] static constexpr std::size_t index(E e) noexcept {
+        const auto i = static_cast<std::size_t>(std::to_underlying(e));
         if (i >= N) std::terminate();
         return i;
     }
-    std::uint32_t bits_ = 0;
 };
 
 using SectionSet = Flags<Section, kSections.size()>;
@@ -156,61 +158,87 @@ inline constexpr std::array kToolTable{
     ToolEntry{"question", ToolGroup::Agents},
 };
 
-[[nodiscard]] constexpr ToolGroup group_of(std::string_view native_name) noexcept {
-    for (const auto& e : kToolTable)
-        if (e.name == native_name) return e.group;
-    return ToolGroup::Other;
+// Position of a native tool in kToolTable, or kToolTable.size() when unlisted.
+[[nodiscard]] constexpr std::size_t tool_index(std::string_view native_name) noexcept {
+    for (std::size_t i = 0; i < kToolTable.size(); ++i)
+        if (kToolTable[i].name == native_name) return i;
+    return kToolTable.size();
 }
 
-// Which native tools are advertised: whole groups, plus per-tool exceptions
-// from the Wire tools sub-pane. A set quotient: `toggled_` holds exactly the
-// tools whose state differs from their group, sorted and unique, so one
-// selection has one representation and the defaulted == is its equality.
-class ToolSelection {
-public:
+[[nodiscard]] constexpr ToolGroup group_of(std::string_view native_name) noexcept {
+    const auto i = tool_index(native_name);
+    return i < kToolTable.size() ? kToolTable[i].group : ToolGroup::Other;
+}
+
+// Which native tools are advertised: one bool per tool in kToolTable, plus one
+// shared by every native tool the table does not list yet. Groups are a view
+// over these bools, so a set of advertised tools has exactly one value and the
+// defaulted == is "advertises the same tools". Public for the same reason as
+// Flags; never tuple-like.
+struct ToolSelection {
+    std::array<bool, kToolTable.size()> on{};
+    bool other = false;
+
     constexpr ToolSelection() = default;
-    constexpr explicit ToolSelection(ToolGroupSet groups) noexcept : groups_(groups) {}
-
-    [[nodiscard]] constexpr ToolGroupSet groups() const noexcept { return groups_; }
-    [[nodiscard]] constexpr bool has_exceptions() const noexcept { return !toggled_.empty(); }
-    [[nodiscard]] constexpr const std::vector<std::string>& exceptions() const noexcept {
-        return toggled_;
+    constexpr explicit ToolSelection(ToolGroupSet groups) noexcept {
+        for (ToolGroup g : kToolGroups) set_group(g, groups.has(g));
     }
 
-    [[nodiscard]] constexpr bool enabled(std::string_view native_name) const {
-        return groups_.has(group_of(native_name)) != is_toggled(native_name);
+    [[nodiscard]] constexpr bool enabled(std::string_view native_name) const noexcept {
+        const auto i = tool_index(native_name);
+        return i < on.size() ? on[i] : other;
     }
 
-    // A group switch sets every tool in the group, so its exceptions go.
-    constexpr void set_group(ToolGroup g, bool on) {
-        groups_.set(g, on);
-        std::erase_if(toggled_, [g](const std::string& n) { return group_of(n) == g; });
+    // An unlisted tool shares the Other switch with every unlisted tool.
+    constexpr void set_tool(std::string_view native_name, bool v) noexcept {
+        const auto i = tool_index(native_name);
+        if (i < on.size()) on[i] = v;
+        else other = v;
     }
 
-    constexpr void set_tool(std::string_view native_name, bool on) {
-        const bool group_on = groups_.has(group_of(native_name));
-        const auto at = lower_bound(native_name);
-        const bool present = at != toggled_.end() && *at == native_name;
-        if (on != group_on && !present) toggled_.insert(at, std::string{native_name});
-        if (on == group_on && present) toggled_.erase(at);
+    constexpr void set_group(ToolGroup g, bool v) noexcept {
+        if (g == ToolGroup::Other) other = v;
+        for (std::size_t i = 0; i < on.size(); ++i)
+            if (kToolTable[i].group == g) on[i] = v;
+    }
+
+    // How many of the group's tools are on, out of how many it has. Other
+    // counts as one tool: the unlisted-tool switch.
+    struct Count { std::size_t on = 0, of = 0; };
+    [[nodiscard]] constexpr Count count(ToolGroup g) const noexcept {
+        if (g == ToolGroup::Other) return {other ? 1u : 0u, 1u};
+        Count c;
+        for (std::size_t i = 0; i < on.size(); ++i)
+            if (kToolTable[i].group == g) { ++c.of; c.on += on[i] ? 1u : 0u; }
+        return c;
+    }
+
+    // The groups whose every tool is on.
+    [[nodiscard]] constexpr ToolGroupSet groups() const noexcept {
+        ToolGroupSet out;
+        for (ToolGroup g : kToolGroups) {
+            const auto c = count(g);
+            out.set(g, c.of > 0 && c.on == c.of);
+        }
+        return out;
+    }
+
+    // True when every group is wholly on or wholly off.
+    [[nodiscard]] constexpr bool whole_groups() const noexcept {
+        for (ToolGroup g : kToolGroups) {
+            const auto c = count(g);
+            if (c.on != 0 && c.on != c.of) return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] constexpr bool subset_of(const ToolSelection& o) const noexcept {
+        for (std::size_t i = 0; i < on.size(); ++i)
+            if (on[i] && !o.on[i]) return false;
+        return !other || o.other;
     }
 
     friend constexpr bool operator==(const ToolSelection&, const ToolSelection&) = default;
-
-private:
-    [[nodiscard]] constexpr std::vector<std::string>::const_iterator
-    lower_bound(std::string_view n) const {
-        auto it = toggled_.begin();
-        while (it != toggled_.end() && std::string_view{*it} < n) ++it;
-        return it;
-    }
-    [[nodiscard]] constexpr bool is_toggled(std::string_view n) const {
-        const auto it = lower_bound(n);
-        return it != toggled_.end() && *it == n;
-    }
-
-    ToolGroupSet groups_;
-    std::vector<std::string> toggled_;
 };
 
 struct Config {
