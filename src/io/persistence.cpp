@@ -3221,11 +3221,17 @@ namespace {
 [[nodiscard]] prefill::Config prefill_from_json(const json& j) {
     namespace pf = prefill;
     if (!j.is_object()) return pf::default_config();
-    if (j.contains("profile") && j["profile"].is_string()) {
-        const auto p = pf::parse_profile(j["profile"].get<std::string>());
+    // A "profile" key means a preset; one that names none is unreadable.
+    if (j.contains("profile")) {
+        const auto p = j["profile"].is_string()
+            ? pf::parse_profile(j["profile"].get<std::string>()) : std::nullopt;
         return p ? pf::apply_profile({}, *p) : pf::default_config();
     }
-    // Everything on, then the stored offs applied.
+    // Everything on, then the stored offs applied. An object with none of
+    // the custom keys is not a custom config: the default.
+    if (!j.contains("identity") && !j.contains("sections_off") && !j.contains("tools_off")
+        && !j.contains("other_tools") && !j.contains("mcp"))
+        return pf::default_config();
     pf::Config c;
     c.tools = pf::ToolSelection{pf::detail::kAllTools};
     for (pf::Section s : pf::kSections) c.sections.set(s, true);

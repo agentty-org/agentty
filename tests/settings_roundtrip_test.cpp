@@ -537,7 +537,8 @@ TEST_CASE("settings load: a broken prefill block falls back to the default") {
     namespace pf = agentty::prefill;
     TmpHome home{"prefill-bad"};
     for (const char* bad : {R"({"prefill": "draft"})", R"({"prefill": {"profile": "custom"}})",
-                            R"({"prefill": {"profile": 7}})"}) {
+                            R"({"prefill": {"profile": 7}})", R"({"prefill": {}})"}) {
+        INFO("settings.json: " << bad);
         std::ofstream(home.dir / "settings.json", std::ios::trunc) << bad;
         CHECK(persistence::load_settings(::agentty::IoAccess::grant()).prefill
               == pf::default_config());
