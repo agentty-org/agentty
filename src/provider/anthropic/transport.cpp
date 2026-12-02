@@ -366,12 +366,15 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
         // sequence from a pasted tool output). One bad byte there was failing
         // EVERY turn on every thread with "invalid UTF-8 in conversation"; a
         // single scrub here makes the wire well-formed regardless of source.
-        sys.push_back({
-            {"type", "text"},
-            {"text", scrub_utf8(req.system_prompt)},
-            {"cache_control", kCacheCtl1h}
-        });
-        body["system"] = std::move(sys);
+        // An empty text block is a 400 ("text content blocks must be
+        // non-empty"): the `none` prefill sends no system text at all.
+        if (!req.system_prompt.empty())
+            sys.push_back({
+                {"type", "text"},
+                {"text", scrub_utf8(req.system_prompt)},
+                {"cache_control", kCacheCtl1h}
+            });
+        if (!sys.empty()) body["system"] = std::move(sys);
     }
 
     // Build the messages array directly into a string buffer. Cache
