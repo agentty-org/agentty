@@ -121,6 +121,7 @@ Element thread_list_panel(const Model& m) {
     const bool renaming = !picker->renaming.empty();
 
     Panel::Config cfg;
+    cfg.header_rule = false;   // accent headings stand apart from their rows
     // The title names the scope in force; the Tab hint names the next one.
     const std::string here_name = workspace_name(m.env.cwd);
     const std::string scope_name = picker->only_foreign ? std::string{"Codex & Claude"}

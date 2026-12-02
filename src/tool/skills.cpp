@@ -12,6 +12,7 @@
 #include "agentty/config/inventory.hpp"   // kSkillsLayout — the one declaration
 #include "agentty/util/capped_read.hpp"   // the one capped-read primitive
 #include "agentty/tool/util/fs_helpers.hpp"
+#include "agentty/domain/prefill_config.hpp"   // escape_closing_tags
 #include "agentty/util/dbglog.hpp"
 
 #include <algorithm>
@@ -904,9 +905,9 @@ std::string catalog_block(Io io) {
         // system prompt. Sanitise it so a description cannot smuggle a
         // newline + fake directive into the catalog block (91% of
         // confirmed-malicious skills in Snyk's audit carried injection).
-        m << "- " << sanitize_author_text(s.name, 64);
+        m << "- " << prefill::escape_closing_tags(sanitize_author_text(s.name, 64));
         if (!s.description.empty())
-            m << " — " << sanitize_author_text(s.description, 300);
+            m << " — " << prefill::escape_closing_tags(sanitize_author_text(s.description, 300));
         if (!s.dir.empty()) m << " (" << s.dir.string() << ")";
         m << "\n";
     }

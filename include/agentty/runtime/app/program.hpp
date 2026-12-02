@@ -138,6 +138,7 @@ struct AgenttyApp {
     AGENTTY_FWD_UPDATE(SmartModeMsg)
     AGENTTY_FWD_UPDATE(WebSearchMsg)
     AGENTTY_FWD_UPDATE(PasteSettingsMsg)
+    AGENTTY_FWD_UPDATE(PrefillMsg)
     AGENTTY_FWD_UPDATE(PluginEditMsg)
     AGENTTY_FWD_UPDATE(AppearanceMsg)
     AGENTTY_FWD_UPDATE(SandboxMsg)

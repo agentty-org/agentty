@@ -15,6 +15,7 @@
 #include "agentty/tool/commands.hpp"
 #include "agentty/tool/hooks.hpp"
 #include "agentty/tool/util/sandbox.hpp"   // is_active/describe_state/config_enforceable
+#include "agentty/provider/prompt_policy.hpp"   // prefill_pin, effective_prefill
 
 #include "agentty/runtime/fuzzy.hpp"      // settings search scoring
 
@@ -285,6 +286,21 @@ std::vector<Item> general(const Model& m) {
         out.push_back(std::move(i));
     }
 
+    // Prefill. The profile, and whether the env pins it; no token count here,
+    // that needs files and the tool catalog, which the pane measures itself.
+    {
+        Item i;
+        i.primary = "Prefill";
+        const auto& pin = provider::prefill_pin();
+        const auto cfg = provider::effective_prefill(m.d.persisted.prefill);
+        i.secondary = std::string{prefill::to_string(prefill::detect_profile(cfg))};
+        if (pin.pinned) i.secondary += " \xc2\xb7 pinned by env";
+        i.secondary += " \xc2\xb7 what each turn sends before your prompt";
+        i.hint   = "Enter: configure";
+        i.action = Action::OpenPrefill;
+        out.push_back(std::move(i));
+    }
+
     // Doors to the lists. Each summary answers "anything here?" without
     // opening it.
     const auto door = [&](Category c, std::string secondary) {
@@ -323,6 +339,14 @@ std::vector<Item> general(const Model& m) {
                             : lib.hooks_pending      ? std::string("not approved \xc2\xb7 hooks will not run")
                                                      : std::string("approved \xc2\xb7 active"));
     }
+    // Doors to panes and lists first, then the rows that act in place; each
+    // group alphabetical, case-insensitive, so a row is found by name.
+    const auto key = [](const Item& i) {
+        std::string k = i.primary;
+        for (auto& ch : k) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return std::pair{!opens_pane(i.action), std::move(k)};
+    };
+    std::ranges::stable_sort(out, {}, key);
     return out;
 }
 
@@ -573,6 +597,7 @@ const char* pane_label(ListOpen::Pane p) noexcept {
         case ListOpen::Pane::Sandbox:    return "Sandbox";
         case ListOpen::Pane::WebSearch:  return "Web Search";
         case ListOpen::Pane::Paste:      return "Paste";
+        case ListOpen::Pane::Prefill:    return "Prefill";
         case ListOpen::Pane::General:    return "General";
     }
     return "";

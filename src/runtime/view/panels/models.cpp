@@ -24,6 +24,7 @@ Element models_panel(const Model& m) {
     const auto& rows = m.d.fused_rows;
 
     Panel::Config cfg;
+    cfg.header_rule = false;   // accent headings stand apart from their rows
     // Slot-assign mode: retitle so it's clear the pick fills a Smart Mode
     // role rather than switching the model you're chatting with, and say
     // which provider the list is scoped to (see fused_rows_for_model).

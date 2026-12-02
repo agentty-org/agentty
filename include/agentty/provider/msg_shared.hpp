@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "agentty/domain/prefill_config.hpp"   // escape_closing_tags
 #include "agentty/domain/conversation.hpp"
 #include "agentty/provider/provider.hpp"   // provider::ToolSpec
 #include "agentty/util/image_dims.hpp"      // util::image_within_wire_limits
@@ -346,9 +347,9 @@ inline constexpr const char* kProjectClaudeMd[] = {"CLAUDE.md", ".claude/CLAUDE.
     std::string m = "\n\n<memory>\n";
     m += intro;
     m += "\n";
-    if (!user.empty())    m += "<user-memory>\n"    + user    + "\n</user-memory>\n";
-    if (!project.empty()) m += "<project-memory>\n" + project + "\n</project-memory>\n";
-    if (!local.empty())   m += "<local-memory>\n"   + local   + "\n</local-memory>\n";
+    if (!user.empty())    m += "<user-memory>\n"    + ::agentty::prefill::escape_closing_tags(user)    + "\n</user-memory>\n";
+    if (!project.empty()) m += "<project-memory>\n" + ::agentty::prefill::escape_closing_tags(project) + "\n</project-memory>\n";
+    if (!local.empty())   m += "<local-memory>\n"   + ::agentty::prefill::escape_closing_tags(local)   + "\n</local-memory>\n";
     m += "</memory>";
     return m;
 }
@@ -431,7 +432,7 @@ using agents_md_reader = std::string (*)(const std::filesystem::path&);
         m += "Global guidance from ~/.agentty/AGENTS.md (or ~/.agents/AGENTS.md). "
              "Applies across all projects; overridden by project-level guidance "
              "below.\n";
-        m += global_content;
+        m += ::agentty::prefill::escape_closing_tags(global_content);
         m += "\n</agents-md-global>";
     }
 
@@ -440,7 +441,7 @@ using agents_md_reader = std::string (*)(const std::filesystem::path&);
         m += "\n\n<agents-md>\n";
         m += intro;
         m += "\n";
-        m += content;
+        m += ::agentty::prefill::escape_closing_tags(content);
         m += "\n</agents-md>";
     }
 
@@ -472,7 +473,7 @@ using agents_md_reader = std::string (*)(const std::filesystem::path&);
                          "(https://agents.md). The closest AGENTS.md to the "
                          "working directory wins; treat this as overriding the "
                          "root-level guidance above where they conflict.\n";
-                    m += nested;
+                    m += ::agentty::prefill::escape_closing_tags(nested);
                     m += "\n</agents-md-package>";
                 }
                 break;  // nearest found — stop walking

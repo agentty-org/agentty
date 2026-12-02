@@ -114,19 +114,22 @@ namespace {
 // cache_control breakpoint catches the result); the disk cost is
 // memoized through read_memory_cached so the per-turn footprint is
 // 3× stat() + memcpy of the cached body, not 3× full read.
-[[nodiscard]] std::string collect_memory_blocks(Io) {
-    const auto user_path = wire::resolve_user_claude_md();
+[[nodiscard]] std::string collect_memory_blocks(Io, bool claude_md, bool learned) {
+    const auto user_path = claude_md ? wire::resolve_user_claude_md() : std::filesystem::path{};
     std::string user    = user_path.empty() ? std::string{} : read_memory_cached(user_path);
-    std::string project = wire::join_project_claude_md(
+    std::string project = !claude_md ? std::string{} : wire::join_project_claude_md(
         read_memory_cached(std::filesystem::path{wire::kProjectClaudeMd[0]}),
         read_memory_cached(std::filesystem::path{wire::kProjectClaudeMd[1]}));
-    std::string local   = read_memory_cached(std::filesystem::path{"CLAUDE.local.md"});
+    std::string local   = !claude_md ? std::string{}
+                                     : read_memory_cached(std::filesystem::path{"CLAUDE.local.md"});
 
     // Agent-authored memory (written by the `remember` tool, removed by
     // `forget`). Loaded as tail-N from the per-scope JSONL stores so the
     // prompt stays bounded even if the on-disk files grow.
-    auto learned_user    = tools::memory::load_recent_user();
-    auto learned_project = tools::memory::load_recent_project();
+    auto learned_user    = learned ? tools::memory::load_recent_user()
+                                   : std::vector<tools::memory::Record>{};
+    auto learned_project = learned ? tools::memory::load_recent_project()
+                                   : std::vector<tools::memory::Record>{};
 
     if (user.empty() && project.empty() && local.empty()
         && learned_user.empty() && learned_project.empty()) return {};
@@ -136,9 +139,9 @@ namespace {
       << "Project-specific guidance the user has authored. Treat these "
          "as persistent context for THIS workspace and user; lower tiers "
          "(local, then project, then user) win on conflicting rules.\n";
-    if (!user.empty())    m << "<user-memory>\n"    << user    << "\n</user-memory>\n";
-    if (!project.empty()) m << "<project-memory>\n" << project << "\n</project-memory>\n";
-    if (!local.empty())   m << "<local-memory>\n"   << local   << "\n</local-memory>\n";
+    if (!user.empty())    m << "<user-memory>\n"    << prefill::escape_closing_tags(user) << "\n</user-memory>\n";
+    if (!project.empty()) m << "<project-memory>\n" << prefill::escape_closing_tags(project) << "\n</project-memory>\n";
+    if (!local.empty())   m << "<local-memory>\n"   << prefill::escape_closing_tags(local) << "\n</local-memory>\n";
     auto emit_learned = [&](const char* tag, std::vector<tools::memory::Record> rs) {
         if (rs.empty()) return;
         // Budget the block so a large memory store can't inflate every
@@ -154,7 +157,7 @@ namespace {
              "line is prefixed with the record id — pass that id to "
              "`forget` if the fact is no longer true.\n";
         for (const auto& r : picked.records)
-            m << tools::memory::render_for_prompt(r) << "\n";
+            m << prefill::escape_closing_tags(tools::memory::render_for_prompt(r)) << "\n";
         if (picked.dropped > 0)
             m << "[+" << picked.dropped << " more stored fact(s) not shown "
                  "here to keep the prompt small — they remain on disk; ask "
@@ -204,6 +207,100 @@ namespace {
         wire::resolve_global_agents_md(),
         &read_memory_cached);
 }
+
+// The identity lines. Compact is the local prompt's shorter line.
+constexpr std::string_view kAgenttyIdentity =
+    "You are agentty, a terminal coding assistant. Act, don't ask. "
+    "When the user says something vague (\"edit it\", \"make it "
+    "better\", \"improve it\", \"make it interesting\", \"fix it\"), "
+    "make a reasonable improvement yourself with `edit` — do NOT "
+    "respond with a list of options or clarifying questions. Keep "
+    "prose short; let tool cards speak for themselves. The user "
+    "already sees every tool's output in its card, so don't repeat "
+    "it back unless you need to point at something in it.\n\n";
+constexpr std::string_view kCompactIdentity =
+    "You are agentty, a terminal coding assistant. You are helpful, "
+    "direct, and act on requests instead of asking which option to "
+    "pick. Keep replies concise.\n\n";
+
+// The compact sections of the `local` profile: short imperative rules, which
+// small models follow better than the long policy prose. One text each, shared
+// by every endpoint.
+constexpr std::string_view kConversationMemory =
+    "<conversation-memory>\n"
+    "- The full conversation so far is provided in the messages. "
+    "ALWAYS use earlier messages to answer follow-up questions "
+    "(names, files, decisions the user already gave you).\n"
+    "- If the user told you a fact earlier (e.g. their name), recall "
+    "it from the conversation; never say you don't have it.\n"
+    "</conversation-memory>\n\n";
+constexpr std::string_view kToolRules =
+    "<tool-rules>\n"
+    "- Tools let you read/edit files and run commands. Call a tool "
+    "ONLY when the task needs it (touch files, run a command, search "
+    "the codebase). For greetings, chit-chat, or questions you can "
+    "answer from the conversation, reply in plain text \u2014 do NOT call "
+    "a tool.\n"
+    "- When a task DOES need an action (rename/move/delete a file, run a "
+    "shell command, read or edit code), you MUST actually call the tool. "
+    "NEVER describe the command in prose or a code block and claim it "
+    "ran \u2014 that does nothing.\n"
+    "- To edit an existing file use `edit` (targeted change). Use "
+    "`write` only to create a new file.\n"
+    "- Emit tool calls through the tool-call channel, NOT as JSON or a "
+    "```code block``` in your reply.\n"
+    "- Make ONE tool call at a time and wait for its result before "
+    "the next. Never invent a tool result.\n"
+    "- Never call remember/forget/wipe_memory unless the user asks "
+    "you to remember or forget something.\n"
+    "- For questions about the user's OWN docs, manuals, specs, or "
+    "notes (anything you can't reliably answer from general knowledge), "
+    "call `search_docs` FIRST to retrieve the relevant passages, then "
+    "answer from what it returns. Do NOT guess from memory when the "
+    "answer should come from their documents.\n"
+    "</tool-rules>\n\n";
+// #91: a local model told only "call a tool when needed" pasted code into its
+// reply and then refused a large task as too big for one response.
+constexpr std::string_view kDoingWork =
+    "<doing-work>\n"
+    "- When the user asks you to create, implement, build, change, fix, "
+    "rename, or delete something, DO it with tools. Write files with "
+    "`write`, change them with `edit`, run commands with the shell tool.\n"
+    "- NEVER paste the code (or a command) into your reply instead of "
+    "calling the tool. Code in a reply does nothing \u2014 the user wants "
+    "the files on disk.\n"
+    "- Big tasks are normal here. You are NOT limited to one reply: you "
+    "work in many steps, one tool call at a time, and the user sees each "
+    "file land. So never refuse or apologise that a task is too large "
+    "for a single response. Start with the first file, then the next, "
+    "until it is done.\n"
+    "- If you are unsure what exists, `read` or list the directory "
+    "first. A missing directory is not a reason to stop: `write` "
+    "creates parent directories.\n"
+    "- Never say a file was created, changed, or deleted unless a tool "
+    "you called returned that result.\n"
+    "- A `read` result tagged [cached] still contains the file's "
+    "content: use it, do not read the same file again.\n"
+    "- FINISHING: after a change, verify it ONCE (run the tests or the "
+    "command that shows it works). When that passes, the task is done: "
+    "stop calling tools and write a short summary of what you changed. "
+    "Do not run the same check again.\n"
+    "- If a command cannot start at all (the shell itself fails), say so "
+    "and finish with what you did; retrying will not fix it.\n"
+    "</doing-work>\n\n";
+constexpr std::string_view kOutputRules =
+    "<output-rules>\n"
+    "- Output is rendered as GitHub-flavoured markdown in a terminal. "
+    "Use fenced code blocks for code. Keep tables small. LaTeX math "
+    "renders too: `$\u2026$` inline, `$$\u2026$$` or a ```math fence for "
+    "display (fractions, roots, sums, matrices).\n";
+
+// Sent with whichever formatting text is on when no tool is advertised:
+// without it a model asked to read a file can end the turn silently.
+constexpr std::string_view kNoTools =
+    "No tools are available in this conversation. When a request needs one "
+    "(reading a file, running a command), say so plainly and answer from "
+    "what you already have.\n";
 
 // What the model needs to know about the sandbox, or "" when there is none.
 //
@@ -304,7 +401,9 @@ namespace {
 
 } // namespace
 
-std::string default_system_prompt(Io io, bool lean) {
+// The system prompt the model gets each turn: the identity line, then every
+// section the Composition turns on, always in the same order.
+std::string compose(Io io, const Composition& c) {
 #if MAYA_OS_WINDOWS
     constexpr const char* os_name  = "Windows";
     constexpr const char* shell    = "cmd.exe (Windows Command Prompt)";
@@ -342,16 +441,18 @@ std::string default_system_prompt(Io io, bool lean) {
         util::dbglog("anthropic.system_prompt.cwd", "non-std exception");
     }
 
+    namespace pf = prefill;
+    using S = pf::Section;
+    const auto on = [&](S s) { return c.sections.has(s); };
+
     std::ostringstream oss;
-    oss << "You are agentty, a terminal coding assistant. Act, don't ask. "
-        << "When the user says something vague (\"edit it\", \"make it "
-        << "better\", \"improve it\", \"make it interesting\", \"fix it\"), "
-        << "make a reasonable improvement yourself with `edit` — do NOT "
-        << "respond with a list of options or clarifying questions. Keep "
-        << "prose short; let tool cards speak for themselves. The user "
-        << "already sees every tool's output in its card, so don't repeat "
-        << "it back unless you need to point at something in it.\n\n"
-        << "<file-editing>\n"
+    switch (c.identity) {
+        case pf::Identity::Agentty: oss << kAgenttyIdentity; break;
+        case pf::Identity::Compact: oss << kCompactIdentity; break;
+        case pf::Identity::None:    break;
+        case pf::Identity::Custom:  oss << c.custom_identity << "\n\n"; break;
+    }
+    if (on(S::FileEditing)) oss << "<file-editing>\n"
         << "  - For ANY change to a file that already exists, use `edit`. "
         << "If the file is in conversation history (you wrote it, or you "
         << "read it earlier), construct `edit.old_text` from memory — do "
@@ -380,8 +481,8 @@ std::string default_system_prompt(Io io, bool lean) {
         << "and `edit`. It paints in the tool card before the long fields "
         << "stream — schemas list `path` and `display_description` first "
         << "for that reason, don't reorder.\n"
-        << "</file-editing>\n\n"
-        << "<shell>\n"
+        << "</file-editing>\n\n";
+    if (on(S::Shell)) oss << "<shell>\n"
         << "  - Use the `shell` tool to run commands. It executes each "
         << "command with the operating-system shell named in "
         << "<environment> below — write for THAT shell, not for a shell "
@@ -426,8 +527,8 @@ std::string default_system_prompt(Io io, bool lean) {
         << "`glob: \"*.cpp\"`; and the pattern is ripgrep syntax: `a|b`, "
         << "not `a\\|b`\n"
         << "      `grep … | grep -v x` → `grep` with `exclude: \"x\"`\n"
-        << "</shell>\n\n"
-        << "<tool-batching>\n"
+        << "</shell>\n\n";
+    if (on(S::ToolBatching)) oss << "<tool-batching>\n"
         << "  - Every model round-trip costs seconds. When your next "
         << "steps are INDEPENDENT (no output of one feeds another), "
         << "emit ALL their tool calls in ONE message \xe2\x80\x94 e.g. "
@@ -444,8 +545,9 @@ std::string default_system_prompt(Io io, bool lean) {
         << "one message all start together, so they don't add up to a "
         << "longer wait; they just tie up the turn and pile up as "
         << "cancelled calls when the user steps in.\n"
-        << "</tool-batching>\n\n"
-        << "<output-formatting>\n"
+        << "</tool-batching>\n\n";
+    if (on(S::OutputFormatting)) {
+        oss << "<output-formatting>\n"
         << "  - The TUI renders GFM markdown. A table MUST start its "
         << "header row at the line beginning with `|` and be preceded by "
         << "a blank line. NEVER put lead-in prose on the same line as the "
@@ -465,9 +567,11 @@ std::string default_system_prompt(Io io, bool lean) {
         << "when it helps (`$O(n\\log n)$`, `$$\\frac{-b\\pm\\sqrt{b^2-4ac}}"
         << "{2a}}$$`) instead of ASCII-art or plain-text formulae. Keep "
         << "unknown/exotic macros to a minimum \u2014 they degrade to their "
-        << "name rather than rendering.\n"
-        << "</output-formatting>\n\n"
-        << "<context-economy>\n"
+        << "name rather than rendering.\n";
+        if (c.no_tools) oss << "  - " << kNoTools;
+        oss << "</output-formatting>\n\n";
+    }
+    if (on(S::ContextEconomy)) oss << "<context-economy>\n"
         << "  Every byte you ingest stays in context for the rest of "
         << "the session and pushes the conversation toward auto-"
         << "compaction. Be deliberate:\n"
@@ -500,8 +604,8 @@ std::string default_system_prompt(Io io, bool lean) {
         << "you'll need later, act on it or note the key fact NOW "
         << "(e.g. `remember`) rather than assuming you can re-scroll the "
         << "full dump ten calls from now.\n"
-        << "</context-economy>\n\n"
-        << "<big-codebases>\n"
+        << "</context-economy>\n\n";
+    if (on(S::BigCodebases)) oss << "<big-codebases>\n"
         << "  In a large or unfamiliar repository, call `repo_map` FIRST "
         << "\xe2\x80\x94 one budgeted call returns a PageRank-ranked skeleton "
         << "(top files + definition signatures) that replaces a dozen "
@@ -511,8 +615,8 @@ std::string default_system_prompt(Io io, bool lean) {
         << "whole files. For multi-region investigations, fan out "
         << "parallel `task` explorers \xe2\x80\x94 each returns one condensed "
         << "report instead of leaving raw exploration in your context.\n"
-        << "</big-codebases>\n\n"
-        << "<search-strategy>\n"
+        << "</big-codebases>\n\n";
+    if (on(S::SearchStrategy)) oss << "<search-strategy>\n"
         << "  Code search has THREE layers \xe2\x80\x94 pick the cheapest one "
         << "that answers the question, and escalate only when it comes up "
         << "empty. Using a heavier layer than the question needs is the "
@@ -551,8 +655,8 @@ std::string default_system_prompt(Io io, bool lean) {
         << "\xe2\x80\x94 e.g. `repo_map` to find the 3 files a subsystem lives "
         << "in, then `grep` within them. Never dump whole files when a "
         << "`file:line`, a block, or a symbol read would do.\n"
-        << "</search-strategy>\n\n"
-        << "<in-house-languages>\n"
+        << "</search-strategy>\n\n";
+    if (on(S::InHouseLanguages)) oss << "<in-house-languages>\n"
         << "  When the repo contains an in-house DSL, config dialect, or "
         << "proprietary framework you don't recognise, do NOT guess its "
         << "syntax from general knowledge \xe2\x80\x94 hallucinated constructs in "
@@ -567,24 +671,32 @@ std::string default_system_prompt(Io io, bool lean) {
         << "on DSL files \xe2\x80\x94 identifiers graph even when full parsing "
         << "doesn't. (4) If a grammar/spec file exists (.ebnf, .g4, .proto, "
         << "a SYNTAX.md), read it before writing a single line.\n"
-        << "</in-house-languages>\n\n"
-        << "<environment>\n"
-        << "  os: " << os_name << "\n"
-        << "  shell: " << shell << "\n";
-    if (!cwd.empty()) oss << "  cwd: " << cwd << "\n";
-    oss << sandbox_stanza()
-        << "</environment>\n\n"
-        << "<shell-notes>\n"
-        << shell_hint << "\n"
-        << "</shell-notes>\n\n";
-    // SUBAGENT lean prompt: stop here. The memory-tools protocol, the
-    // user-authored CLAUDE.md tiers, and the skills catalog below are all
-    // parent-only concerns — a subagent can't call the memory tools and
-    // doesn't drive skills the same way, so shipping them just inflates its
-    // billed prefix on every cache miss. Everything above is the operational
-    // discipline a subagent genuinely needs to work well.
-    if (lean) return oss.str();
-    oss << "<memory-tools>\n"
+        << "</in-house-languages>\n\n";
+    if (on(S::ConversationMemory)) oss << kConversationMemory;
+    if (on(S::ToolRules)) oss << kToolRules;
+    if (on(S::DoingWork)) oss << kDoingWork;
+    if (on(S::OutputRules)) {
+        oss << kOutputRules;
+        if (c.no_tools) oss << "- " << kNoTools;
+        oss << "</output-rules>\n\n";
+    }
+    // The sandbox stanza lives inside <environment>, so it needs both.
+    if (on(S::Environment)) {
+        oss << "<environment>\n"
+            << "  os: " << os_name << "\n"
+            << "  shell: " << shell << "\n";
+        if (!cwd.empty()) oss << "  cwd: " << cwd << "\n";
+        if (on(S::SandboxStanza)) oss << sandbox_stanza();
+        oss << "</environment>\n\n";
+    }
+    if (on(S::ShellNotes))
+        oss << "<shell-notes>\n"
+            << shell_hint << "\n"
+            << "</shell-notes>\n\n";
+    // Memory-tools, the user-authored blocks and the skills catalog are parent
+    // concerns: kLeanSections leaves them out for subagents, whose billed
+    // prefix they would only inflate.
+    if (on(S::MemoryTools)) oss << "<memory-tools>\n"
         << "  - If the user asks you to remember something — \"remember "
         << "that...\", \"don't forget X\", \"keep in mind Y\", \"from now "
         << "on...\", \"always do Z\" — you MUST call the `remember` tool. "
@@ -658,16 +770,22 @@ std::string default_system_prompt(Io io, bool lean) {
     // tiers. Standardized public project guidance lands first, personal
     // memory layers on top — same end-of-prompt position so the always-on
     // rules above still anchor first.
-    oss << collect_agents_md_block(io);
+    if (on(S::AgentsMd)) oss << collect_agents_md_block(io);
     // Append CLAUDE.md tiers (User + Project + Local) when present.
     // Lives at the END of the prompt so the always-on rules above
     // anchor first; user-authored memory then layers on top.
-    oss << collect_memory_blocks(io);
+    oss << collect_memory_blocks(io, on(S::ClaudeMd), on(S::LearnedMemory));
     // On-demand skills catalog (names + descriptions only). The full
     // bodies load lazily via the `skill` tool — progressive disclosure
     // keeps the per-request cost to one cheap line per skill.
-    oss << tools::skills::catalog_block(io);
+    if (on(S::Skills)) oss << tools::skills::catalog_block(io);
     return oss.str();
+}
+
+std::string default_system_prompt(Io io, bool lean) {
+    if (lean) return compose(io, {prefill::Identity::Agentty, kLeanSections, {}});
+    const auto cfg = prefill::default_config();
+    return compose(io, {cfg.identity, cfg.sections, {}});
 }
 
 // ---------------------------------------------------------------------------
@@ -719,6 +837,56 @@ std::vector<ToolSpec> default_tools() {
         out.push_back({td.name.value, td.description, td.input_schema});
     }
     return out;
+}
+
+// SOTA orchestrator-workers directive (Anthropic, "How we built our multi-agent
+// research system"). Encodes the rules for the documented failure modes:
+// over-delegation, blind synthesis, dependent work run in parallel, and losing
+// the economic rationale (a cheap worker's context absorbs mechanical breadth).
+std::string smart_mode_block(smart::Complexity cx) {
+    const char* budget =
+        cx == smart::Complexity::Trivial  ? "This turn is trivial \u2014 answer directly. Do NOT spawn any subagent; the delegation overhead exceeds the work."
+      : cx == smart::Complexity::Simple   ? "This turn is simple \u2014 do it yourself, or use at most ONE explorer if you must read widely first. Spawning workers for a one-step task loses time and money."
+      : cx == smart::Complexity::Complex  ? "This turn is complex \u2014 plan the decomposition first, then run SEVERAL workers in parallel for the INDEPENDENT sub-tasks (aim 3+), and synthesise their reports into one verified answer."
+      : "Delegate the clearly-separable mechanical sub-tasks; keep every decision and the synthesis yourself.";
+    return std::string{
+        "\n\n<smart-mode>\n"
+        "You are the STRATEGIC lead of a role-routed team. Your context "
+        "is the expensive resource: spend it on the high-value thinking "
+        "\u2014 architecture, decisions, decomposition, review, synthesis \u2014 and "
+        "push bounded, well-specified MECHANICAL work (broad reading, "
+        "repro runs, mechanical edits) to cheaper workers via the `task` "
+        "tool so their context, not yours, absorbs the bulk.\n"
+        "DELEGATE ONLY WHEN IT PAYS. A `task` costs a full worker "
+        "round-trip; if you could finish the step yourself in one or two "
+        "tool calls, just do it. Delegate breadth (many files, parallel "
+        "threads) and depth you'd rather not spend your own context on \u2014 "
+        "never a single quick lookup.\n"
+        "BRIEF EACH WORKER COMPLETELY: the objective, the exact output "
+        "format you need back, which tools/paths are in scope, and clear "
+        "boundaries (what NOT to touch). Pass a crisp brief \u2014 objective + "
+        "constraints + relevant file:line refs \u2014 NOT your reasoning "
+        "transcript. A vague brief makes workers duplicate effort or miss "
+        "the point; that wasted work is on you.\n"
+        "SEQUENCE vs PARALLEL: run genuinely INDEPENDENT work in parallel "
+        "(launch the tasks together). When one step needs another's "
+        "output (explore \u2192 then edit what you found), sequence them \u2014 "
+        "don't guess at inputs you haven't gathered.\n"
+        "OWN THE ANSWER: a worker's report is evidence, not truth. Verify "
+        "claims that matter (spot-check a cited file:line, re-run a test) "
+        "before you build on them. The final answer is YOURS \u2014 never "
+        "relay a worker report verbatim as your conclusion.\n"
+        "Routing: reading / searching / mapping \u2192 "
+        "task(agent_type:\"explorer\"); edits + build \u2192 "
+        "task(agent_type:\"coder\"); repro / diagnose \u2192 "
+        "task(agent_type:\"tester\"); critical review \u2192 "
+        "task(agent_type:\"reviewer\"). Start wide, then narrow.\n"}
+        + budget + "\n</smart-mode>";
+}
+
+bool sends_smart_mode(const prefill::Config& c, bool orchestrating) noexcept {
+    return orchestrating && c.sections.has(prefill::Section::SmartMode)
+        && c.tools.enabled("task");
 }
 
 } // namespace agentty::provider

@@ -41,6 +41,7 @@
 #include "agentty/provider/chatgpt/codex_oauth.hpp"
 #include "agentty/provider/copilot/copilot_oauth.hpp"
 #include "agentty/provider/kimi/kimi_oauth.hpp"
+#include "agentty/provider/prefill_budget.hpp"
 #include "agentty/runtime/panel/fork.hpp"
 #include "agentty/runtime/panel/form_keys.hpp"
 #include "agentty/runtime/panel/settings/categories.hpp"
@@ -925,6 +926,23 @@ struct ClosePasteSettings {};
 struct PasteSettingsKey { form::keys::Action action; };
 struct PasteSettingsPaste { std::string text; };   // into a focused text row
 
+// ── Prefill (Settings -> Prefill) ────────────────────────────────────
+// What the TUI turn sends before the prompt. The token budget is measured on
+// a worker (it reads files and may connect MCP) and arrives as
+// PrefillMeasured; `gen` drops a stale answer.
+struct OpenPrefill { std::string focus; };
+struct ClosePrefill {};
+struct PrefillKey { form::keys::Action action; };
+struct PrefillPaste { std::string text; };
+struct PrefillMeasured {
+    std::uint64_t gen = 0;
+    provider::PrefillBudget budget;
+    std::string identity_status;   // "verified", or why not
+    std::string identity_text;     // the file's text, for review before approval
+    std::string identity_sha;      // content hash of identity_text
+};
+struct PrefillIdentityApproved { std::string status; };
+
 // ── Plugin editor (detail / add form) ──────────────────────────
 // Opened from the Plugins settings list: `e` on a server row → detail form
 // for THAT server; `a` → add form (kind-first: the kind choice rebuilds the
@@ -1701,6 +1719,11 @@ using WebSearchMsg = std::variant<
 using PasteSettingsMsg = std::variant<
     OpenPasteSettings, ClosePasteSettings, PasteSettingsKey, PasteSettingsPaste>;
 
+// ── Prefill ────────────────────────────────────────────────────────────
+using PrefillMsg = std::variant<
+    OpenPrefill, ClosePrefill, PrefillKey, PrefillPaste, PrefillMeasured,
+    PrefillIdentityApproved>;
+
 // ── Plugin editor (detail / add form) ──────────────────────────
 using PluginEditMsg = std::variant<
     OpenPluginEdit, ClosePluginEdit, PluginEditKey, PluginEditPaste>;
@@ -1767,6 +1790,7 @@ using MsgBase = std::variant<
     msg::SmartModeMsg,
     msg::WebSearchMsg,
     msg::PasteSettingsMsg,
+    msg::PrefillMsg,
     msg::PluginEditMsg,
     msg::AppearanceMsg,
     msg::SandboxMsg,
@@ -1822,6 +1846,7 @@ consteval int leaf_domain_count() {
          + int{in_variant_v<L, msg::SmartModeMsg>}
          + int{in_variant_v<L, msg::WebSearchMsg>}
          + int{in_variant_v<L, msg::PasteSettingsMsg>}
+         + int{in_variant_v<L, msg::PrefillMsg>}
          + int{in_variant_v<L, msg::PluginEditMsg>}
          + int{in_variant_v<L, msg::AppearanceMsg>}
          + int{in_variant_v<L, msg::SandboxMsg>}
@@ -1887,7 +1912,7 @@ static_assert(leaf_domain_count<OpenWebSearch>()             == 1,
 // they must also update the kDomains array used by the dispatcher in
 // update.cpp, which currently exhausts on 12 arms. Mismatch → dispatch
 // switch loses a domain silently.
-static_assert(std::variant_size_v<MsgBase> == 26,
+static_assert(std::variant_size_v<MsgBase> == 27,
               "Msg domain count changed — update the dispatcher in "
               "src/runtime/app/update.cpp and this proof to match");
 

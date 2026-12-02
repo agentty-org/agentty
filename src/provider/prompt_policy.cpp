@@ -1,7 +1,8 @@
 #include "agentty/provider/prompt_policy.hpp"
 
+#include <cstdlib>
+
 #include "agentty/provider/anthropic/transport.hpp"
-#include "agentty/provider/ollama/transport.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/prompt.hpp"
 #include "agentty/provider/selection.hpp"
@@ -30,7 +31,7 @@ std::string system_prompt_for(Io io, const Selection& selection) {
         // gpt-oss the long hosted prompt and none of the local action rules
         // (#91).
         if (uses_local_prompt(selection))
-            return local_system_prompt_for(selection);
+            return local_system_prompt(io);
 
         // Hosted OpenAI-compatible model on the shared base + any openai delta.
         return system_prompt_with_overlay(io, "openai");
@@ -42,6 +43,39 @@ std::string system_prompt_for(Io io, const Selection& selection) {
     return system_prompt_with_overlay(io, "anthropic");
 }
 
+std::string system_prompt_for(Io io, const Selection& selection,
+                              const prefill::Config& config,
+                              std::string_view custom_identity) {
+    if (selection.kind == Kind::ExternalAcp) return {};
+    std::string base = compose(io, {config.identity, config.sections, custom_identity,
+                                    !prefill::advertises_tools(config)});
+    // Same overlay seam as the default path; every overlay is empty today.
+    const std::string overlay = prompt_overlay(
+        selection.kind != Kind::OpenAI ? "anthropic"
+        : selection.is_oauth_native()  ? "chatgpt"
+                                       : "openai");
+    if (overlay.empty()) return base;
+    if (!base.empty() && base.back() != '\n') base.push_back('\n');
+    base.push_back('\n');
+    return base + overlay;
+}
+
+PrefillPin parse_prefill_pin(const char* env_value) {
+    if (env_value == nullptr || *env_value == '\0') return {};
+    if (auto p = prefill::parse_profile(env_value)) return {p, {}};
+    return {std::nullopt, env_value};
+}
+
+const PrefillPin& prefill_pin() noexcept {
+    static const PrefillPin pin = parse_prefill_pin(std::getenv("AGENTTY_PREFILL_PROFILE"));
+    return pin;
+}
+
+prefill::Config effective_prefill(const prefill::Config& stored) {
+    if (const auto& p = prefill_pin().pinned) return prefill::apply_profile(stored, *p);
+    return stored;
+}
+
 bool uses_local_prompt(const Selection& selection) {
     if (selection.kind != Kind::OpenAI || selection.is_oauth_native()) return false;
     const auto& ep = selection.openai_endpoint;
@@ -50,9 +84,25 @@ bool uses_local_prompt(const Selection& selection) {
     return !ep.use_tls && openai::detail::is_local_endpoint(ep);
 }
 
-std::string local_system_prompt_for(const Selection& selection) {
-    return selection.openai_endpoint.native_api ? ollama::system_prompt()
-                                                : openai::local_model_system_prompt();
+bool is_local_model(const Selection& selection, std::string_view model_id) {
+    if (!uses_local_prompt(selection)) return false;
+    return !(model_id.ends_with("-cloud") || model_id.ends_with(":cloud"));
+}
+
+std::string local_prefill_notice(const Selection& selection, std::string_view model_id,
+                                 const prefill::Config& effective, bool pinned) {
+    if (!is_local_model(selection, model_id)) return {};
+    if (prefill::detect_profile(effective) == prefill::Profile::Local) return {};
+    std::string name = model_id.empty() ? std::string{"this model"} : std::string{model_id};
+    return name + " runs on a local server: the local prefill profile usually performs "
+           "best there \xc2\xb7 "
+         + (pinned ? std::string{"pinned by AGENTTY_PREFILL_PROFILE"}
+                   : std::string{"Settings \xe2\x86\x92 Prefill \xe2\x86\x92 Profile"});
+}
+
+std::string local_system_prompt(Io io) {
+    const auto c = prefill::apply_profile({}, prefill::Profile::Local);
+    return compose(io, {c.identity, c.sections, {}});
 }
 
 } // namespace agentty::provider

@@ -391,6 +391,8 @@ public:
     // A section header. Skipped by cursor movement — landing on a label that
     // does nothing is a dead keypress.
     Builder& header(std::string label);
+    // A blank, unselectable row: a header with no label, drawn empty.
+    Builder& spacer();
 
     // A row backed by another overlay: Enter hands off to a real picker
     // instead of opening a dropdown. Use this whenever the candidate set is

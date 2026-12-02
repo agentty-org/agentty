@@ -377,23 +377,6 @@ struct SessionHeaderChoice {
 // one is. Hosted OpenAI/Groq models ignore it harmlessly.
 [[nodiscard]] std::string_view local_model_prompt_addendum();
 
-// Full slim system prompt for local / OpenAI-compat models. Replaces (does
-// NOT append to) the hosted Claude prompt: a short decision-first instruction
-// set + environment block + the user's CLAUDE.md memory tiers + skills
-// catalog. The verbose Claude agentic prose is omitted because it primes small
-// models to over-call tools and leak them as content text.
-[[nodiscard]] std::string local_model_system_prompt();
-
-// The ACTION rules every local-model prompt carries (OpenAI-compat local and
-// Ollama native share this one block so they can't drift again). Exists
-// because of #91: gpt-oss on llama.cpp got a prompt that said "call a tool
-// ONLY when the task needs it" and nothing else, so on "implement UI.md" it
-// pasted code into the reply and then refused ("I can't write the entire
-// codebase in a single response") -- it had never been told that writing
-// files with tools, one at a time across many steps, IS how a big task gets
-// done here.
-[[nodiscard]] std::string_view local_model_action_rules();
-
 // Test-only: feed a complete OpenAI SSE byte buffer through the same parser
 // the live stream uses and collect every dispatched Msg. Lets a unit test
 // verify the delta→Msg translation (text, tool-call assembly, finish_reason,

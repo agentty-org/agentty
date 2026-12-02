@@ -248,6 +248,7 @@ namespace agentty::ui::panel {
         case Kind::SmartMode:       return Msg{CloseSmartMode{}};
         case Kind::WebSearch:       return Msg{CloseWebSearch{}};
         case Kind::PasteSettings:   return Msg{ClosePasteSettings{}};
+        case Kind::Prefill:         return Msg{ClosePrefill{}};
         case Kind::DiffReview:      return Msg{CloseDiffReview{}};
         // Ambient: never swallows, so it never needs rescuing.
         case Kind::Todo:            return Msg{NoOp{}};

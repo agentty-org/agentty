@@ -721,6 +721,11 @@ Builder& Builder::header(std::string label) {
     return *this;
 }
 
+Builder& Builder::spacer() {
+    push(form_, "__spacer." + std::to_string(form_.fields.size()), {}, {}, field::Header{});
+    return *this;
+}
+
 Builder& Builder::pick(std::string id, std::string label, std::string current,
                        std::string help) {
     field::Pick p;

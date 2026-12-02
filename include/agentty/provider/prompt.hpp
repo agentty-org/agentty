@@ -15,6 +15,8 @@
 #include <string_view>
 #include <vector>
 
+#include "agentty/domain/complexity.hpp"
+#include "agentty/domain/prefill_config.hpp"
 #include "agentty/provider/provider.hpp"   // provider::ToolSpec
 #include "agentty/util/io.hpp"
 
@@ -22,15 +24,44 @@ namespace agentty::provider {
 
 using ToolSpec = provider::ToolSpec;
 
-// The shared base system prompt with live env info (OS/shell stanza, CLAUDE.md
-// tiers, learned-memory blocks, skills catalog).
-//
-// `lean` builds a trimmed variant for SUBAGENTS: it keeps the operational
-// discipline (file-editing, shell, context-economy, big-codebases,
-// in-house-languages, environment) but OMITS the memory-tools protocol and the
-// on-demand skills catalog — a subagent never calls remember/forget/wipe (not
-// in its allowlist) and doesn't persist facts, so that large block is pure
-// billed dead-weight on its prefix. Default (false) is the full parent prompt.
+// The text parts of a prefill: who the model is and which blocks are emitted.
+// Tools are not text; they are planned separately.
+struct Composition {
+    prefill::Identity identity = prefill::Identity::Agentty;
+    prefill::SectionSet sections;
+    // The verified IDENTITY.md body, used when identity == Custom.
+    std::string_view custom_identity;
+    // No tool is advertised: the formatting text that is on tells the model so.
+    bool no_tools = false;
+};
+
+// The sections a subagent gets: the parent's operational discipline without
+// memory-tools, AGENTS.md, memory, skills or smart-mode.
+inline constexpr prefill::SectionSet kLeanSections{
+    prefill::Section::FileEditing, prefill::Section::Shell,
+    prefill::Section::ToolBatching, prefill::Section::OutputFormatting,
+    prefill::Section::ContextEconomy, prefill::Section::BigCodebases,
+    prefill::Section::SearchStrategy, prefill::Section::InHouseLanguages,
+    prefill::Section::Environment, prefill::Section::SandboxStanza,
+    prefill::Section::ShellNotes,
+};
+
+// The single builder of the system prompt text. Blocks are emitted in a fixed
+// order, each only when its section is on. SmartMode is per-turn and added by
+// the turn builder, so compose ignores it.
+[[nodiscard]] std::string compose(Io, const Composition&);
+
+// The per-turn <smart-mode> orchestration block, appended to the system
+// prompt by the turn builder. Its last sentence scales with the turn.
+[[nodiscard]] std::string smart_mode_block(smart::Complexity);
+
+// Whether the block is sent: the row is on, Smart Mode orchestrates, and
+// `task`, the tool it tells the model to delegate with, is on the wire.
+[[nodiscard]] bool sends_smart_mode(const prefill::Config&, bool orchestrating) noexcept;
+
+// compose() with the agentty identity and either the agentty preset's
+// sections (the full prompt) or kLeanSections (lean = true, for subagents,
+// which never call the memory tools and do not drive skills).
 [[nodiscard]] std::string default_system_prompt(Io, bool lean = false);
 
 // Per-provider prompt OVERLAY — a small delta appended to the shared base so a

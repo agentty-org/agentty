@@ -986,6 +986,9 @@ struct Model {
     std::optional<std::string> published_tool_profile;
     // Same, for the question tool's switch (PublishQuestions).
     std::optional<bool> published_questions;
+    // The (provider, model) the local-prefill notice was last checked for, so
+    // it shows once per switch (and at startup), never every turn.
+    std::optional<std::pair<std::string, std::string>> prefill_notice_for;
 
     // The process's launch environment, read ONCE by init() and never again.
     //

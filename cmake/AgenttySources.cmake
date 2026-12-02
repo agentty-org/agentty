@@ -51,6 +51,7 @@ set(AGENTTY_IO_SOURCES
     src/util/modelsdev.cpp
     src/domain/complexity.cpp
     src/domain/sandbox_provenance.cpp
+    src/domain/prefill_config.cpp
     src/domain/web_search_config.cpp
     src/domain/question.cpp
     src/i18n/i18n.cpp
@@ -76,6 +77,8 @@ set(AGENTTY_PROVIDER_SOURCES
     src/provider/anthropic/sse.cpp
     src/provider/anthropic/wire_body.cpp
     src/provider/prompt.cpp
+    src/provider/identity.cpp
+    src/provider/prefill_budget.cpp
     src/provider/chatgpt/provider.cpp
     src/provider/chatgpt/codex_oauth.cpp
     src/provider/chatgpt/responses.cpp
@@ -226,6 +229,7 @@ set(AGENTTY_RUNTIME_NOMAIN_SOURCES
     src/runtime/app/update/smart_mode.cpp
     src/runtime/app/update/web_search.cpp
     src/runtime/app/update/paste_settings.cpp
+    src/runtime/app/update/prefill.cpp
     src/runtime/app/update/appearance.cpp
     src/runtime/app/update/sandbox.cpp
     src/runtime/app/update/plugin_edit.cpp
@@ -312,6 +316,7 @@ set(AGENTTY_RUNTIME_NOMAIN_SOURCES
     src/runtime/view/panels/smart_mode.cpp
     src/runtime/view/panels/web_search.cpp
     src/runtime/view/panels/paste_settings.cpp
+    src/runtime/view/panels/prefill.cpp
     src/runtime/view/panels/appearance.cpp
     src/runtime/view/panels/sandbox.cpp
     src/runtime/view/panels/plugin_edit.cpp

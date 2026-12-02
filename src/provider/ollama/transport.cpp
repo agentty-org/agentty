@@ -36,7 +36,7 @@
 #include "agentty/provider/msg_shared.hpp"
 #include "agentty/provider/wire.hpp"
 #include "agentty/provider/debug.hpp"
-#include "agentty/provider/openai/transport.hpp"   // local_model_action_rules (#91)
+#include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/wire_supersede.hpp"
 #include "agentty/runtime/composer_attachment.hpp"
 #include "agentty/tool/util/fs_helpers.hpp"   // util::workspace_root/project_root — AGENTS.md anchor + walk start
@@ -1160,24 +1160,6 @@ void feed_ndjson(StreamCtx& ctx, const char* data, std::size_t len) {
     });
 }
 
-// ── CLAUDE.md memory tiers (user-authored, concise) ─────────────────────────
-// AGENTS.md (AAIF standard, project-scoped) is prepended via
-// wire::agents_md_block so the standardized public project guidance appears
-// BEFORE the personal CLAUDE.md tiers — same ordering the Anthropic prompt
-// uses. Empty/missing AGENTS.md elides the block.
-std::string memory_blocks() {
-    return wire::agents_md_block(
-               "Project guidance following the open AGENTS.md standard "
-               "(agents.md, stewarded by the Agentic AI Foundation under "
-               "the Linux Foundation). Treat as authoritative public "
-               "project conventions.",
-               tools::util::workspace_root(),
-               tools::util::project_root(),
-               wire::resolve_global_agents_md())
-         + wire::claude_md_blocks(
-               "Project-specific guidance the user has authored. Treat these as "
-               "persistent context for THIS workspace and user.");
-}
 
 } // namespace
 
@@ -1531,78 +1513,6 @@ json build_options(const Request& req) {
     return opts;
 }
 
-std::string system_prompt() {
-    std::string cwd;
-    try { cwd = std::filesystem::current_path().string(); }
-    catch (const std::exception& e) { util::dbglog("ollama.system_prompt.cwd", e.what()); }
-    catch (...) { util::dbglog("ollama.system_prompt.cwd", "non-std exception"); }
-
-#if MAYA_OS_WINDOWS
-    const char* os_name = "Windows";
-    const char* shell   = "cmd.exe";
-#elif MAYA_OS_APPLE
-    const char* os_name = "macOS";
-    const char* shell   = "sh";
-#else
-    const char* os_name = "Linux";
-    const char* shell   = "sh";
-#endif
-
-    std::string out;
-    out += "You are agentty, a terminal coding assistant. You are helpful, "
-           "direct, and act on requests instead of asking which option to "
-           "pick. Keep replies concise.\n\n";
-
-    out += "CONVERSATION MEMORY\n"
-           "- The full conversation so far is in the messages above. ALWAYS "
-           "use earlier messages to answer follow-up questions (names, files, "
-           "decisions the user already gave you).\n"
-           "- If the user told you a fact earlier (e.g. their name), recall it "
-           "from the conversation; never say you don't have it.\n\n";
-
-    out += "TOOLS\n"
-           "- Tools let you read/edit files and run commands. Call a tool ONLY "
-           "when the task needs it. For greetings, chit-chat, or questions you "
-           "can answer from the conversation, reply in plain text \xE2\x80\x94 "
-           "do NOT call a tool.\n"
-           "- When a task DOES need an action (rename/move/delete a file, run a "
-           "shell command, read or edit code), you MUST actually call the tool. "
-           "NEVER describe the command in prose or a code block and claim it "
-           "ran \xE2\x80\x94 that does nothing. NEVER say a file was created, "
-           "renamed, or deleted unless a tool you called returned that result.\n"
-           "- To run a shell command (mv, rm, mkdir, git, etc.) call the `bash` "
-           "tool with a `command` argument. There is NO `git` or `mv` tool \xE2\x80\x94 "
-           "use `bash`. To edit an existing file use `edit`; use `write` only to "
-           "create a new file.\n"
-           "- Emit tool calls through the tool-call channel, NOT as JSON or a "
-           "```code block``` in your reply.\n"
-           "- Make ONE tool call at a time and wait for its result. Never "
-           "invent a tool result.\n"
-           "- Never call remember/forget/wipe_memory unless the user asks you "
-           "to remember or forget something.\n"
-           "- For questions about the user's OWN docs, manuals, specs, or "
-           "notes (anything you can't reliably answer from general knowledge), "
-           "call `search_docs` FIRST to retrieve the relevant passages, then "
-           "answer from what it returns. Do NOT guess from memory when the "
-           "answer should come from their documents.\n\n";
-
-    // Shared with the OpenAI-compat local prompt (one source, #91).
-    out += openai::local_model_action_rules();
-
-    out += "OUTPUT\n"
-           "- Output is rendered as GitHub-flavoured markdown in a terminal. "
-           "Use fenced code blocks for code. Keep tables small. LaTeX math "
-           "renders too: `$…$` inline, `$$…$$` or a ```math fence for "
-           "display (fractions, roots, sums, matrices).\n\n";
-
-    out += "ENVIRONMENT\n";
-    out += "- os: ";    out += os_name; out += "\n";
-    out += "- shell: "; out += shell;   out += "\n";
-    if (!cwd.empty()) { out += "- cwd: "; out += cwd; out += "\n"; }
-
-    out += memory_blocks();
-    return out;
-}
 
 void set_memory_salvage_intent(StreamCtx& ctx, const Request& req) {
     std::string text;

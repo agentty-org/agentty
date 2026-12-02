@@ -2741,33 +2741,6 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     });
 }
 
-namespace {
-
-// CLAUDE.md tiers only. The Anthropic prompt also injects agent-authored
-// learned-memory (load_recent_*) and the skills catalog, but those can run to
-// thousands of tokens and demonstrably confuse small local models on simple
-// prompts (a 14b answered "hi" with "I didn't understand" once the learned
-// facts were present). Local models get the concise user-authored CLAUDE.md
-// guidance and nothing else. The user/project/local wrapper is the shared
-// wire::claude_md_blocks (also used by the Ollama transport). AGENTS.md
-// (AAIF standard, project-scoped) is prepended via wire::agents_md_block
-// so the standardized public project guidance appears BEFORE the personal
-// CLAUDE.md tiers — same ordering the Anthropic prompt uses.
-[[nodiscard]] std::string local_memory_blocks() {
-    return wire::agents_md_block(
-               "Project guidance following the open AGENTS.md standard "
-               "(agents.md, stewarded by the Agentic AI Foundation under "
-               "the Linux Foundation). Treat as authoritative public "
-               "project conventions.",
-               tools::util::workspace_root(),
-               tools::util::project_root(),
-               wire::resolve_global_agents_md())
-         + wire::claude_md_blocks(
-               "Project-specific guidance the user has authored. Treat these as "
-               "persistent context for THIS workspace and user.");
-}
-
-} // namespace
 
 std::string_view local_model_prompt_addendum() {
     return
@@ -2776,101 +2749,6 @@ std::string_view local_model_prompt_addendum() {
         "tool when the user asks you to touch files, run a command, or look "
         "something up; then make exactly ONE call and wait for its result. "
         "Never call remember/forget/wipe_memory on your own.";
-}
-
-std::string_view local_model_action_rules() {
-    return
-        "DOING WORK\n"
-        "- When the user asks you to create, implement, build, change, fix, "
-        "rename, or delete something, DO it with tools. Write files with "
-        "`write`, change them with `edit`, run commands with the shell tool.\n"
-        "- NEVER paste the code (or a command) into your reply instead of "
-        "calling the tool. Code in a reply does nothing \u2014 the user wants "
-        "the files on disk.\n"
-        "- Big tasks are normal here. You are NOT limited to one reply: you "
-        "work in many steps, one tool call at a time, and the user sees each "
-        "file land. So never refuse or apologise that a task is too large "
-        "for a single response. Start with the first file, then the next, "
-        "until it is done.\n"
-        "- If you are unsure what exists, `read` or list the directory "
-        "first. A missing directory is not a reason to stop: `write` "
-        "creates parent directories.\n"
-        "- Never say a file was created, changed, or deleted unless a tool "
-        "you called returned that result.\n"
-        "- A `read` result tagged [cached] still contains the file's "
-        "content: use it, do not read the same file again.\n"
-        "- FINISHING: after a change, verify it ONCE (run the tests or the "
-        "command that shows it works). When that passes, the task is done: "
-        "stop calling tools and write a short summary of what you changed. "
-        "Do not run the same check again.\n"
-        "- If a command cannot start at all (the shell itself fails), say so "
-        "and finish with what you did; retrying will not fix it.\n\n";
-}
-
-std::string local_model_system_prompt() {
-    std::string cwd;
-    try { cwd = std::filesystem::current_path().string(); }
-    catch (const std::exception& e) { util::dbglog("openai.local_prompt.cwd", e.what()); }
-    catch (...) { util::dbglog("openai.local_prompt.cwd", "non-std exception"); }
-
-#if MAYA_OS_WINDOWS
-    const char* os_name = "Windows";
-    const char* shell   = "cmd.exe";
-#elif MAYA_OS_APPLE
-    const char* os_name = "macOS";
-    const char* shell   = "sh";
-#else
-    const char* os_name = "Linux";
-    const char* shell   = "sh";
-#endif
-
-    // Tuned for OpenAI-compatible / local models (Ollama, llama.cpp, vLLM).
-    // Plainer and firmer than the Claude prompt: local models follow short
-    // imperative rules better than long prose, and they read recent history
-    // less reliably so the recall reminder is explicit.
-    std::string out;
-    out += "You are agentty, a terminal coding assistant. You are helpful, "
-           "direct, and act on requests instead of asking which option to "
-           "pick. Keep replies concise.\n\n";
-
-    out += "CONVERSATION MEMORY\n"
-           "- The full conversation so far is provided in the messages. "
-           "ALWAYS use earlier messages to answer follow-up questions "
-           "(names, files, decisions the user already gave you).\n"
-           "- If the user told you a fact earlier (e.g. their name), recall "
-           "it from the conversation; do not say you don't have it.\n\n";
-
-    out += "TOOLS\n"
-           "- Tools let you read/edit files and run commands. Call a tool "
-           "ONLY when the task needs it (touch files, run a command, search "
-           "the codebase). For greetings, chit-chat, or questions you can "
-           "answer from the conversation, reply in plain text \u2014 do NOT call "
-           "a tool.\n"
-           "- To edit an existing file use `edit` (targeted change). Use "
-           "`write` only to create a new file.\n"
-           "- Make ONE tool call at a time and wait for its result before "
-           "the next. Never invent a tool result.\n"
-           "- Never call remember/forget/wipe_memory unless the user asks "
-           "you to remember or forget something.\n\n";
-
-    out += local_model_action_rules();
-
-    out += "OUTPUT\n"
-           "- Output is rendered as GitHub-flavoured markdown in a terminal. "
-           "Use fenced code blocks for code. Keep tables small. LaTeX math "
-           "renders too: `$…$` inline, `$$…$$` or a ```math fence for "
-           "display (fractions, roots, sums, matrices).\n\n";
-
-    out += "ENVIRONMENT\n";
-    out += "- os: "; out += os_name; out += "\n";
-    out += "- shell: "; out += shell; out += "\n";
-    if (!cwd.empty()) { out += "- cwd: "; out += cwd; out += "\n"; }
-
-    // User/project CLAUDE.md tiers only. Skills catalog + learned-memory are
-    // omitted for local models (token bloat + confusion on small models);
-    // skills still activate explicitly via /skill-name.
-    out += local_memory_blocks();
-    return out;
 }
 
 // ── Ollama /api/show probe ───────────────────────────────────────────────────

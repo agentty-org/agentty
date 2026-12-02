@@ -273,6 +273,19 @@ inline auto visual_parts(const PasteSettings& p) {
 }
 static_assert(visual::parts_cover_all<PasteSettings>);
 
+inline auto visual_parts(const Prefill& p) {
+    return std::make_tuple(visual::ref(static_cast<const WithFrom&>(p)),
+                           visual::ref(p.form), visual::ref(p.scroll),
+                           visual::exempt,   // budget: projected into form rows
+                           visual::exempt,   // gen: bookkeeping, never drawn
+                           visual::exempt,   // identity_status: in the rows
+                           visual::exempt,   // identity_text: in the review rows
+                           visual::exempt,   // identity_sha: bookkeeping, never drawn
+                           visual::exempt,   // identity_view: decides which rows are built
+                           visual::exempt);  // tools_view: decides which rows are built
+}
+static_assert(visual::parts_cover_all<Prefill>);
+
 inline auto visual_parts(const PluginEdit& p) {
     return std::make_tuple(visual::ref(static_cast<const WithFrom&>(p)),
                            visual::ref(p.form), visual::ref(p.server),

@@ -42,17 +42,6 @@ OverlayReveal& overlay_reveal() {
     return r;
 }
 
-// Byte offset of codepoint `cp` in `s` (s.size() when past the end).
-std::size_t cp_offset(std::string_view s, std::size_t cp) {
-    std::size_t n = 0;
-    for (std::size_t i = 0; i < s.size(); ++i)
-        if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) {
-            if (n == cp) return i;
-            ++n;
-        }
-    return s.size();
-}
-
 // Advance the reveal for `e` and return how many codepoints are typed.
 // Same pacing as the transcript: reasoning 60 cps / 0.55 s lag, adaptive
 // 45..280; tool output 45 / 0.40, adaptive 25..180.
