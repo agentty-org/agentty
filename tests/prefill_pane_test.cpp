@@ -269,6 +269,11 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     for (const auto& e : pf::kToolTable)
         CHECK(pane_of(m).form.find("prefill.tool." + std::string{e.name}) != nullptr);
     CHECK(pane_of(m).form.find("prefill.profile") == nullptr);
+    // Core is a heading with no group switch, and the view opens on its first tool.
+    CHECK(pane_of(m).form.find("prefill.group.core") == nullptr);
+    CHECK(pane_of(m).form.fields.front().label == "Core tools");
+    CHECK(pane_of(m).form.focused()->id
+          == "prefill.tool." + std::string{pf::kToolTable.front().name});
 
     // One tool off: saved, and the config is now custom.
     focus_row(m, "prefill.tool.git_rebase");

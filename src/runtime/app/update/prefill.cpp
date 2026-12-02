@@ -81,7 +81,7 @@ constexpr std::size_t kReviewWidth = 64;
         case pf::Section::ClaudeMd:           return "CLAUDE.md";
         case pf::Section::LearnedMemory:      return "learned memory";
         case pf::Section::Skills:             return "skills";
-        case pf::Section::SmartMode:          return "smart-mode";
+        case pf::Section::SmartMode:          return "smart-mode delegation rules for agents";
     }
     std::terminate();
 }
@@ -108,7 +108,7 @@ constexpr std::size_t kReviewWidth = 64;
         case pf::Section::ClaudeMd:           return "user, project and local files";
         case pf::Section::LearnedMemory:      return "facts saved with `remember`";
         case pf::Section::Skills:             return "catalog of skill names";
-        case pf::Section::SmartMode:          return "delegation rules, only while Smart Mode orchestrates";
+        case pf::Section::SmartMode:          return "when to hand work to subagents; Smart Mode routing works without it";
     }
     std::terminate();
 }
@@ -143,7 +143,7 @@ constexpr std::array kGroups{
     Groups{"Your context",
            {pf::Section::AgentsMd, pf::Section::ClaudeMd, pf::Section::LearnedMemory,
             pf::Section::Skills, pf::Section::MemoryTools}},
-    Groups{"Per turn", {pf::Section::SmartMode}},
+    Groups{"Routing", {pf::Section::SmartMode}},
 };
 
 [[nodiscard]] std::string section_id(pf::Section s) {
@@ -222,6 +222,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         "compact prompt for small models", "everything",
         "your own mix: pick a preset to overwrite every row below"};
     const auto current = pf::detect_profile(cfg);
+    f.header("Posture \xe2\x80\x94 a preset for every row below");
     std::vector<std::string> labels, ids, hints;
     for (pf::Profile p : pf::kProfiles) {
         if (p == pf::Profile::Custom && current != pf::Profile::Custom) continue;
@@ -296,6 +297,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
 
 // The Wire tools view: a switch per group, then one per tool under it. A
 // group reads on only when every tool in it is on; switching it sets them all.
+// Core has no group switch: one keypress would take every hand away.
 form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
                               const pv::PrefillPin& pin) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
@@ -314,7 +316,8 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
 
     for (pf::ToolGroup g : pf::kToolGroups) {
         const auto c = cfg.tools.count(g);
-        f.header(std::string{pf::to_string(g)});
+        const bool core = g == pf::ToolGroup::Core;
+        f.header(core ? std::string{"Core tools"} : std::string{pf::to_string(g)});
         if (g == pf::ToolGroup::Other) {
             f.toggle(std::string{kOtherRow}, "unlisted tools", cfg.tools.other,
                      (b ? tok(b->other_tool_tokens) + " \xc2\xb7 " : std::string{})
@@ -326,11 +329,13 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
         if (b)
             for (std::size_t i = 0; i < pf::kToolTable.size(); ++i)
                 if (pf::kToolTable[i].group == g) cost += b->tool_tokens[i];
-        f.toggle(std::string{kGroupPre} + std::string{pf::to_string(g)},
-                 "all " + std::string{pf::to_string(g)}, c.on == c.of,
-                 std::to_string(c.on) + " / " + std::to_string(c.of) + " on"
-                     + (b ? " \xc2\xb7 " + tok(cost) : std::string{}));
-        locked();
+        if (!core) {
+            f.toggle(std::string{kGroupPre} + std::string{pf::to_string(g)},
+                     "all " + std::string{pf::to_string(g)}, c.on == c.of,
+                     std::to_string(c.on) + " / " + std::to_string(c.of) + " on"
+                         + (b ? " \xc2\xb7 " + tok(cost) : std::string{}));
+            locked();
+        }
         for (std::size_t i = 0; i < pf::kToolTable.size(); ++i) {
             const auto& e = pf::kToolTable[i];
             if (e.group != g) continue;
@@ -517,6 +522,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
             auto* o = m.ui.panel.get<pn::Prefill>();
             if (!o) return Cmd::none();
             o->identity_view = false;
+            o->scroll.y = 0;   // a new list: the old offset would hide its top
             o->identity_status = std::move(e.status);
             rebuild(m, *o, kIdentityFile);
             return measure(m, *o);   // the identity now counts as yours
@@ -531,6 +537,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
                 if (o->tools_view || o->identity_view) {
                     const auto back = o->tools_view ? kToolsRow : kIdentityFile;
                     o->tools_view = o->identity_view = false;
+                    o->scroll.y = 0;   // a new list: the old offset would hide its top
                     rebuild(m, *o, back);
                     return Cmd::none();
                 }
@@ -541,7 +548,9 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
                 const auto* f = o->form.focused();
                 if (f && f->id == kToolsRow) {
                     o->tools_view = true;
+                    o->scroll.y = 0;   // a new list: the old offset would hide its top
                     rebuild(m, *o);
+                    form::move_edge(o->form, false);   // the main pane's cursor index means nothing here
                     return Cmd::none();
                 }
                 // Step one: open the review of the whole file.
@@ -549,6 +558,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
                     if (o->identity_status != "not approved" || o->identity_sha.empty())
                         return Cmd::none();
                     o->identity_view = true;
+                    o->scroll.y = 0;   // a new list: the old offset would hide its top
                     rebuild(m, *o, kApproveRow);
                     return Cmd::none();
                 }
