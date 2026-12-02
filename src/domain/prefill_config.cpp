@@ -108,10 +108,12 @@ constexpr bool tags_avoid_template_tags() {
 }
 static_assert(tags_avoid_template_tags());
 
-// proof: exhaustive - the tool table names each tool once, never as Other.
+// proof: exhaustive - the tool table names each tool once, never as Other,
+// and tool_index finds each entry at its own position.
 constexpr bool tool_table_well_formed() {
     for (std::size_t i = 0; i < kToolTable.size(); ++i) {
         if (kToolTable[i].group == ToolGroup::Other) return false;
+        if (tool_index(kToolTable[i].name) != i) return false;
         for (std::size_t j = i + 1; j < kToolTable.size(); ++j)
             if (kToolTable[i].name == kToolTable[j].name) return false;
     }
@@ -122,8 +124,9 @@ static_assert(group_of("not_a_tool") == ToolGroup::Other);
 
 // proof: exhaustive - one value per advertised set. Turning a group on and
 // turning each of its tools on one by one give equal selections, for every
-// group; toggling a tool away and back restores the value.
-constexpr bool tool_selection_is_canonical() {
+// group; toggling a tool away and back restores the value. Two asserts, as
+// the constexpr step budget is per evaluation and each walks names.
+constexpr bool group_equals_its_tools() {
     for (ToolGroup g : kToolGroups) {
         ToolSelection by_group{}, by_tool{};
         by_group.set_group(g, true);
@@ -133,6 +136,11 @@ constexpr bool tool_selection_is_canonical() {
         if (!(by_group == by_tool)) return false;
         if (!by_group.groups().has(g) || !by_group.whole_groups()) return false;
     }
+    return true;
+}
+static_assert(group_equals_its_tools());
+
+constexpr bool tool_toggle_round_trips() {
     for (const auto& e : kToolTable) {
         ToolSelection a = ToolSelection{detail::kAllTools};
         const ToolSelection before = a;
@@ -143,17 +151,20 @@ constexpr bool tool_selection_is_canonical() {
     }
     return true;
 }
-static_assert(tool_selection_is_canonical());
+static_assert(tool_toggle_round_trips());
 
 // proof: exhaustive - == is "advertises the same tools": for every pair of
 // presets, equal selections agree on every listed tool and vice versa.
+// tool_table_well_formed proves enabled(kToolTable[i].name) reads on[i], so
+// the per-tool check indexes directly instead of re-searching by name (the
+// name search here alone was ~3M constexpr steps).
 constexpr bool equality_is_same_tools() {
     for (Profile p : kProfiles)
         for (Profile q : kProfiles) {
             if (p == Profile::Custom || q == Profile::Custom) continue;
             const auto a = detail::preset(p)->tools, b = detail::preset(q)->tools;
             bool same = a.other == b.other;
-            for (const auto& e : kToolTable) same = same && a.enabled(e.name) == b.enabled(e.name);
+            for (std::size_t i = 0; i < kToolTable.size(); ++i) same = same && a.on[i] == b.on[i];
             if (same != (a == b)) return false;
         }
     return true;
@@ -228,35 +239,30 @@ constexpr bool escape_witnesses() {
         && escape_closing_tags("<agents-md>") == "<agents-md>"
         && escape_closing_tags("</AGENTS-MD >") == "&lt;/AGENTS-MD >"
         && escape_closing_tags("</  memory>") == "&lt;/  memory>"
+        && escape_closing_tags("</\tmemory>") == "&lt;/\tmemory>"
+        && escape_closing_tags("</\r\nagents-md>") == "&lt;/\r\nagents-md>"
         && escape_closing_tags("a</") == "a</";
 }
 static_assert(escape_witnesses());
 
 // evidence: witnesses - one case per IdentityError the bytes can produce,
-// plus the boundaries of each check.
+// plus the boundaries of each check. The 64 KiB cap boundaries live in
+// tests/prefill_config_test.cpp: building and UTF-8-walking 64 KiB costs
+// millions of constexpr steps, past what clang and MSVC allow.
 constexpr bool identity_witnesses() {
     using E = IdentityError;
     auto err = [](std::string_view b, bool ok, E e) {
         const auto r = verify_identity(b, ok);
         return !r && r.error() == e;
     };
-    const std::string at_cap(kIdentityMaxBytes, 'x');
-    const std::string over_cap(kIdentityMaxBytes + 1, 'x');
     return err("", true, E::Empty)
         && err(" \n\t \r\n", true, E::Empty)
-        && err(over_cap, true, E::TooLarge)
-        // At the cap, size passes and the next check decides. Approval off
-        // stops before escaping 64 KiB, which exceeds the constexpr budget.
-        && err(at_cap, false, E::NotApproved)
         && err("bad \xC3", true, E::NotUtf8)            // truncated sequence
         && err("\xC0\xAF", true, E::NotUtf8)            // overlong '/'
         && err("\xED\xA0\x80", true, E::NotUtf8)        // surrogate
         && err("\xF4\x90\x80\x80", true, E::NotUtf8)    // past U+10FFFF
         && verify_identity("caf\xC3\xA9 \xF0\x9F\x99\x82", true).has_value()
         && err("I am a persona.", false, E::NotApproved)
-        // Size and encoding are reported before approval, so the pane says
-        // what to fix before asking for approval.
-        && err(over_cap, false, E::TooLarge)
         && verify_identity("I am a persona.\n\n", true) == "I am a persona."
         && verify_identity("x </agents-md> y", true) == "x &lt;/agents-md> y";
 }

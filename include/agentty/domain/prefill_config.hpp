@@ -296,7 +296,7 @@ inline constexpr ToolGroupSet kAllTools =
 }
 
 // The single definition of what each profile means; nullopt for Custom.
-[[nodiscard]] constexpr std::optional<Config> preset(Profile p) {
+[[nodiscard]] constexpr std::optional<Config> build_preset(Profile p) {
     switch (p) {
         case Profile::None:    return make(Identity::None, {}, {}, false);
         case Profile::Chat:    return make(Identity::Agentty, kChatSections, {}, false);
@@ -308,6 +308,22 @@ inline constexpr ToolGroupSet kAllTools =
         case Profile::Custom:  return std::nullopt;
     }
     std::terminate();
+}
+
+// Every preset, built once. ToolSelection{groups} walks the whole tool table
+// per group, so building presets on every lookup made detect_profile (and the
+// static_asserts over it) blow the 2^20-step constexpr budget clang and MSVC
+// enforce. Indexed by Profile; the Custom slot is unused.
+inline constexpr auto kPresets = [] {
+    std::array<Config, kProfiles.size()> out{};
+    for (Profile p : kProfiles)
+        if (auto c = build_preset(p)) out[std::to_underlying(p)] = *c;
+    return out;
+}();
+
+[[nodiscard]] constexpr std::optional<Config> preset(Profile p) {
+    if (p == Profile::Custom) return std::nullopt;
+    return kPresets[std::to_underlying(p)];
 }
 
 } // namespace detail
@@ -474,7 +490,7 @@ namespace detail {
     while (i < text.size()) {
         if (text[i] == '<' && i + 1 < text.size() && text[i + 1] == '/') {
             std::size_t start = i + 2;
-            while (start < text.size() && text[start] == ' ') ++start;
+            while (start < text.size() && detail::is_space(text[start])) ++start;
             std::size_t end = start;
             while (end < text.size() && detail::tag_char(text[end])) ++end;
             if (end > start && is_emitted_tag(text.substr(start, end - start))) {

@@ -7,6 +7,7 @@
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
 
+#include <optional>
 #include <string>
 
 namespace pf = agentty::prefill;
@@ -43,4 +44,23 @@ TEST_CASE("the core group is exactly the lean core") {
     for (const auto& e : pf::kToolTable)
         if (e.group == pf::ToolGroup::Core) ++core;
     check(core == std::size(tools::plan::kLeanCore), "no extra core tools");
+}
+
+// The 64 KiB boundaries of verify_identity. Runtime, not static_assert: a
+// 64 KiB string walked at compile time exceeds clang's and MSVC's step limit.
+TEST_CASE("identity size cap boundaries") {
+    using E = pf::IdentityError;
+    const std::string at_cap(pf::kIdentityMaxBytes, 'x');
+    const std::string over_cap(pf::kIdentityMaxBytes + 1, 'x');
+    auto err = [](std::string_view b, bool ok) {
+        const auto r = pf::verify_identity(b, ok);
+        return r ? std::optional<E>{} : std::optional<E>{r.error()};
+    };
+    check(err(over_cap, true) == E::TooLarge, "one byte over the cap is refused");
+    // Size and encoding are reported before approval, so the pane says what
+    // to fix before asking for approval.
+    check(err(over_cap, false) == E::TooLarge, "size is checked before approval");
+    check(err(at_cap, false) == E::NotApproved, "at the cap, approval decides");
+    const auto ok = pf::verify_identity(at_cap, true);
+    check(ok.has_value() && ok->size() == pf::kIdentityMaxBytes, "exactly the cap is accepted");
 }
