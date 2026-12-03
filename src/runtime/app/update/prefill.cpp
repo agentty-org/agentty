@@ -18,6 +18,7 @@
 #include "agentty/runtime/app/update/internal.hpp"
 #include "agentty/runtime/app/update.hpp"
 
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -127,23 +128,31 @@ constexpr std::size_t kReviewWidth = 64;
 
 struct Groups {
     std::string_view title;
-    std::initializer_list<pf::Section> rows;
+    std::span<const pf::Section> rows;
 };
+// Named arrays, not initializer_list members: a list's backing array is a
+// temporary, and clang 22 refuses a constexpr table that points at one.
+constexpr std::array kInstructionRows{
+    pf::Section::FileEditing, pf::Section::Shell, pf::Section::ToolBatching,
+    pf::Section::SearchStrategy, pf::Section::ContextEconomy,
+    pf::Section::BigCodebases, pf::Section::InHouseLanguages};
+constexpr std::array kCompactRows{
+    pf::Section::ConversationMemory, pf::Section::ToolRules, pf::Section::DoingWork};
+constexpr std::array kEnvironmentRows{
+    pf::Section::Environment, pf::Section::SandboxStanza, pf::Section::ShellNotes};
+constexpr std::array kContextRows{
+    pf::Section::AgentsMd, pf::Section::ClaudeMd, pf::Section::LearnedMemory,
+    pf::Section::Skills, pf::Section::MemoryTools};
+constexpr std::array kRoutingRows{pf::Section::SmartMode};
+
 // OutputFormatting and OutputRules are one row, the formatting choice, drawn
 // first under agentty's instructions.
 constexpr std::array kGroups{
-    Groups{"agentty's instructions",
-           {pf::Section::FileEditing, pf::Section::Shell, pf::Section::ToolBatching,
-            pf::Section::SearchStrategy, pf::Section::ContextEconomy,
-            pf::Section::BigCodebases, pf::Section::InHouseLanguages}},
-    Groups{"Compact for local models",
-           {pf::Section::ConversationMemory, pf::Section::ToolRules, pf::Section::DoingWork}},
-    Groups{"Environment",
-           {pf::Section::Environment, pf::Section::SandboxStanza, pf::Section::ShellNotes}},
-    Groups{"Your context",
-           {pf::Section::AgentsMd, pf::Section::ClaudeMd, pf::Section::LearnedMemory,
-            pf::Section::Skills, pf::Section::MemoryTools}},
-    Groups{"Routing", {pf::Section::SmartMode}},
+    Groups{"agentty's instructions", kInstructionRows},
+    Groups{"Compact for local models", kCompactRows},
+    Groups{"Environment", kEnvironmentRows},
+    Groups{"Your context", kContextRows},
+    Groups{"Routing", kRoutingRows},
 };
 
 [[nodiscard]] std::string section_id(pf::Section s) {
