@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.72] - 2026-12-03
+
 ### Added
 - **Seventeen new thinking animations.** `plasma` (a flowing plasma field,
   two pixels to a cell), `fractal` (a dive into the Mandelbrot set),
