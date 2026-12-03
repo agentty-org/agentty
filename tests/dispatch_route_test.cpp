@@ -17,7 +17,7 @@
 #include "agtest.hpp"
 
 #include "agentty/provider/dispatch.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
 
 using namespace agentty;

@@ -18,7 +18,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/domain/catalog.hpp"
 #include "agentty/domain/reasoning_off.hpp"
 #include "agentty/provider/error_class.hpp"

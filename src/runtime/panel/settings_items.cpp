@@ -15,7 +15,7 @@
 #include "agentty/tool/commands.hpp"
 #include "agentty/tool/hooks.hpp"
 #include "agentty/tool/util/sandbox.hpp"   // is_active/describe_state/config_enforceable
-#include "agentty/provider/prompt_policy.hpp"   // prefill_pin, effective_prefill
+#include "agentty/prefill/policy.hpp"   // prefill_pin, effective_prefill
 
 #include "agentty/runtime/fuzzy.hpp"      // settings search scoring
 

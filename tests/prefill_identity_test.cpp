@@ -6,7 +6,7 @@
 #include "agtest.hpp"
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/identity.hpp"
+#include "agentty/prefill/identity_file.hpp"
 #include "agentty/scope/scope.hpp"
 
 #include <cstdlib>

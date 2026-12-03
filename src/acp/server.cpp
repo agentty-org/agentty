@@ -40,7 +40,7 @@
 #include "agentty/domain/profile.hpp"
 #include "agentty/io/persistence.hpp"
 #include "agentty/io/shared_file.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/auth_state.hpp"
 #include "agentty/provider/catalog_sources.hpp"
 #include "agentty/provider/error_class.hpp"

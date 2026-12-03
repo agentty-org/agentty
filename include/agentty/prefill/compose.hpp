@@ -9,7 +9,7 @@
 // divergence goes through prompt_overlay() (a small appended DELTA) rather than
 // forking the whole base. Pure string building — no wire, no SSE, no network.
 // The prompt is composed in C++ and baked into the binary; nothing is read
-// from disk at runtime, so there is no prompt-injection surface. See prompt.cpp.
+// from disk at runtime, so there is no prompt-injection surface. See compose.cpp.
 
 #include <string>
 #include <string_view>
@@ -73,7 +73,7 @@ inline constexpr prefill::SectionSet kLeanSections{
 
 // The base prompt with the provider's overlay applied. Callers that know the
 // provider id should prefer this over default_system_prompt() so overlays take
-// effect; the policy layer (prompt_policy.cpp) uses it.
+// effect; the policy layer (policy.cpp) uses it.
 [[nodiscard]] std::string system_prompt_with_overlay(Io, std::string_view provider_id,
                                                      bool lean = false);
 

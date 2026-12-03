@@ -12,7 +12,7 @@
 #include "agentty/tool/util/fs_helpers.hpp"   // set_workspace_root: a posture over a fixture repo
 #include "agentty/tool/util/sandbox_broker.hpp"   // blocked_feed: file denials
 #include "agentty/domain/sandbox_config.hpp"   // Config's default backend
-#include "agentty/provider/prompt.hpp"          // default_system_prompt — the sandbox stanza
+#include "agentty/prefill/compose.hpp"          // default_system_prompt — the sandbox stanza
 
 // Linux-only, like claybin's apply step. The userns case below compiles a
 // plan for a DESCRIBED host, which is portable, but the policy types it needs

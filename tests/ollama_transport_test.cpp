@@ -21,7 +21,7 @@
 
 #include "agtest.hpp"
 
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/ollama/transport.hpp"
 
 using namespace agentty;

@@ -6,7 +6,7 @@
 #include "agtest_fx.hpp"
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/prefill/budget.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/runtime/app/update.hpp"
 #include "agentty/runtime/app/update/internal.hpp"

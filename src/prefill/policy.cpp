@@ -1,10 +1,10 @@
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 
 #include <cstdlib>
 
 #include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/provider/openai/transport.hpp"
-#include "agentty/provider/prompt.hpp"
+#include "agentty/prefill/compose.hpp"
 #include "agentty/provider/selection.hpp"
 
 namespace agentty::provider {

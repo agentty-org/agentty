@@ -12,7 +12,7 @@
 #include "agentty/domain/catalog.hpp"
 #include "agentty/io/persistence.hpp"
 #include "agentty/mcp/client.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/tool/subagent.hpp"
 #include "agentty/util/snapshot.hpp"

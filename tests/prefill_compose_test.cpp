@@ -5,8 +5,8 @@
 #include "agtest.hpp"
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/prompt.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/compose.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
 
 #include <string>

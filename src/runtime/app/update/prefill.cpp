@@ -26,9 +26,9 @@
 #include <maya/core/overload.hpp>
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/identity.hpp"
-#include "agentty/provider/prefill_budget.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/identity_file.hpp"
+#include "agentty/prefill/budget.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/runtime/view/helpers.hpp"   // context_window_label
 #include "agentty/util/capped_read.hpp"
 #include "agentty/scope/scope.hpp"         // content_hash

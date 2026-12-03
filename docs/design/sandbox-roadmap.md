@@ -123,7 +123,7 @@ of child (F2) would add a sixth.
 
 ### F4 — No user-visible distinction between "sandbox blocked it" and "it failed"  *(medium)*
 
-There is a blocked-activity feed and a model-facing stanza (`prompt.cpp`
+There is a blocked-activity feed and a model-facing stanza (`prefill/compose.cpp`
 `sandbox_stanza`), which is good. But on a host where F1 bites, the model just
 sees an opaque spawn error per command, and the banner says
 `sandbox: active (claybin)` because `available()` only checks that *some* wall

@@ -1,6 +1,6 @@
-// agentty::provider - the custom identity file. See identity.hpp.
+// agentty::provider - the custom identity file. See identity_file.hpp.
 
-#include "agentty/provider/identity.hpp"
+#include "agentty/prefill/identity_file.hpp"
 
 #include <maya/runtime.hpp>
 

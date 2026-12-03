@@ -1545,7 +1545,7 @@ std::string describe_state() {
 // denied call. Every one of those wastes a turn and none can work, because the
 // boundary is a kernel decision.
 //
-// The system prompt says a sandbox exists (see provider/prompt.cpp), and that
+// The system prompt says a sandbox exists (see prefill/compose.cpp), and that
 // helps -- but it is thousands of tokens away from the error by the time the
 // error arrives. Attaching the explanation to the OUTPUT puts it where the
 // model is actually looking, at the moment it has to decide what to do next.

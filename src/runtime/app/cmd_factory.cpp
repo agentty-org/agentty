@@ -25,9 +25,9 @@
 #include "agentty/provider/chatgpt/provider.hpp"
 #include "agentty/provider/chatgpt/codex_oauth.hpp"
 #include "agentty/provider/kimi/kimi_oauth.hpp"
-#include "agentty/provider/prompt.hpp"          // smart_mode_block
-#include "agentty/provider/prompt_policy.hpp"
-#include "agentty/provider/identity.hpp"
+#include "agentty/prefill/compose.hpp"          // smart_mode_block
+#include "agentty/prefill/policy.hpp"
+#include "agentty/prefill/identity_file.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/provider/acp_agents.hpp"   // add_acp_agent
 #include "agentty/provider/dispatch.hpp"     // acp_agent_hooks

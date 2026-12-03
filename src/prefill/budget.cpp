@@ -1,8 +1,8 @@
-// agentty::provider - the prefill token calculator. See prefill_budget.hpp.
+// agentty::provider - the prefill token calculator. See budget.hpp.
 
-#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/prefill/budget.hpp"
 
-#include "agentty/provider/prompt.hpp"
+#include "agentty/prefill/compose.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
 

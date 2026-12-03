@@ -12,7 +12,7 @@
 #include <maya/core/overload.hpp>
 
 #include "agentty/runtime/app/update/internal.hpp"
-#include "agentty/provider/prompt_policy.hpp"   // local_prefill_notice
+#include "agentty/prefill/policy.hpp"   // local_prefill_notice
 
 namespace agentty::app {
 

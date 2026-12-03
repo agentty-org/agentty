@@ -77,7 +77,7 @@
 #include "agentty/runtime/panel/appearance.hpp"
 #include "agentty/runtime/panel/sandbox.hpp"
 #include "agentty/runtime/panel/form.hpp"
-#include "agentty/provider/prefill_budget.hpp"   // Prefill::budget
+#include "agentty/prefill/budget.hpp"   // Prefill::budget
 
 namespace agentty::ui::panel {
 

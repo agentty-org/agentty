@@ -32,7 +32,7 @@
  {"q": "claybin sandbox backend that runs shell commands", "gold": ["src/tool/util/sandbox_claybin.cpp"]},
  {"q": "thread list panel key handling", "gold": ["src/runtime/app/update/thread_list.cpp"]},
  {"q": "github copilot chat provider", "gold": ["src/provider/copilot/provider.cpp"]},
- {"q": "system prompt the model gets each turn", "gold": ["src/provider/prompt.cpp"]},
+ {"q": "system prompt the model gets each turn", "gold": ["src/prefill/compose.cpp"]},
  {"q": "run an external acp agent as a provider", "gold": ["src/provider/external_acp_backend.cpp"]},
  {"q": "json-rpc peer that matches responses to requests", "gold": ["src/rpc/peer.cpp"]},
  {"q": "draw the diff review screen", "gold": ["src/runtime/view/diff_review.cpp"]},

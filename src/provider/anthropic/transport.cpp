@@ -1,6 +1,6 @@
 #include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/version.hpp"
-#include "agentty/provider/prompt.hpp"
+#include "agentty/prefill/compose.hpp"
 #include "agentty/provider/anthropic/sse.hpp"
 
 

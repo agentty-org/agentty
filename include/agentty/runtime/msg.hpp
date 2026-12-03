@@ -41,7 +41,7 @@
 #include "agentty/provider/chatgpt/codex_oauth.hpp"
 #include "agentty/provider/copilot/copilot_oauth.hpp"
 #include "agentty/provider/kimi/kimi_oauth.hpp"
-#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/prefill/budget.hpp"
 #include "agentty/runtime/panel/fork.hpp"
 #include "agentty/runtime/panel/form_keys.hpp"
 #include "agentty/runtime/panel/settings/categories.hpp"

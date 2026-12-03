@@ -5,7 +5,7 @@
 // instruction text, plus the per-provider overlay seam. Baked into the binary.
 
 #include <maya/core/target.hpp>
-#include "agentty/provider/prompt.hpp"
+#include "agentty/prefill/compose.hpp"
 
 #include "agentty/provider/msg_shared.hpp"   // wire::home_dir / read_capped_file
 #include "agentty/tool/memory_store.hpp"
