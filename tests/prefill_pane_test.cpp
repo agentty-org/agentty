@@ -6,7 +6,7 @@
 #include "agtest_fx.hpp"
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/prefill/budget.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/runtime/app/update.hpp"
 #include "agentty/runtime/app/update/internal.hpp"
@@ -20,7 +20,6 @@
 using namespace agentty;
 namespace pn = agentty::ui::panel;
 namespace pf = agentty::prefill;
-namespace pv = agentty::provider;
 namespace se = agentty::settings;
 namespace fx = agtest::fx;
 
@@ -63,8 +62,8 @@ bool is_format(pf::Section s) {
 }
 
 // A budget with a known cost per section and tool, for the gauge.
-pv::PrefillBudget fixed_budget() {
-    pv::PrefillBudget b;
+pf::PrefillBudget fixed_budget() {
+    pf::PrefillBudget b;
     for (auto& x : b.section_bytes) x = 35;   // 10 tokens each
     for (auto& x : b.identity_bytes) x = 70;
     for (auto& x : b.tool_tokens) x = 100;
@@ -204,7 +203,7 @@ TEST_CASE("prefill pane: the gauge is the tally of the measured budget") {
     CHECK(!pane_of(m).budget.has_value());
     m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "missing", {}, {}}});
     REQUIRE(pane_of(m).budget.has_value());
-    const auto t = pv::tally(fixed_budget(), m.d.persisted.prefill);
+    const auto t = pf::tally(fixed_budget(), m.d.persisted.prefill);
     const auto& sub = pane_of(m).form.subtitle;
     CHECK(sub.find("measuring") == std::string::npos);
     CHECK(sub.find("tools " + std::to_string(t.tool_tokens / 1000)) != std::string::npos);
@@ -282,8 +281,9 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     for (const auto& e : pf::kToolTable)
         CHECK(pane_of(m).form.find("prefill.tool." + std::string{e.name}) != nullptr);
     CHECK(pane_of(m).form.find("prefill.profile") == nullptr);
-    // Core is a heading with no group switch, and the view opens on its first tool.
-    CHECK(pane_of(m).form.find("prefill.group.core") == nullptr);
+    // Groups are headings only, and the view opens on the first core tool.
+    for (pf::ToolGroup g : pf::kToolGroups)
+        CHECK(pane_of(m).form.find("prefill.group." + std::string{pf::to_string(g)}) == nullptr);
     CHECK(pane_of(m).form.fields.front().label == "Core tools");
     CHECK(pane_of(m).form.focused()->id
           == "prefill.tool." + std::string{pf::kToolTable.front().name});
@@ -294,13 +294,7 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     CHECK(!m2.d.persisted.prefill.tools.enabled("git_rebase"));
     CHECK(pf::detect_profile(m2.d.persisted.prefill) == pf::Profile::Custom);
     CHECK(fx::count<agentty::SaveSettings>(c) == 1);
-    // The group row reads off now that one of its tools is.
-    const auto* grp = pane_of(m2).form.find("prefill.group.git");
-    REQUIRE(grp != nullptr);
-    CHECK(!std::get<form::field::Toggle>(grp->value).on);
-
-    // Switching the group on restores every git tool: agentty again.
-    focus_row(m2, "prefill.group.git");
+    // Switching it back on restores the preset: agentty again.
     auto m3 = send(std::move(m2), key(form::keys::Intent::Activate));
     CHECK(pf::detect_profile(m3.d.persisted.prefill) == pf::Profile::Agentty);
 

@@ -888,9 +888,11 @@ int main() {
     // lowered via env, a strong query must produce a fenced context block
     // that names the source and carries the passage; an off-topic query
     // must produce nothing (no unprompted token spend).
+    // The prompt the hits go with: the agentty preset's sections.
+    const auto kShown = prefill::default_config().sections;
     {
         ::setenv("AGENTTY_RAG_PROACTIVE_MIN", "0.0", 1);
-        auto hit = tools::proactive_retrieve("zebra quagga migration", 3);
+        auto hit = tools::proactive_retrieve("zebra quagga migration", kShown, 3);
         check(hit.has_value(), "proactive_retrieve: strong query yields a hit");
         if (hit) {
             check(hit->block.find("<retrieved-context>") != std::string::npos,
@@ -902,7 +904,7 @@ int main() {
         }
         // With a bar of 1.01 (unreachable), nothing should ever inject.
         ::setenv("AGENTTY_RAG_PROACTIVE_MIN", "1.01", 1);
-        auto none = tools::proactive_retrieve("zebra quagga migration", 3);
+        auto none = tools::proactive_retrieve("zebra quagga migration", kShown, 3);
         check(!none.has_value(),
               "proactive_retrieve: an unreachable bar suppresses injection");
         ::unsetenv("AGENTTY_RAG_PROACTIVE_MIN");
@@ -929,7 +931,7 @@ int main() {
                   "proactive_retrieve: okapi seed doc is indexed");
         }
 
-        auto landed = tools::proactive_retrieve("okapi bongo rainforest", 3);
+        auto landed = tools::proactive_retrieve("okapi bongo rainforest", kShown, 3);
         check(landed.has_value(),
               "proactive_retrieve: single funnel yields the passage");
         if (landed)
@@ -938,9 +940,32 @@ int main() {
 
         // Having injected, a repeat blocking call must dedup it away (the
         // model already saw it this session) — proving commit happened.
-        auto again = tools::proactive_retrieve_blocking("okapi bongo rainforest", 3);
+        auto again = tools::proactive_retrieve_blocking("okapi bongo rainforest", kShown, 3);
         check(!again.has_value(),
               "proactive_retrieve_blocking: commits dedup after injecting");
+        ::unsetenv("AGENTTY_RAG_PROACTIVE_MIN");
+    }
+
+    // ── proactive retrieval × memory: a fact is left out only when the
+    // prompt shows it. The agentty preset renders <learned-memory>, so the
+    // fact is dropped there; the local preset does not, so it is injected.
+    // Order matters: an injection marks the fact seen for the session, so the
+    // dropped case runs first and a wrong injection there fails both checks.
+    {
+        ::setenv("AGENTTY_RAG_PROACTIVE_MIN", "0.0", 1);
+        (void)run("remember", {{"text", "the narwhal tusk senses "
+                                        "brackwater salinity gradients"},
+                               {"scope", "user"}});
+        check(has(run("search_docs", {{"query", "narwhal tusk salinity"}}), "narwhal"),
+              "proactive_retrieve: the narwhal fact is indexed");
+        const auto local = prefill::apply_profile({}, prefill::Profile::Local).sections;
+        auto shown = tools::proactive_retrieve("narwhal tusk salinity", kShown, 3);
+        check(!shown || shown->block.find("narwhal") == std::string::npos,
+              "proactive_retrieve: a fact the prompt shows is not injected");
+        auto hidden = tools::proactive_retrieve("narwhal tusk salinity", local, 3);
+        check(hidden && hidden->block.find("narwhal") != std::string::npos,
+              "proactive_retrieve: a fact the prompt leaves out is injected");
+        (void)run("wipe_memory", {{"scope", "user"}, {"confirm", true}});
         ::unsetenv("AGENTTY_RAG_PROACTIVE_MIN");
     }
 

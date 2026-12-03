@@ -24,6 +24,7 @@
 #include "agentty/runtime/slash.hpp"
 #include "agentty/runtime/app/update.hpp"   // re-enter update() for /actions
 #include "agentty/io/persistence.hpp"   // title_from_first_message (pure)
+#include "agentty/prefill/policy.hpp"   // effective_prefill: the sections this turn's prompt shows
 #include "agentty/provider/chatgpt/provider.hpp"
 #include "agentty/provider/copilot/provider.hpp"
 #include "agentty/provider/registry.hpp"
@@ -38,6 +39,36 @@
 namespace pn = agentty::ui::panel;
 
 namespace agentty::app::detail {
+
+bool wants_proactive_retrieval(std::string_view message) {
+    int words = 0;
+    bool in = false;
+    for (char c : message) {
+        const bool w = std::isalnum(static_cast<unsigned char>(c));
+        if (w && !in) ++words;
+        in = w;
+    }
+    if (words < 3) return false;
+    std::string first;
+    for (char c : message) {
+        if (std::isalpha(static_cast<unsigned char>(c)))
+            first += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else if (!first.empty()) break;
+    }
+    // Tasks for the tools. The first group changes things; the second looks
+    // things up in the workspace (measured: "list the files", "show me the
+    // git log" match the docs' words without the docs answering them).
+    static constexpr std::string_view kTaskVerbs[] = {
+        "edit", "write", "fix", "run", "add", "remove", "delete", "create",
+        "make", "build", "commit", "refactor", "rename", "move", "install",
+        "update", "change", "implement", "test", "format", "rebase", "merge",
+        "list", "find", "show", "search", "grep", "open", "read", "look",
+        "count", "convert", "sort", "give", "translate", "summarise",
+        "summarize", "now"};
+    for (std::string_view v : kTaskVerbs)
+        if (first == v) return false;
+    return true;
+}
 
 namespace {
 
@@ -520,38 +551,10 @@ Cmd submit_message(Model& m) {
             }
             probe.push_back(user.text[i++]);
         }
-        // Knowledge-shaped gate: enough words to be a real question, and
-        // not an imperative file-mutation command (those want grep/edit,
-        // not doc RAG). Cheap heuristics — the confidence bar inside
-        // proactive_retrieve is the real filter; this just avoids wasting a
-        // BM25 pass on "hi" / "edit foo.cpp" / "run the tests".
-        auto word_count = [](const std::string& s) {
-            int n = 0; bool in = false;
-            for (char c : s) {
-                bool w = std::isalnum(static_cast<unsigned char>(c));
-                if (w && !in) ++n;
-                in = w;
-            }
-            return n;
-        };
-        auto looks_imperative = [](const std::string& s) {
-            // Lowercased first word matches a mutation/command verb.
-            std::string w;
-            for (char c : s) {
-                if (std::isalpha(static_cast<unsigned char>(c)))
-                    w += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                else if (!w.empty()) break;
-            }
-            static const char* verbs[] = {
-                "edit","write","fix","run","add","remove","delete","create",
-                "make","build","commit","refactor","rename","move","install",
-                "update","change","implement","test","format","rebase","merge"};
-            for (const char* v : verbs) if (w == v) return true;
-            return false;
-        };
+        // Knowledge-shaped gate (wording only); the corpus-side bar is applied
+        // inside proactive_retrieve.
         const bool slash = !user.text.empty() && user.text.front() == '/';
-        if (proactive_on && !slash && !probe.empty()
-            && word_count(probe) >= 3 && !looks_imperative(probe)) {
+        if (proactive_on && !slash && wants_proactive_retrieval(probe)) {
             proactive_probe = std::move(probe);
         }
     }
@@ -661,14 +664,17 @@ Cmd submit_message(Model& m) {
         if (auto* c = active_ctx(m.s.phase)) c->awaiting_retrieval = rid;
         // The launch is issued by the ProactiveContextReady handler once the
         // grounding is in the transcript. Here we only kick the retrieval.
+        // The funnel keeps a memory fact out of the block only when the
+        // prompt this turn is sent with already shows it.
         launch = Cmd::task_isolated(
             [](maya::Sink<Msg> out, std::stop_token, std::string probe,
-               std::uint64_t id) {
-                auto hit = tools::proactive_retrieve_blocking(probe, /*k=*/3);
+               std::uint64_t id, prefill::SectionSet shown) {
+                auto hit = tools::proactive_retrieve_blocking(probe, shown, /*k=*/3);
                 out.send(Msg{ProactiveContextReady{
                     hit ? std::move(hit->block) : std::string{},
                     hit ? hit->confidence : -1.0, id}});
-            }, std::move(proactive_probe), rid);
+            }, std::move(proactive_probe), rid,
+            prefill::effective_prefill(m.d.persisted.prefill).sections);
     } else {
         perf_stamp("pre_launch_stream");
         launch = cmd::launch_stream(m);

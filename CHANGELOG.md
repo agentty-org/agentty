@@ -14,9 +14,31 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   Thinking animation.
 
 ### Changed
+- **Proactive retrieval skips tasks for the tools.** Messages that start
+  with a workspace lookup (`list ...`, `show me ...`, `find ...`, `search
+  ...`) now skip it, as file-changing commands already did: their words
+  often occur in the docs without the docs answering anything.
+- **The shell-detour reminder follows your prefill.** After three detours
+  in a row it used to say native calls run in parallel, even on the `local`
+  profile, whose rules ask for one call at a time. It now says what the
+  prompt says, or nothing when the prompt is silent on it.
+- **The `local` prompt says how to reach `search_docs`.** Local models
+  usually get the lean tool set, where `search_docs` is not sent; the rule
+  that tells them to search the user's docs first now says to load it with
+  `tool_search` when it is missing.
+- **Prefill → Wire tools lists tools only.** The `all <group>` switch
+  that headed each group is gone; groups are headings, and each tool keeps
+  its own switch.
 - **`random` only picks the showpieces.** The simple styles (spinner, dots,
   shimmer, scanner, flow, typewriter, quiet) are still yours to choose by
   name, but random no longer lands on them.
+
+### Fixed
+- **Proactive retrieval no longer repeats facts the prompt already shows.**
+  It was meant to leave out a remembered fact that the prompt's learned
+  memory already lists, but it never recognised one, so such facts were sent
+  twice. They are now left out, and only when the prompt really shows them:
+  profiles without learned memory (`local`, `build` and below) still get them.
 
 ## [0.9.71] - 2026-12-03
 

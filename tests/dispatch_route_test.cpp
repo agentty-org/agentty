@@ -17,7 +17,7 @@
 #include "agtest.hpp"
 
 #include "agentty/provider/dispatch.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
 
 using namespace agentty;
@@ -269,33 +269,33 @@ TEST_CASE("hosted models share agent prompt policy") {
     const auto chatgpt   = provider::parse_selection("chatgpt");
     const auto local     = provider::parse_selection("llama.cpp");
 
-    const std::string full = provider::system_prompt_for(::agentty::IoAccess::grant(), anthropic);
+    const std::string full = prefill::system_prompt_for(::agentty::IoAccess::grant(), anthropic);
     CHECK(!full.empty());
-    CHECK(provider::system_prompt_for(::agentty::IoAccess::grant(), chatgpt) == full);
-    CHECK(provider::system_prompt_for(::agentty::IoAccess::grant(), local) != full);
+    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), chatgpt) == full);
+    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), local) != full);
 
     // #91: a llama.cpp/vLLM on ANOTHER machine you run is still a local
     // model and must get the local prompt (with its action rules), not the
     // hosted one. It used to need host == localhost exactly.
     auto lan = local;
     lan.openai_endpoint.host = "192.168.1.40";
-    CHECK(provider::system_prompt_for(::agentty::IoAccess::grant(), lan)
-          == provider::system_prompt_for(::agentty::IoAccess::grant(), local));
+    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), lan)
+          == prefill::system_prompt_for(::agentty::IoAccess::grant(), local));
 
     // #91 again: `agentty run` and subagents pick their prompt through
     // uses_local_prompt(). It must agree with the main turn, or a local model
     // there gets the hosted prompt without the "don't refuse" rules.
-    CHECK(provider::uses_local_prompt(local));
-    CHECK(provider::uses_local_prompt(lan));
-    CHECK(!provider::uses_local_prompt(anthropic));
-    CHECK(!provider::uses_local_prompt(chatgpt));
-    CHECK(!provider::uses_local_prompt(provider::parse_selection("groq")));
+    CHECK(prefill::uses_local_prompt(local));
+    CHECK(prefill::uses_local_prompt(lan));
+    CHECK(!prefill::uses_local_prompt(anthropic));
+    CHECK(!prefill::uses_local_prompt(chatgpt));
+    CHECK(!prefill::uses_local_prompt(provider::parse_selection("groq")));
     const auto ollama = provider::parse_selection("ollama");
-    CHECK(provider::uses_local_prompt(ollama));
-    CHECK(provider::local_system_prompt(::agentty::IoAccess::grant())
-          == provider::system_prompt_for(::agentty::IoAccess::grant(), ollama));
-    CHECK(provider::local_system_prompt(::agentty::IoAccess::grant())
-          == provider::system_prompt_for(::agentty::IoAccess::grant(), local));
+    CHECK(prefill::uses_local_prompt(ollama));
+    CHECK(prefill::local_system_prompt(::agentty::IoAccess::grant())
+          == prefill::system_prompt_for(::agentty::IoAccess::grant(), ollama));
+    CHECK(prefill::local_system_prompt(::agentty::IoAccess::grant())
+          == prefill::system_prompt_for(::agentty::IoAccess::grant(), local));
 }
 
 

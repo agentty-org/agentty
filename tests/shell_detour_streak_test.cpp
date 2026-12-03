@@ -8,6 +8,7 @@
 
 #include "agtest.hpp"
 
+#include "agentty/domain/prefill_config.hpp"
 #include "agentty/runtime/app/update/internal.hpp"
 #include "agentty/runtime/model.hpp"
 
@@ -61,4 +62,25 @@ TEST_CASE("shell detour streak adds a reminder from the third in a row") {
     check(m.d.shell_detour_streak == 0, "build resets");
     run(m, 8, "shell", "sed -i 's/a/b/' f", "ok");
     check(m.d.shell_detour_streak == 0, "a write never counts");
+}
+
+// The reminder never contradicts the prompt about issuing several calls.
+TEST_CASE("shell detour reminder agrees with the prompt's batching rule") {
+    namespace pf = agentty::prefill;
+    const auto third = [](pf::Profile p) {
+        Model m;
+        m.d.persisted.prefill = pf::apply_profile({}, p);
+        (void)run(m, 1, "shell", "cat a.cpp");
+        (void)run(m, 2, "shell", "cat b.cpp");
+        return run(m, 3, "shell", "cat c.cpp");
+    };
+    const auto local = third(pf::Profile::Local);     // <tool-rules>: one at a time
+    check(local.find("one call at a time") != std::string::npos, "local: one at a time");
+    check(local.find("parallel") == std::string::npos, "local: no batching advice");
+    const auto full = third(pf::Profile::Agentty);    // <tool-batching>
+    check(full.find("run in parallel") != std::string::npos, "agentty: batching advice");
+    check(full.find("card") == std::string::npos, "no UI word in a model-facing line");
+    const auto chat = third(pf::Profile::Chat);       // neither section
+    check(chat.find("parallel") == std::string::npos
+              && chat.find("one call at a time") == std::string::npos, "chat: silent on it");
 }

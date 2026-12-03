@@ -43,6 +43,7 @@
 #include "agentty/domain/conversation.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/stream_epilogue.hpp"  // complete provider::StreamResult
+#include "agentty/prefill/gather.hpp"   // default_system_prompt
 #include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/runtime/msg.hpp"
 
@@ -98,7 +99,7 @@ int do_capture(const std::string& out_path,
 
     provider::anthropic::Request req;
     req.model         = model.empty() ? std::string{"claude-sonnet-4-5"} : model;
-    req.system_prompt = provider::default_system_prompt(::agentty::IoAccess::grant());
+    req.system_prompt = prefill::default_system_prompt(::agentty::IoAccess::grant());
     req.messages      = t.messages;
     req.max_tokens    = provider::kSafeMaxTokens;
     req.auth          = hdr;

@@ -1,5 +1,5 @@
 #pragma once
-// agentty::provider - the custom identity file (~/.agentty/IDENTITY.md).
+// agentty::prefill - the custom identity file (~/.agentty/IDENTITY.md).
 //
 // The pure checks (size, UTF-8, empty, approved) are prefill::verify_identity.
 // This layer adds what needs the filesystem: resolving the path, refusing a
@@ -18,7 +18,7 @@
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/util/io.hpp"
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 // <user root>/IDENTITY.md; empty when there is no safe user root.
 [[nodiscard]] std::filesystem::path identity_path();
@@ -34,4 +34,4 @@ namespace agentty::provider {
 [[nodiscard]] std::expected<void, prefill::IdentityError>
 approve_identity(Io, const maya::unlocked&, std::string_view reviewed_sha);
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

@@ -18,7 +18,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/domain/catalog.hpp"
 #include "agentty/domain/reasoning_off.hpp"
 #include "agentty/provider/error_class.hpp"
@@ -207,7 +207,7 @@ TEST_CASE("error: the provider's sentence, whatever the body shape (#93)") {
 // normal, and a [cached] read still has the bytes (#92). Every local endpoint
 // now gets the same `local` profile, so one check covers both.
 TEST_CASE("local prompts tell the model to act, not paste (#91)") {
-    const auto p = agentty::provider::local_system_prompt(::agentty::IoAccess::grant());
+    const auto p = agentty::prefill::local_system_prompt(::agentty::IoAccess::grant());
     CHECK(p.find("<doing-work>") != std::string::npos);
     CHECK(p.find("NEVER paste the code") != std::string::npos);
     CHECK(p.find("single response") != std::string::npos);

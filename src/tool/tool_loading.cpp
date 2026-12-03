@@ -12,7 +12,7 @@
 #include "agentty/domain/catalog.hpp"
 #include "agentty/io/persistence.hpp"
 #include "agentty/mcp/client.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/tool/subagent.hpp"
 #include "agentty/util/snapshot.hpp"
@@ -219,8 +219,8 @@ bool auto_lean(const provider::Selection& sel, std::size_t context_window,
     // A server you run (llama.cpp, Ollama, vLLM, LM Studio on this box or
     // the LAN). The model there is almost always small, the prefill is paid
     // on your own GPU, and the compact system prompt already applies to
-    // exactly this set (provider::uses_local_prompt).
-    if (sel.kind == provider::Kind::OpenAI && provider::uses_local_prompt(sel)) return true;
+    // exactly this set (prefill::uses_local_prompt).
+    if (sel.kind == provider::Kind::OpenAI && prefill::uses_local_prompt(sel)) return true;
     // Known size, small: <= 32B total parameters.
     if (!model.empty()) {
         const int b = ModelCapabilities::from_id(model).params_b;

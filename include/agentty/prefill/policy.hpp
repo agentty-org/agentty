@@ -12,19 +12,19 @@
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/util/io.hpp"
 
-namespace agentty::provider {
+namespace agentty::provider { struct Selection; }
 
-struct Selection;
+namespace agentty::prefill {
 
 // The system prompt for every entry point except the TUI turn (ACP, run,
 // subagents): hosted models get the full prompt, self-hosted endpoints the
 // `local` profile. External ACP agents own their own prompt.
-[[nodiscard]] std::string system_prompt_for(Io, const Selection& selection);
+[[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection);
 
 // The interactive TUI turn: the user's prefill config decides the text on
 // every model. ACP still gets "" and the ChatGPT overlay still applies.
 // `custom_identity` is the verified IDENTITY.md body (empty when unused).
-[[nodiscard]] std::string system_prompt_for(Io, const Selection& selection,
+[[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
                                             const prefill::Config& config,
                                             std::string_view custom_identity = {});
 
@@ -45,16 +45,16 @@ struct PrefillPin {
 // True when `selection` gets the compact local-model prompt: an OpenAI-compat
 // server you run (loopback / LAN, plain HTTP). Shared so the main turn and
 // subagents / `agentty run` can't disagree about which prompt a model gets.
-[[nodiscard]] bool uses_local_prompt(const Selection& selection);
+[[nodiscard]] bool uses_local_prompt(const provider::Selection& selection);
 
 // A model served by a server you run: uses_local_prompt, minus Ollama cloud
 // models (`*-cloud`, `*:cloud`), which the local daemon forwards to
 // ollama.com and which are large hosted models (D15).
-[[nodiscard]] bool is_local_model(const Selection& selection, std::string_view model_id);
+[[nodiscard]] bool is_local_model(const provider::Selection& selection, std::string_view model_id);
 
 // The one-line notice for a local model on a profile other than `local`, or
 // empty when there is nothing to say. It sets nothing (D9).
-[[nodiscard]] std::string local_prefill_notice(const Selection& selection,
+[[nodiscard]] std::string local_prefill_notice(const provider::Selection& selection,
                                                std::string_view model_id,
                                                const prefill::Config& effective,
                                                bool pinned);
@@ -63,4 +63,4 @@ struct PrefillPin {
 // prefill profile, the same text on every endpoint.
 [[nodiscard]] std::string local_system_prompt(Io);
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

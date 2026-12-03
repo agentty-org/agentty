@@ -88,8 +88,6 @@ constexpr bool names_round_trip() {
         if (parse_identity(to_string(i)) != i) return false;
     for (Section s : kSections)
         if (parse_section(tag_name(s)) != s) return false;
-    for (ToolGroup g : kToolGroups)
-        if (parse_tool_group(to_string(g)) != g) return false;
     return true;
 }
 static_assert(names_round_trip());

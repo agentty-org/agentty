@@ -11,7 +11,7 @@ and write tools.
 code: `third_party/mcp-cpp/src/tools/util/bash_validate.cpp` (`analyze_detour`,
 `bash_tool_suggestion`), `third_party/mcp-cpp/src/tools/util/shellx.cpp` (parser),
 `third_party/mcp-cpp/src/tools/shell.cpp` (where the tip is added),
-`src/provider/prompt.cpp` (the `<shell>` section),
+`include/agentty/prefill/blocks/instructions/shell.hpp` (the `<shell>` section),
 `src/runtime/app/cmd_factory.cpp` (the `shell=` log field).
 
 ## why it matters

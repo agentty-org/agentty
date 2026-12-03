@@ -40,7 +40,7 @@
 #include "agentty/domain/profile.hpp"
 #include "agentty/io/persistence.hpp"
 #include "agentty/io/shared_file.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/auth_state.hpp"
 #include "agentty/provider/catalog_sources.hpp"
 #include "agentty/provider/error_class.hpp"
@@ -2903,7 +2903,7 @@ StopReason AgentServer::stream_completion(Io io, const Cap& cap, const std::stri
     // local endpoints get the compact profile.
     {
         const auto sel = provider::active();
-        req.system_prompt = provider::system_prompt_for(io, sel);
+        req.system_prompt = prefill::system_prompt_for(io, sel);
         // First-class weak-model support (agent-zero style): weak models on
         // the Ollama native endpoint use the JSON-protocol path (inline tool
         // catalog, single {tool_name,tool_args} object) instead of the native

@@ -191,3 +191,19 @@ TEST_CASE("proactive deferred") {
         check(cmd2.is_none(), "deferred(dup): second delivery is dropped");
     }
 }
+
+// The wording half of the proactive gate: questions pass, tasks for the tools
+// and short messages do not (their words often occur in the docs anyway).
+TEST_CASE("proactive gate: wording") {
+    using agentty::app::detail::wants_proactive_retrieval;
+    for (const char* q : {"how do I pick a prefill profile",
+                          "where are embeddings cached outside the index lock",
+                          "what does AGENTTY_RAG_PROACTIVE_BYTES do",
+                          "why does the sandbox block my proxy"})
+        check(wants_proactive_retrieval(q), std::string{"asks: "} + q);
+    for (const char* q : {"list the files inside ./", "show me the git log",
+                          "now find me any docs page whose lines start with links",
+                          "fix the failing test", "search the repo for TODO comments",
+                          "hi", ""})
+        check(!wants_proactive_retrieval(q), std::string{"skips: "} + q);
+}

@@ -1,15 +1,15 @@
-// agentty::provider - the prefill token calculator. See prefill_budget.hpp.
+// agentty::prefill - the prefill token calculator. See budget.hpp.
 
-#include "agentty/provider/prefill_budget.hpp"
+#include "agentty/prefill/budget.hpp"
 
-#include "agentty/provider/prompt.hpp"
+#include "agentty/prefill/compose.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
 
 #include <cmath>
 #include <utility>
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 namespace pf = prefill;
 using S = pf::Section;
@@ -21,9 +21,9 @@ namespace {
     return s == S::AgentsMd || s == S::ClaudeMd || s == S::LearnedMemory || s == S::Skills;
 }
 
-[[nodiscard]] std::size_t bytes_of(Io io, pf::Identity id, pf::SectionSet s,
+[[nodiscard]] std::size_t bytes_of(const Inputs& in, pf::Identity id, pf::SectionSet s,
                                    std::string_view custom = {}, bool no_tools = false) {
-    return compose(io, {id, s, custom, no_tools}).size();
+    return compose({id, s, custom, no_tools}, in).size();
 }
 
 } // namespace
@@ -49,36 +49,36 @@ std::vector<PricedTool> priced_catalog() {
     return out;
 }
 
-PrefillBudget measure(Io io, const std::vector<PricedTool>& catalog,
+PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
                       std::string_view custom_identity, bool orchestrating) {
     PrefillBudget b;
     b.orchestrating = orchestrating;
     b.smart_mode_bytes = smart_mode_block(smart::Complexity::Standard).size();
     for (pf::Identity id : pf::kIdentities)
-        b.identity_bytes[std::to_underlying(id)] = bytes_of(io, id, {}, custom_identity);
+        b.identity_bytes[std::to_underlying(id)] = bytes_of(in, id, {}, custom_identity);
     // A custom identity that is not verified falls back to the agentty line.
     if (custom_identity.empty())
         b.identity_bytes[std::to_underlying(pf::Identity::Custom)] =
             b.identity_bytes[std::to_underlying(pf::Identity::Agentty)];
 
     for (S s : pf::kSections)
-        b.section_bytes[std::to_underlying(s)] = bytes_of(io, pf::Identity::None, {s});
-    const auto env = bytes_of(io, pf::Identity::None, {S::Environment});
+        b.section_bytes[std::to_underlying(s)] = bytes_of(in, pf::Identity::None, {s});
+    const auto env = bytes_of(in, pf::Identity::None, {S::Environment});
     b.section_bytes[std::to_underlying(S::SandboxStanza)] =
-        bytes_of(io, pf::Identity::None, {S::Environment, S::SandboxStanza}) - env;
+        bytes_of(in, pf::Identity::None, {S::Environment, S::SandboxStanza}) - env;
 
     // ClaudeMd and LearnedMemory share one <memory> wrapper; this is what the
     // two separate measurements count twice (0 when either is empty).
-    const auto both = bytes_of(io, pf::Identity::None, {S::ClaudeMd, S::LearnedMemory});
+    const auto both = bytes_of(in, pf::Identity::None, {S::ClaudeMd, S::LearnedMemory});
     b.memory_overlap_bytes = b.section_bytes[std::to_underlying(S::ClaudeMd)]
                            + b.section_bytes[std::to_underlying(S::LearnedMemory)] - both;
 
     const pf::SectionSet fmt{S::OutputFormatting};
-    b.no_tools_bytes = bytes_of(io, pf::Identity::None, fmt, {}, true)
-                     - bytes_of(io, pf::Identity::None, fmt);
+    b.no_tools_bytes = bytes_of(in, pf::Identity::None, fmt, {}, true)
+                     - bytes_of(in, pf::Identity::None, fmt);
     const pf::SectionSet rules{S::OutputRules};
-    b.no_tools_compact_bytes = bytes_of(io, pf::Identity::None, rules, {}, true)
-                             - bytes_of(io, pf::Identity::None, rules);
+    b.no_tools_compact_bytes = bytes_of(in, pf::Identity::None, rules, {}, true)
+                             - bytes_of(in, pf::Identity::None, rules);
 
     for (const auto& t : catalog) {
         if (!t.native) { b.mcp_tokens += t.tokens; continue; }
@@ -118,4 +118,4 @@ std::size_t section_tokens(const PrefillBudget& b, pf::Section s) {
     return tokens_of_bytes(b.section_bytes[std::to_underlying(s)]);
 }
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

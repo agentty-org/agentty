@@ -460,6 +460,7 @@ endfunction()
 agentty_objlib(agentty_io_obj        ${AGENTTY_IO_SOURCES})
 agentty_objlib(agentty_workspace_obj ${AGENTTY_WORKSPACE_SOURCES})
 agentty_objlib(agentty_airgap_obj    ${AGENTTY_AIRGAP_SOURCES})
+agentty_objlib(agentty_prefill_obj   ${AGENTTY_PREFILL_SOURCES})
 agentty_objlib(agentty_provider_obj  ${AGENTTY_PROVIDER_SOURCES})
 agentty_objlib(agentty_diff_obj      ${AGENTTY_DIFF_SOURCES})
 agentty_objlib(agentty_rag_obj       ${AGENTTY_RAG_SOURCES})
@@ -496,6 +497,7 @@ set(AGENTTY_SHARED_OBJECTS
     $<TARGET_OBJECTS:agentty_io_obj>
     $<TARGET_OBJECTS:agentty_workspace_obj>
     $<TARGET_OBJECTS:agentty_airgap_obj>
+    $<TARGET_OBJECTS:agentty_prefill_obj>
     $<TARGET_OBJECTS:agentty_provider_obj>
     $<TARGET_OBJECTS:agentty_diff_obj>
     $<TARGET_OBJECTS:agentty_rag_obj>

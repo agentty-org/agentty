@@ -135,7 +135,7 @@ The choice is saved in `settings.json`. A [forked thread](/docs/fork) can have i
 export AGENTTY_RAG_PROACTIVE=1
 ```
 
-When it's on, agentty runs one retrieval in the background, shows `retrieving context…`, and starts the model when retrieval is done. It injects only when retrieval confidence is at least `AGENTTY_RAG_PROACTIVE_MIN` (default 0.35, `adapter.cpp:760`). The block is capped at about 6 KiB (~1,500 tokens), tighter than the tool budget, because you didn't ask for it:
+When it's on, agentty runs one retrieval in the background, shows `retrieving context…`, and starts the model when retrieval is done. It skips messages that read as a task for the tools (`fix …`, `list …`, `show me …`) or have fewer than three words. It injects only when retrieval confidence is at least `AGENTTY_RAG_PROACTIVE_MIN` (default 0.35, `adapter.cpp:762`). The block is capped at about 6 KiB (~1,500 tokens), tighter than the tool budget, because you didn't ask for it:
 
 ```bash
 export AGENTTY_RAG_PROACTIVE_BYTES=6144   # clamped 1 KiB - 32 KiB

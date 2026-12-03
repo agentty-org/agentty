@@ -1,6 +1,6 @@
-// agentty::provider - the custom identity file. See identity.hpp.
+// agentty::prefill - the custom identity file. See identity_file.hpp.
 
-#include "agentty/provider/identity.hpp"
+#include "agentty/prefill/identity_file.hpp"
 
 #include <maya/runtime.hpp>
 
@@ -14,7 +14,7 @@
 #include <system_error>
 #include <variant>
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 namespace fs = std::filesystem;
 using prefill::IdentityError;
@@ -104,4 +104,4 @@ std::expected<void, IdentityError> approve_identity(Io io, const maya::unlocked&
     return {};
 }
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

@@ -12,7 +12,7 @@
 #include <maya/core/overload.hpp>
 
 #include "agentty/runtime/app/update/internal.hpp"
-#include "agentty/provider/prompt_policy.hpp"   // local_prefill_notice
+#include "agentty/prefill/policy.hpp"   // local_prefill_notice
 
 namespace agentty::app {
 
@@ -213,10 +213,10 @@ Cmd publish_derived(Model& m, Cmd c) {
         std::pair<std::string, std::string> now{provider, m.d.model_id.value};
         if (m.prefill_notice_for != now) {
             m.prefill_notice_for = std::move(now);
-            const auto text = ::agentty::provider::local_prefill_notice(
+            const auto text = ::agentty::prefill::local_prefill_notice(
                 m.d.selection, m.d.model_id.value,
-                ::agentty::provider::effective_prefill(m.d.persisted.prefill),
-                ::agentty::provider::prefill_pin().pinned.has_value());
+                ::agentty::prefill::effective_prefill(m.d.persisted.prefill),
+                ::agentty::prefill::prefill_pin().pinned.has_value());
             if (!text.empty())
                 notice_effect = detail::set_status_toast(m, text, kLocalNoticeTtl);
         }

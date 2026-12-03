@@ -1,6 +1,6 @@
 // How expensive is catalog_block() now that it resolves trust?
 //
-// It runs on EVERY turn (provider::system_prompt_for → default_system_prompt),
+// It runs on EVERY turn (prefill::system_prompt_for → default_system_prompt),
 // and the trust gate added a file read plus a SHA-256 over every skill body
 // to that path. This measures it rather than assuming.
 

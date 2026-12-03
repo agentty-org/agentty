@@ -3,8 +3,9 @@
 #include "agtest.hpp"
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/prefill_budget.hpp"
-#include "agentty/provider/prompt.hpp"
+#include "agentty/prefill/budget.hpp"
+#include "agentty/prefill/compose.hpp"
+#include "agentty/prefill/gather.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
 
@@ -12,15 +13,16 @@
 #include <vector>
 
 namespace pf = agentty::prefill;
-namespace pv = agentty::provider;
 namespace tools = agentty::tools;
 
 namespace {
 auto io() { return ::agentty::IoAccess::grant(); }
+// The test process's world, read once; compose() and measure() are pure over it.
+pf::Inputs world() { return pf::gather(io(), pf::kAllSections); }
 
 // The native registry priced the way priced_catalog() prices the live one.
-std::vector<pv::PricedTool> natives() {
-    std::vector<pv::PricedTool> out;
+std::vector<pf::PricedTool> natives() {
+    std::vector<pf::PricedTool> out;
     for (const auto& t : tools::native_registry())
         if (t.advertise && !tools::withheld_by_policy(t))
             out.push_back({t.name.value, true, tools::plan::schema_tokens(t)});
@@ -31,12 +33,12 @@ std::vector<pv::PricedTool> natives() {
 // The text bytes of the tally are exactly the composed prompt's, for every
 // preset, with this session's real AGENTS.md, CLAUDE.md, memory and skills.
 TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
-    const auto b = pv::measure(io(), natives());
+    const auto b = pf::measure(world(), natives());
     for (pf::Profile p : pf::kProfiles) {
         if (p == pf::Profile::Custom) continue;
         const auto c = pf::apply_profile({}, p);
-        const auto t = pv::tally(b, c);
-        const auto sent = pv::compose(io(), {c.identity, c.sections, {}, !pf::advertises_tools(c)}).size();
+        const auto t = pf::tally(b, c);
+        const auto sent = pf::compose({c.identity, c.sections, {}, !pf::advertises_tools(c)}, world()).size();
         check(t.text_bytes + t.yours_bytes == sent, std::string{pf::to_string(p)} + " text matches");
     }
     // Both memory tiers on and off, sandbox without environment: the two
@@ -44,78 +46,78 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     pf::Config odd = pf::apply_profile({}, pf::Profile::Agentty);
     odd.sections.set(pf::Section::Environment, false);
     odd.sections.set(pf::Section::ClaudeMd, false);
-    const auto t = pv::tally(b, odd);
-    check(t.text_bytes + t.yours_bytes == pv::compose(io(), {odd.identity, odd.sections, {}}).size(),
+    const auto t = pf::tally(b, odd);
+    check(t.text_bytes + t.yours_bytes == pf::compose({odd.identity, odd.sections, {}}, world()).size(),
           "custom mix matches");
     // Chat sends no tool, so its text carries the no-tools line.
     pf::Config chat = pf::apply_profile({}, pf::Profile::Chat);
     check(b.no_tools_bytes > 0, "the no-tools line is measured");
-    const auto with_note = pv::tally(b, chat).text_bytes;
+    const auto with_note = pf::tally(b, chat).text_bytes;
     chat.tools.set_tool("read", true);
-    check(pv::tally(b, chat).text_bytes + b.no_tools_bytes == with_note,
+    check(pf::tally(b, chat).text_bytes + b.no_tools_bytes == with_note,
           "one advertised tool drops the line");
     // Compact formatting with no tools: the tally still equals what is sent.
     pf::Config small = pf::apply_profile({}, pf::Profile::Chat);
     small.sections.set(pf::Section::OutputFormatting, false);
     small.sections.set(pf::Section::OutputRules, true);
     check(b.no_tools_compact_bytes > 0, "the compact no-tools line is measured");
-    const auto st = pv::tally(b, small);
+    const auto st = pf::tally(b, small);
     check(st.text_bytes + st.yours_bytes
-              == pv::compose(io(), {small.identity, small.sections, {}, true}).size(),
+              == pf::compose({small.identity, small.sections, {}, true}, world()).size(),
           "compact formatting without tools matches");
 
     // smart-mode costs nothing unless Smart Mode orchestrates; then it is the
     // standard block, and switching `task` off removes it again.
     const auto full = pf::default_config();
-    const auto idle = pv::tally(b, full).text_bytes;
-    const auto busy = pv::measure(io(), natives(), {}, true);
+    const auto idle = pf::tally(b, full).text_bytes;
+    const auto busy = pf::measure(world(), natives(), {}, true);
     check(busy.smart_mode_bytes
-              == pv::smart_mode_block(agentty::smart::Complexity::Standard).size(),
+              == pf::smart_mode_block(agentty::smart::Complexity::Standard).size(),
           "the standard block is measured");
-    check(pv::tally(busy, full).text_bytes == idle + busy.smart_mode_bytes,
+    check(pf::tally(busy, full).text_bytes == idle + busy.smart_mode_bytes,
           "orchestrating adds the block");
     auto no_task = full;
     no_task.tools.set_tool("task", false);
-    check(pv::tally(busy, no_task).text_bytes == idle, "no `task`, no block");
+    check(pf::tally(busy, no_task).text_bytes == idle, "no `task`, no block");
 }
 
 TEST_CASE("prefill budget: custom identity is the user's, and counted") {
     const std::string persona = "You are a terse reviewer.";
-    const auto b = pv::measure(io(), {}, persona);
+    const auto b = pf::measure(world(), {}, persona);
     pf::Config c{};
     c.identity = pf::Identity::Custom;
-    const auto t = pv::tally(b, c);
+    const auto t = pf::tally(b, c);
     check(t.text_bytes == 0, "no agentty text");
-    check(t.yours_bytes == pv::compose(io(), {pf::Identity::Custom, {}, persona}).size(),
+    check(t.yours_bytes == pf::compose({pf::Identity::Custom, {}, persona}, world()).size(),
           "persona bytes counted as yours");
     // Unverified: the turn sends the agentty line, so the calculator does too.
-    const auto fallback = pv::measure(io(), {});
-    check(pv::tally(fallback, c).yours_bytes
-              == pv::compose(io(), {pf::Identity::Agentty, {}, {}}).size(),
+    const auto fallback = pf::measure(world(), {});
+    check(pf::tally(fallback, c).yours_bytes
+              == pf::compose({pf::Identity::Agentty, {}, {}}, world()).size(),
           "fallback priced as the agentty line");
 }
 
 TEST_CASE("prefill budget: tools follow the selection") {
     const auto cat = natives();
-    const auto b = pv::measure(io(), cat);
+    const auto b = pf::measure(world(), cat);
     std::size_t all = 0;
     for (const auto& t : cat) all += t.tokens;
 
     const auto agentty = pf::apply_profile({}, pf::Profile::Agentty);
-    check(pv::tally(b, agentty).tool_tokens == all, "agentty prices every advertised native");
-    check(pv::tally(b, pf::apply_profile({}, pf::Profile::Chat)).tool_tokens == 0, "chat has no tools");
+    check(pf::tally(b, agentty).tool_tokens == all, "agentty prices every advertised native");
+    check(pf::tally(b, pf::apply_profile({}, pf::Profile::Chat)).tool_tokens == 0, "chat has no tools");
 
     auto less = agentty;
     less.tools.set_tool("edit", false);
     const auto edit = b.tool_tokens[pf::tool_index("edit")];
     check(edit > 0, "edit has a cost");
-    check(pv::tally(b, less).tool_tokens == all - edit, "turning a tool off removes its cost");
+    check(pf::tally(b, less).tool_tokens == all - edit, "turning a tool off removes its cost");
 
     // The ladder costs more at every rung.
     std::size_t prev = 0;
     for (pf::Profile p : {pf::Profile::Chat, pf::Profile::Draft, pf::Profile::Refine,
                           pf::Profile::Build, pf::Profile::Agentty}) {
-        const auto n = pv::tally(b, pf::apply_profile({}, p)).total_tokens();
+        const auto n = pf::tally(b, pf::apply_profile({}, p)).total_tokens();
         check(n >= prev, std::string{pf::to_string(p)} + " costs at least the rung below");
         prev = n;
     }

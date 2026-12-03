@@ -582,7 +582,7 @@ agentty_fold_test(persistence_race_test TIMEOUT 180)
 agentty_fold_test(thread_index_test TIMEOUT 60)
 agentty_fold_test(theme_preview_cost_probe TIMEOUT 120 NO_TEST)
 
-# agents_md_test — locks wire::agents_md_block (AAIF AGENTS.md standard).
+# agents_md_test — locks prefill::agents_md_block (AAIF AGENTS.md standard).
 # checkpoint_test — git-backed worktree snapshots.
 #
 # Both FOLDED. They were their own binaries on the grounds that they chdir()
@@ -1304,6 +1304,12 @@ add_test(NAME util_layering
          COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}
                  -P ${CMAKE_SOURCE_DIR}/tests/lint/util_layering.cmake)
 set_tests_properties(util_layering PROPERTIES LABELS "static")
+
+# prefill_purity: prefill/compose turns values into text and reads nothing.
+add_test(NAME prefill_purity
+         COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}
+                 -P ${CMAKE_SOURCE_DIR}/tests/lint/prefill_purity.cmake)
+set_tests_properties(prefill_purity PROPERTIES LABELS "static")
 
 # ── project dotdir ─────────────────────────────────────────────
 # The user root sorted itself into cache/ credentials/ logs/ threads/; the

@@ -38,7 +38,8 @@
 #include "agentty/provider/error_class.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/parallel_fanout.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/provider/credentials.hpp"
@@ -1042,9 +1043,9 @@ std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
     // prompt left `agentty run` and every subagent on a small local model
     // without them, which is the refusal in #91.
     const auto sel = provider::active();
-    std::string base = provider::uses_local_prompt(sel)
-        ? provider::local_system_prompt(io)
-        : provider::default_system_prompt(io, /*lean=*/true);
+    std::string base = prefill::uses_local_prompt(sel)
+        ? prefill::local_system_prompt(io)
+        : prefill::default_system_prompt(io, /*lean=*/true);
     base += "\n\n<subagent>\n";
     base += std::string{type.role};
     base +=
@@ -3035,16 +3036,18 @@ OneShotResult run_one_shot(const maya::unlocked& cap, const OneShotOptions& opts
 // ── Proactive retrieval (SOTA active-RAG / FLARE / Self-RAG) ────────────
 namespace {
 
-// TRUE when the memory record behind `mem_path` ("memory://<scope>/<id>")
-// is ALREADY rendered in the system prompt's <learned-memory> block —
+// TRUE when the memory record behind `mem_path` is ALREADY rendered in the
+// system prompt's <learned-memory> block —
 // injecting it again via <retrieved-context> would spend context tokens on
-// bytes the model can already see. Mirrors the transport's selection
-// exactly (load_recent_* → select_for_prompt) and caches the id set,
+// bytes the model can already see. Asks prefill for the ids a prompt with
+// `shown` sections shows (the one selection rule) and caches the set,
 // invalidated by the same (size,mtime) stat the RAG epoch uses.
-bool memory_fact_in_prompt_(const std::string& mem_path) {
-    auto slash = mem_path.rfind('/');
-    if (slash == std::string::npos || slash + 1 >= mem_path.size()) return false;
-    const std::string id = mem_path.substr(slash + 1);
+bool memory_fact_in_prompt_(const std::string& mem_path, prefill::SectionSet shown) {
+    // The index stores memory as "memory://<id>" and split_uri hands back
+    // "<id>"; a "<scope>/<id>" form keeps working too.
+    const auto slash = mem_path.rfind('/');
+    const std::string id = slash == std::string::npos ? mem_path : mem_path.substr(slash + 1);
+    if (id.empty()) return false;
 
     struct PromptIds { std::uint64_t stamp = ~0ULL; std::unordered_set<std::string> ids; };
     // Replaced whole when the memory files change: a snapshot, no lock.
@@ -3065,14 +3068,15 @@ bool memory_fact_in_prompt_(const std::string& mem_path) {
                : static_cast<std::uint64_t>(t.time_since_epoch().count()));
     }
 
+    // The sections are part of the key: the same files show no fact at all
+    // when the prompt leaves learned memory out.
+    mix(shown.has(prefill::Section::LearnedMemory) ? 1ULL : 0ULL);
+
     // Fresh: answer from the cache. Stale: reload outside the lock.
     if (const auto c = cache.load(); c->stamp == now_stamp) return c->ids.count(id) > 0;
 
     std::unordered_set<std::string> ids;
-    for (auto load : {&memory::load_recent_user, &memory::load_recent_project}) {
-        auto picked = memory::select_for_prompt(load());
-        for (const auto& r : picked.records) ids.insert(r.id);
-    }
+    for (auto& i : prefill::learned_ids_in_prompt(shown)) ids.insert(std::move(i));
     const bool in = ids.count(id) > 0;
     cache.store(PromptIds{now_stamp, std::move(ids)});
     return in;
@@ -3169,7 +3173,8 @@ double proactive_min_conf_() {
 // abandoned or discarded run never suppresses a passage that was never shown.
 // Never throws (best-effort).
 std::optional<ProactiveHit>
-run_proactive_funnel_(const std::string& query, int k, double min_conf) {
+run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k,
+                      double min_conf) {
   try {
     AgenttyDocRetriever r;
     mt::DocQuery q;
@@ -3205,11 +3210,10 @@ run_proactive_funnel_(const std::string& query, int k, double min_conf) {
     for (const auto& p : passages) {
         // CONTEXT-ECONOMY: memory facts already rendered in the system
         // prompt's <learned-memory> block would be pure double-spend —
-        // the model can see them. select_for_prompt() decides that
-        // rendering; mirror it here and drop any memory passage whose
-        // record made the prompt cut. (Docs/skills/MCP passages are
-        // never in the system prompt — always kept.)
-        if (p.source == "memory" && memory_fact_in_prompt_(p.path))
+        // the model can see them. Drop a memory passage only when the
+        // prompt this turn is sent with shows its record. (Docs/skills/MCP
+        // passages are never in the system prompt — always kept.)
+        if (p.source == "memory" && memory_fact_in_prompt_(p.path, shown))
             continue;
 
         // CROSS-TURN DEDUP: don't re-inject a passage the model was
@@ -3273,15 +3277,16 @@ run_proactive_funnel_(const std::string& query, int k, double min_conf) {
 // Compatibility entry point. Proactive retrieval is now opt-in and the submit
 // path always owns an isolated worker, so there is no reason to start a second
 // detached hedge. Execute the funnel exactly once.
-std::optional<ProactiveHit> proactive_retrieve(const std::string& query, int k) {
-    return proactive_retrieve_blocking(query, k);
+std::optional<ProactiveHit> proactive_retrieve(const std::string& query,
+                                               prefill::SectionSet shown, int k) {
+    return proactive_retrieve_blocking(query, shown, k);
 }
 
 // Full funnel for the isolated worker owned by the app. Commits dedup keys only
 // when a block is actually returned for injection.
 std::optional<ProactiveHit>
-proactive_retrieve_blocking(const std::string& query, int k) {
-    auto hit = run_proactive_funnel_(query, k, proactive_min_conf_());
+proactive_retrieve_blocking(const std::string& query, prefill::SectionSet shown, int k) {
+    auto hit = run_proactive_funnel_(query, shown, k, proactive_min_conf_());
     if (hit)
         for (const auto& key : hit->dedup_keys)
             proactive_mark_injected_(key);

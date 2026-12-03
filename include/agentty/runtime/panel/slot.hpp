@@ -77,7 +77,7 @@
 #include "agentty/runtime/panel/appearance.hpp"
 #include "agentty/runtime/panel/sandbox.hpp"
 #include "agentty/runtime/panel/form.hpp"
-#include "agentty/provider/prefill_budget.hpp"   // Prefill::budget
+#include "agentty/prefill/budget.hpp"   // Prefill::budget
 
 namespace agentty::ui::panel {
 
@@ -224,7 +224,7 @@ struct Prefill : WithFrom {
         s.auto_dispatch = false;   // the form layer owns movement
         return s;
     }();
-    std::optional<agentty::provider::PrefillBudget> budget;   // none until measured
+    std::optional<agentty::prefill::PrefillBudget> budget;   // none until measured
     std::uint64_t gen = 0;
     std::string identity_status;   // "" until measured
     std::string identity_text;

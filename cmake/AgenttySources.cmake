@@ -72,13 +72,21 @@ set(AGENTTY_AIRGAP_SOURCES
     src/airgap/airgap.cpp
 )
 
+# Everything the model is told before the user's prompt: the system-prompt
+# text and its assembly, prompt selection, the token gauge, IDENTITY.md.
+set(AGENTTY_PREFILL_SOURCES
+    src/prefill/blocks.cpp
+    src/prefill/compose.cpp
+    src/prefill/gather.cpp
+    src/prefill/policy.cpp
+    src/prefill/budget.cpp
+    src/prefill/identity_file.cpp
+)
+
 set(AGENTTY_PROVIDER_SOURCES
     src/provider/anthropic/transport.cpp
     src/provider/anthropic/sse.cpp
     src/provider/anthropic/wire_body.cpp
-    src/provider/prompt.cpp
-    src/provider/identity.cpp
-    src/provider/prefill_budget.cpp
     src/provider/chatgpt/provider.cpp
     src/provider/chatgpt/codex_oauth.cpp
     src/provider/chatgpt/responses.cpp
@@ -100,7 +108,6 @@ set(AGENTTY_PROVIDER_SOURCES
     src/provider/dialect.cpp
     src/provider/credentials.cpp
     src/provider/auth_state.cpp
-    src/provider/prompt_policy.cpp
     # The ONE provider-routing seam — dispatch_stream(). Provider-agnostic
     # (type-erased Routes, incl. the ACP arm), so it has no acp-TU dependency
     # and lives in the provider objlib every test links. main.cpp binds the

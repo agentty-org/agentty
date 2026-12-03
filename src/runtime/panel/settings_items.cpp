@@ -15,7 +15,7 @@
 #include "agentty/tool/commands.hpp"
 #include "agentty/tool/hooks.hpp"
 #include "agentty/tool/util/sandbox.hpp"   // is_active/describe_state/config_enforceable
-#include "agentty/provider/prompt_policy.hpp"   // prefill_pin, effective_prefill
+#include "agentty/prefill/policy.hpp"   // prefill_pin, effective_prefill
 
 #include "agentty/runtime/fuzzy.hpp"      // settings search scoring
 
@@ -291,8 +291,8 @@ std::vector<Item> general(const Model& m) {
     {
         Item i;
         i.primary = "Prefill";
-        const auto& pin = provider::prefill_pin();
-        const auto cfg = provider::effective_prefill(m.d.persisted.prefill);
+        const auto& pin = prefill::prefill_pin();
+        const auto cfg = prefill::effective_prefill(m.d.persisted.prefill);
         i.secondary = std::string{prefill::to_string(prefill::detect_profile(cfg))};
         if (pin.pinned) i.secondary += " \xc2\xb7 pinned by env";
         i.secondary += " \xc2\xb7 what each turn sends before your prompt";

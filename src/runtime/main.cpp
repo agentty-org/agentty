@@ -1219,7 +1219,7 @@ std::string window_title() {
         }
         return out;
     } catch (const std::exception& e) {
-        // Same fallback prompt.cpp takes for an unconvertible cwd: log it and
+        // Same fallback prefill/gather.cpp takes for an unconvertible cwd: log it and
         // keep the fixed title rather than abort startup.
         agentty::util::dbglog("startup.window_title", e.what());
         return "agentty";

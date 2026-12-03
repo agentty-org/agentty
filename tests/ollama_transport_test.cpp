@@ -21,7 +21,7 @@
 
 #include "agtest.hpp"
 
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/provider/ollama/transport.hpp"
 
 using namespace agentty;
@@ -777,7 +777,7 @@ TEST_CASE("think then tool call salvaged") {
 
 // ── 3. system_prompt ─────────────────────────────────────────────────────────
 TEST_CASE("system prompt shape") {
-    auto p = agentty::provider::local_system_prompt(::agentty::IoAccess::grant());
+    auto p = agentty::prefill::local_system_prompt(::agentty::IoAccess::grant());
     CHECK(p.find("agentty") != std::string::npos);
     CHECK(p.find("<conversation-memory>") != std::string::npos);
     CHECK(p.find("<environment>") != std::string::npos);

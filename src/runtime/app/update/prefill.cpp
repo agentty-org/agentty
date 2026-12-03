@@ -26,16 +26,16 @@
 #include <maya/core/overload.hpp>
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/identity.hpp"
-#include "agentty/provider/prefill_budget.hpp"
-#include "agentty/provider/prompt_policy.hpp"
+#include "agentty/prefill/identity_file.hpp"
+#include "agentty/prefill/budget.hpp"
+#include "agentty/prefill/gather.hpp"
+#include "agentty/prefill/policy.hpp"
 #include "agentty/runtime/view/helpers.hpp"   // context_window_label
 #include "agentty/util/capped_read.hpp"
 #include "agentty/scope/scope.hpp"         // content_hash
 
 namespace pn = agentty::ui::panel;
 namespace pf = agentty::prefill;
-namespace pv = agentty::provider;
 
 namespace agentty::app::detail {
 
@@ -50,7 +50,6 @@ constexpr std::string_view kSectionPre   = "prefill.section.";
 constexpr std::string_view kFormatRow    = "prefill.formatting";
 constexpr std::string_view kToolsRow     = "prefill.tools";
 constexpr std::string_view kMcpRow       = "prefill.mcp";
-constexpr std::string_view kGroupPre     = "prefill.group.";
 constexpr std::string_view kToolPre      = "prefill.tool.";
 constexpr std::string_view kOtherRow     = "prefill.tool_other";
 constexpr std::string_view kApproveRow   = "prefill.identity_approve";
@@ -174,9 +173,9 @@ constexpr std::array kGroups{
     return true;
 }
 
-void format_row(form::Builder& f, const pf::Config& cfg, const pv::PrefillBudget* b) {
+void format_row(form::Builder& f, const pf::Config& cfg, const pf::PrefillBudget* b) {
     const auto cost = [&](pf::Section s) {
-        return b ? tok(pv::section_tokens(*b, s)) + " \xc2\xb7 " : std::string{};
+        return b ? tok(pf::section_tokens(*b, s)) + " \xc2\xb7 " : std::string{};
     };
     std::string help = std::string{section_blurb(pf::Section::OutputFormatting)} + " \xc2\xb7 compact: "
                      + std::string{section_blurb(pf::Section::OutputRules)};
@@ -194,12 +193,12 @@ void format_row(form::Builder& f, const pf::Config& cfg, const pv::PrefillBudget
 // The pane's form, from the config, the measured budget (if any) and the
 // identity status. Pure: the search index uses it with no budget.
 form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int window,
-                        const pv::PrefillPin& pin) {
+                        const pf::PrefillPin& pin) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
     form::Builder f{" Prefill "};
 
     if (b) {
-        const auto t = pv::tally(*b, cfg);
+        const auto t = pf::tally(*b, cfg);
         std::string sub = tok(t.total_tokens());
         if (window > 0) {
             const auto pct = t.total_tokens() * 100 / static_cast<std::size_t>(window);
@@ -238,7 +237,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         ids.emplace_back(pf::to_string(p));
         std::string l{pf::to_string(p)};
         if (b && p != pf::Profile::Custom)
-            l += "  " + ktok(pv::tally(*b, pf::apply_profile({}, p)).total_tokens());
+            l += "  " + ktok(pf::tally(*b, pf::apply_profile({}, p)).total_tokens());
         labels.push_back(std::move(l));
         hints.emplace_back(kHints[std::to_underlying(p)]);
     }
@@ -273,9 +272,9 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         for (pf::Section s : g.rows) {
             std::string help;
             if (s == pf::Section::SmartMode) {
-                if (b) help = tok(pv::tokens_of_bytes(b->smart_mode_bytes));
+                if (b) help = tok(pf::tokens_of_bytes(b->smart_mode_bytes));
             } else if (b) {
-                help = tok(pv::section_tokens(*b, s));
+                help = tok(pf::section_tokens(*b, s));
             }
             if (!help.empty()) help += " \xc2\xb7 ";
             help += section_blurb(s);
@@ -297,25 +296,23 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     std::size_t on = 0;
     for (bool v : cfg.tools.on) on += v ? 1u : 0u;
     std::string tools_help = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size()) + " on";
-    if (b) tools_help += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    if (b) tools_help += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
     f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "Enter: choose");
     locked();
 
     return f.build();
 }
 
-// The Wire tools view: a switch per group, then one per tool under it. A
-// group reads on only when every tool in it is on; switching it sets them all.
-// Core has no group switch: one keypress would take every hand away.
+// The Wire tools view: a heading per group, then a switch per tool under it.
 form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
-                              const pv::PrefillPin& pin) {
+                              const pf::PrefillPin& pin) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
     form::Builder f{" Prefill \xc2\xb7 Wire tools "};
     std::size_t on = 0;
     for (bool v : cfg.tools.on) on += v ? 1u : 0u;
     std::string sub = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size())
                     + " built-in tools on";
-    if (b) sub += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    if (b) sub += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
     sub += " \xc2\xb7 off = not advertised; tool_search can still load it \xc2\xb7 Esc: back";
     f.subtitle(std::move(sub));
     const std::string lock = pin.pinned
@@ -324,26 +321,14 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
     const auto locked = [&] { if (!lock.empty()) f.lock(lock); };
 
     for (pf::ToolGroup g : pf::kToolGroups) {
-        const auto c = cfg.tools.count(g);
-        const bool core = g == pf::ToolGroup::Core;
-        f.header(core ? std::string{"Core tools"} : std::string{pf::to_string(g)});
+        f.header(g == pf::ToolGroup::Core ? std::string{"Core tools"}
+                                          : std::string{pf::to_string(g)});
         if (g == pf::ToolGroup::Other) {
             f.toggle(std::string{kOtherRow}, "unlisted tools", cfg.tools.other,
                      (b ? tok(b->other_tool_tokens) + " \xc2\xb7 " : std::string{})
                          + "built-in tools added after this table; none today");
             locked();
             continue;
-        }
-        std::size_t cost = 0;
-        if (b)
-            for (std::size_t i = 0; i < pf::kToolTable.size(); ++i)
-                if (pf::kToolTable[i].group == g) cost += b->tool_tokens[i];
-        if (!core) {
-            f.toggle(std::string{kGroupPre} + std::string{pf::to_string(g)},
-                     "all " + std::string{pf::to_string(g)}, c.on == c.of,
-                     std::to_string(c.on) + " / " + std::to_string(c.of) + " on"
-                         + (b ? " \xc2\xb7 " + tok(cost) : std::string{}));
-            locked();
         }
         for (std::size_t i = 0; i < pf::kToolTable.size(); ++i) {
             const auto& e = pf::kToolTable[i];
@@ -408,7 +393,7 @@ form::Form prefill_identity_form(const pn::Prefill& pane) {
 }
 
 form::Form prefill_form_for_search(const Model& m) {
-    return prefill_form(pv::effective_prefill(m.d.persisted.prefill), nullptr, 0, pv::prefill_pin());
+    return prefill_form(pf::effective_prefill(m.d.persisted.prefill), nullptr, 0, pf::prefill_pin());
 }
 
 namespace {
@@ -418,10 +403,10 @@ namespace {
 }
 
 void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
-    const auto cfg = pv::effective_prefill(m.d.persisted.prefill);
+    const auto cfg = pf::effective_prefill(m.d.persisted.prefill);
     form::rebuild(o.form, o.identity_view ? prefill_identity_form(o)
-                        : o.tools_view    ? prefill_tools_form(cfg, &o, pv::prefill_pin())
-                                          : prefill_form(cfg, &o, window_of(m), pv::prefill_pin()),
+                        : o.tools_view    ? prefill_tools_form(cfg, &o, pf::prefill_pin())
+                                          : prefill_form(cfg, &o, window_of(m), pf::prefill_pin()),
                   prefer);
 }
 
@@ -432,21 +417,21 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
            std::uint64_t gen, bool orchestrating) {
             PrefillMeasured r;
             r.gen = gen;
-            const auto id = pv::load_identity(io);
+            const auto id = pf::load_identity(io);
             if (id) {
                 r.identity_status = "verified";
             } else {
                 r.identity_status = std::string{pf::to_string(id.error())};
                 // The text to review before approving, when only approval is missing.
                 if (id.error() == pf::IdentityError::NotApproved) {
-                    const auto raw = util::capped_read(pv::identity_path(), pf::kIdentityMaxBytes);
+                    const auto raw = util::capped_read(pf::identity_path(), pf::kIdentityMaxBytes);
                     if (const auto* c = std::get_if<util::Content>(&raw)) {
                         r.identity_text = c->text;
                         r.identity_sha = scope::content_hash(c->text);
                     }
                 }
             }
-            r.budget = pv::measure(io, pv::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
+            r.budget = pf::measure(pf::gather(io, pf::kAllSections), pf::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
                                    orchestrating);
             out.send(Msg{std::move(r)});
         },
@@ -478,11 +463,6 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
     if (const auto* t = std::get_if<form::field::Toggle>(&f.value)) {
         const std::string_view id{f.id};
         if (id == kOtherRow) { cfg.tools.other = t->on; return true; }
-        if (id.starts_with(kGroupPre))
-            if (auto g = pf::parse_tool_group(id.substr(kGroupPre.size()))) {
-                cfg.tools.set_group(*g, t->on);
-                return true;
-            }
         if (id.starts_with(kToolPre)) {
             const auto name = id.substr(kToolPre.size());
             if (pf::tool_index(name) < pf::kToolTable.size()) { cfg.tools.set_tool(name, t->on); return true; }
@@ -577,7 +557,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
                 return cmd::io_task_isolated(
                     [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token,
                        std::string sha) {
-                        const auto r = pv::approve_identity(io, cap, sha);
+                        const auto r = pf::approve_identity(io, cap, sha);
                         out.send(Msg{PrefillIdentityApproved{
                             r ? std::string{"verified"} : std::string{pf::to_string(r.error())}}});
                     },
@@ -586,7 +566,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
 
             // Mid-edit keystrokes must leave the form alone (see web_search.cpp).
             if (applied.settled < 0) return Cmd::none();
-            if (pv::prefill_pin().pinned) return Cmd::none();   // every row is locked
+            if (pf::prefill_pin().pinned) return Cmd::none();   // every row is locked
 
             const auto& row = o->form.fields[static_cast<std::size_t>(applied.settled)];
             pf::Config cfg = m.d.persisted.prefill;

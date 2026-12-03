@@ -12,7 +12,7 @@
 #include "agentty/tool/util/fs_helpers.hpp"   // set_workspace_root: a posture over a fixture repo
 #include "agentty/tool/util/sandbox_broker.hpp"   // blocked_feed: file denials
 #include "agentty/domain/sandbox_config.hpp"   // Config's default backend
-#include "agentty/provider/prompt.hpp"          // default_system_prompt — the sandbox stanza
+#include "agentty/prefill/gather.hpp"           // default_system_prompt — the sandbox stanza
 
 // Linux-only, like claybin's apply step. The userns case below compiles a
 // plan for a DESCRIBED host, which is portable, but the policy types it needs
@@ -427,14 +427,14 @@ TEST_CASE("sandbox: the model is TOLD it is sandboxed") {
     ag::reset_config_for_test();
     (void)ag::init(ag::Mode::Off);
     {
-        const auto p = agentty::provider::default_system_prompt(::agentty::IoAccess::grant());
+        const auto p = agentty::prefill::default_system_prompt(::agentty::IoAccess::grant());
         CHECK(p.find("sandbox: ON") == std::string::npos);
     }
 
     ag::reset_config_for_test();
     (void)ag::init(ag::Mode::Auto);
     if (ag::is_active()) {
-        const auto p = agentty::provider::default_system_prompt(::agentty::IoAccess::grant());
+        const auto p = agentty::prefill::default_system_prompt(::agentty::IoAccess::grant());
         CHECK(p.find("sandbox: ON") != std::string::npos);
         // The three things that stop the misdiagnosis: where it can write,
         // that a denial is the sandbox, and that retrying is wrong.

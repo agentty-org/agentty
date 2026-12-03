@@ -12,6 +12,7 @@
 
 #include <mcp/tools/host.hpp>
 
+#include "agentty/domain/prefill_config.hpp"   // SectionSet: what the turn's prompt shows
 #include "agentty/tool/one_shot.hpp"
 #include "agentty/util/io.hpp"
 
@@ -108,12 +109,14 @@ struct ProactiveHit {
     // caller — an abandoned worker never suppresses a passage it didn't show.
     std::vector<std::string> dedup_keys;
 };
+// `shown` is the sections of the prompt the hit is sent with: a memory fact
+// that prompt already shows is left out of the block, any other is kept.
 [[nodiscard]] std::optional<ProactiveHit>
-proactive_retrieve(const std::string& query, int k = 3);
+proactive_retrieve(const std::string& query, prefill::SectionSet shown, int k = 3);
 
 // Same single-execution funnel used by the app's isolated worker.
 // the caller always injects/stages this result. Never throws.
 [[nodiscard]] std::optional<ProactiveHit>
-proactive_retrieve_blocking(const std::string& query, int k = 3);
+proactive_retrieve_blocking(const std::string& query, prefill::SectionSet shown, int k = 3);
 
 } // namespace agentty::tools

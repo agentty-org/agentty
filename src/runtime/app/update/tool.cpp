@@ -24,6 +24,7 @@
 #include "agentty/runtime/view/thread/turn/agent_timeline/tool_helpers.hpp"
 #include "agentty/runtime/view/helpers.hpp"   // pretty_model_label
 #include "agentty/runtime/view/thread/turn/turn.hpp"   // turn_run_end
+#include "agentty/prefill/policy.hpp"   // effective_prefill: the reminder agrees with the prompt
 #include "agentty/store/store.hpp"
 #include "agentty/domain/question.hpp"   // the question tool's picker
 #include "agentty/runtime/composer_attachment.hpp"   // a typed answer's chips
@@ -47,6 +48,19 @@ inline constexpr int kDetourReminderAt = 3;
 using json = nlohmann::json;
 
 namespace {
+
+// What the reminder adds about issuing several calls, agreeing with the
+// prompt: <tool-rules> (the local profile) asks for one call at a time,
+// <tool-batching> asks for independent calls together; neither, nothing.
+// A custom config with both gets the stricter one-at-a-time.
+[[nodiscard]] std::string_view batching_note(const Model& m) {
+    const auto cfg = prefill::effective_prefill(m.d.persisted.prefill);
+    if (cfg.sections.has(prefill::Section::ToolRules))
+        return " one call at a time: wait for each result.";
+    if (cfg.sections.has(prefill::Section::ToolBatching))
+        return " independent calls go in one message and run in parallel.";
+    return {};
+}
 
 // y / a / n on a delegated agent's question. The agent's own option of that
 // kind is sent back (off the UI thread); "always" falls back to once when
@@ -602,8 +616,8 @@ void apply_tool_output(Model& m, const ToolCallId& id,
                     *result = "[reminder] shell detour #"
                         + std::to_string(m.d.shell_detour_streak)
                         + " in a row. the tip below names the exact native "
-                          "call; make that call next. native calls run in "
-                          "parallel and each gets its own card.\n"
+                          "call; make that call next."
+                        + std::string{batching_note(m)} + "\n"
                         + std::move(*result);
             } else {
                 m.d.shell_detour_streak = 0;
