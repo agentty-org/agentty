@@ -75,6 +75,7 @@ set(AGENTTY_AIRGAP_SOURCES
 # Everything the model is told before the user's prompt: the system-prompt
 # text and its assembly, prompt selection, the token gauge, IDENTITY.md.
 set(AGENTTY_PREFILL_SOURCES
+    src/prefill/blocks.cpp
     src/prefill/compose.cpp
     src/prefill/gather.cpp
     src/prefill/policy.cpp

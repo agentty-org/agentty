@@ -4,6 +4,21 @@
 
 #include <maya/core/target.hpp>
 #include "agentty/prefill/compose.hpp"
+#include "agentty/prefill/blocks/compact/conversation_memory.hpp"
+#include "agentty/prefill/blocks/compact/doing_work.hpp"
+#include "agentty/prefill/blocks/compact/output_rules.hpp"
+#include "agentty/prefill/blocks/compact/tool_rules.hpp"
+#include "agentty/prefill/blocks/context/memory_tools.hpp"
+#include "agentty/prefill/blocks/identity.hpp"
+#include "agentty/prefill/blocks/instructions/big_codebases.hpp"
+#include "agentty/prefill/blocks/instructions/context_economy.hpp"
+#include "agentty/prefill/blocks/instructions/file_editing.hpp"
+#include "agentty/prefill/blocks/instructions/in_house_languages.hpp"
+#include "agentty/prefill/blocks/instructions/output_formatting.hpp"
+#include "agentty/prefill/blocks/instructions/search_strategy.hpp"
+#include "agentty/prefill/blocks/instructions/shell.hpp"
+#include "agentty/prefill/blocks/instructions/tool_batching.hpp"
+#include "agentty/prefill/blocks/no_tools.hpp"
 
 #include <sstream>
 #include <string>
@@ -12,6 +27,19 @@
 namespace agentty::prefill {
 
 namespace {
+
+// The formatting block, with the no-tools line as its last line when no tool
+// is sent: the model is told where it already looks for how to answer.
+[[nodiscard]] std::string with_no_tools_line(std::string_view block, std::string_view bullet,
+                                             bool no_tools) {
+    if (!no_tools) return std::string{block};
+    const auto close = block.rfind("</");
+    std::string out{block.substr(0, close)};
+    out += bullet;
+    out += blocks::kNoTools;
+    out += block.substr(close);
+    return out;
+}
 
 // The intro line of the root <agents-md> block.
 constexpr std::string_view kAgentsMdIntro =
@@ -63,100 +91,6 @@ constexpr std::string_view kAgentsMdIntro =
     m << "</memory>";
     return m.str();
 }
-
-// The identity lines. Compact is the local prompt's shorter line.
-constexpr std::string_view kAgenttyIdentity =
-    "You are agentty, a terminal coding assistant. Act, don't ask. "
-    "When the user says something vague (\"edit it\", \"make it "
-    "better\", \"improve it\", \"make it interesting\", \"fix it\"), "
-    "make a reasonable improvement yourself with `edit` — do NOT "
-    "respond with a list of options or clarifying questions. Keep "
-    "prose short; let tool cards speak for themselves. The user "
-    "already sees every tool's output in its card, so don't repeat "
-    "it back unless you need to point at something in it.\n\n";
-constexpr std::string_view kCompactIdentity =
-    "You are agentty, a terminal coding assistant. You are helpful, "
-    "direct, and act on requests instead of asking which option to "
-    "pick. Keep replies concise.\n\n";
-
-// The compact sections of the `local` profile: short imperative rules, which
-// small models follow better than the long policy prose. One text each, shared
-// by every endpoint.
-constexpr std::string_view kConversationMemory =
-    "<conversation-memory>\n"
-    "- The full conversation so far is provided in the messages. "
-    "ALWAYS use earlier messages to answer follow-up questions "
-    "(names, files, decisions the user already gave you).\n"
-    "- If the user told you a fact earlier (e.g. their name), recall "
-    "it from the conversation; never say you don't have it.\n"
-    "</conversation-memory>\n\n";
-constexpr std::string_view kToolRules =
-    "<tool-rules>\n"
-    "- Tools let you read/edit files and run commands. Call a tool "
-    "ONLY when the task needs it (touch files, run a command, search "
-    "the codebase). For greetings, chit-chat, or questions you can "
-    "answer from the conversation, reply in plain text \u2014 do NOT call "
-    "a tool.\n"
-    "- When a task DOES need an action (rename/move/delete a file, run a "
-    "shell command, read or edit code), you MUST actually call the tool. "
-    "NEVER describe the command in prose or a code block and claim it "
-    "ran \u2014 that does nothing.\n"
-    "- To edit an existing file use `edit` (targeted change). Use "
-    "`write` only to create a new file.\n"
-    "- Emit tool calls through the tool-call channel, NOT as JSON or a "
-    "```code block``` in your reply.\n"
-    "- Make ONE tool call at a time and wait for its result before "
-    "the next. Never invent a tool result.\n"
-    "- Never call remember/forget/wipe_memory unless the user asks "
-    "you to remember or forget something.\n"
-    "- For questions about the user's OWN docs, manuals, specs, or "
-    "notes (anything you can't reliably answer from general knowledge), "
-    "call `search_docs` FIRST to retrieve the relevant passages, then "
-    "answer from what it returns. Do NOT guess from memory when the "
-    "answer should come from their documents.\n"
-    "</tool-rules>\n\n";
-// #91: a local model told only "call a tool when needed" pasted code into its
-// reply and then refused a large task as too big for one response.
-constexpr std::string_view kDoingWork =
-    "<doing-work>\n"
-    "- When the user asks you to create, implement, build, change, fix, "
-    "rename, or delete something, DO it with tools. Write files with "
-    "`write`, change them with `edit`, run commands with the shell tool.\n"
-    "- NEVER paste the code (or a command) into your reply instead of "
-    "calling the tool. Code in a reply does nothing \u2014 the user wants "
-    "the files on disk.\n"
-    "- Big tasks are normal here. You are NOT limited to one reply: you "
-    "work in many steps, one tool call at a time, and the user sees each "
-    "file land. So never refuse or apologise that a task is too large "
-    "for a single response. Start with the first file, then the next, "
-    "until it is done.\n"
-    "- If you are unsure what exists, `read` or list the directory "
-    "first. A missing directory is not a reason to stop: `write` "
-    "creates parent directories.\n"
-    "- Never say a file was created, changed, or deleted unless a tool "
-    "you called returned that result.\n"
-    "- A `read` result tagged [cached] still contains the file's "
-    "content: use it, do not read the same file again.\n"
-    "- FINISHING: after a change, verify it ONCE (run the tests or the "
-    "command that shows it works). When that passes, the task is done: "
-    "stop calling tools and write a short summary of what you changed. "
-    "Do not run the same check again.\n"
-    "- If a command cannot start at all (the shell itself fails), say so "
-    "and finish with what you did; retrying will not fix it.\n"
-    "</doing-work>\n\n";
-constexpr std::string_view kOutputRules =
-    "<output-rules>\n"
-    "- Output is rendered as GitHub-flavoured markdown in a terminal. "
-    "Use fenced code blocks for code. Keep tables small. LaTeX math "
-    "renders too: `$\u2026$` inline, `$$\u2026$$` or a ```math fence for "
-    "display (fractions, roots, sums, matrices).\n";
-
-// Sent with whichever formatting text is on when no tool is advertised:
-// without it a model asked to read a file can end the turn silently.
-constexpr std::string_view kNoTools =
-    "No tools are available in this conversation. When a request needs one "
-    "(reading a file, running a command), say so plainly and answer from "
-    "what you already have.\n";
 
 // What the model needs to know about the sandbox, or "" when there is none.
 //
@@ -323,239 +257,25 @@ std::string compose(const Composition& c, const Inputs& in) {
 
     std::ostringstream oss;
     switch (c.identity) {
-        case pf::Identity::Agentty: oss << kAgenttyIdentity; break;
-        case pf::Identity::Compact: oss << kCompactIdentity; break;
+        case pf::Identity::Agentty: oss << blocks::kAgenttyIdentity << '\n'; break;
+        case pf::Identity::Compact: oss << blocks::kCompactIdentity << '\n'; break;
         case pf::Identity::None:    break;
         case pf::Identity::Custom:  oss << c.custom_identity << "\n\n"; break;
     }
-    if (on(S::FileEditing)) oss << "<file-editing>\n"
-        << "  - For ANY change to a file that already exists, use `edit`. "
-        << "If the file is in conversation history (you wrote it, or you "
-        << "read it earlier), construct `edit.old_text` from memory — do "
-        << "NOT re-read it.\n"
-        << "  - `write` is for creating NEW files. If the file exists, "
-        << "use `edit` — calling `write` on an existing file dumps the "
-        << "entire body over the wire and stalls the stream; it is the "
-        << "single worst latency choice available to you.\n"
-        << "  - If a `write` fails with \"Output blocked by content "
-        << "filtering policy\" (Anthropic's safety classifier — more "
-        << "aggressive on OAuth / Pro / Max paths than on direct API "
-        << "keys), you can: (a) retry once — the filter is "
-        << "probabilistic, (b) write a short stub file first, then "
-        << "build it up via successive `edit` calls. Don't loop on the "
-        << "same large `write` more than twice.\n"
-        << "  - `edit.old_text` should match the file as written. Small "
-        << "whitespace, quote and one-character drift is tolerated, but "
-        << "copy indentation faithfully. If unsure, `read` the relevant "
-        << "slice first.\n"
-        << "  - `read` prefixes every line with its line number, right-"
-        << "aligned in 6 columns, then a tab (like `cat -n`). That prefix "
-        << "is not file content: when you build old_text or new_text from "
-        << "a read, keep only what comes after the tab.\n"
-        << "  - NEVER shell out (cat/echo/sed/heredoc/printf) for file IO.\n"
-        << "  - ALWAYS include a brief `display_description` on `write` "
-        << "and `edit`. It paints in the tool card before the long fields "
-        << "stream — schemas list `path` and `display_description` first "
-        << "for that reason, don't reorder.\n"
-        << "</file-editing>\n\n";
-    if (on(S::Shell)) oss << "<shell>\n"
-        << "  - Use the `shell` tool to run commands. It executes each "
-        << "command with the operating-system shell named in "
-        << "<environment> below — write for THAT shell, not for a shell "
-        << "you assume. Explain destructive commands before running "
-        << "them.\n"
-        << "  - For listing/searching files, prefer the dedicated tools "
-        << "(`list_dir`, `glob`, `grep`, `find_definition`) over shelling "
-        << "out — they give the UI structured cards.\n"
-        // Naming the PARAMETER is what makes this stick. "Prefer the
-        // native tool" is abstract advice the model already agrees with
-        // and then ignores under pressure; it reaches for `| head -20`
-        // because it does not believe the tool can bound itself. Measured
-        // on one real session, every missed detour was a pipe or a
-        // redirect, so these four lines name the exact replacement for the
-        // four idioms that produced them.
-        << "  - The shell idioms you reach for have native equivalents — "
-        << "a pipe is usually a PARAMETER you haven't found yet:\n"
-        << "      `cmd | head -20`   → `limit: 20` on `grep`/`read` (list_dir "
-        << "and glob are already bounded)\n"
-        // The one idiom with no native TOOL answer: a real build/test
-        // command whose output you want to bound. The pipe filters at the
-        // wrong layer — it discards the rest before the terminal card sees
-        // it, so the USER loses output they were watching to save the
-        // model's context. head_lines/tail_lines bound only the boundary.
-        << "      `make | tail -20`  → shell's own `tail_lines: 20` — the "
-        << "pipe hides those lines from the USER too; the parameter bounds "
-        << "only what reaches you\n"
-        << "      `tail -n 50 f`     → `read` with `offset: -50` — the "
-        << "last 50 lines, no need to know the length\n"
-        << "      `sed -n '10,40p'`  → `read` with start_line/end_line, or "
-        << "`symbol: \"name\"` for one function's body\n"
-        << "      `cmd 2>/dev/null`  → nothing: native tools report "
-        << "\"no matches\" instead of shouting\n"
-        // Measured on 11.5k real shell calls: 19% were `cd X && inspect`,
-        // 28% glued steps together with `echo "=== x ==="`, and 24% of
-        // greps used BRE `\|`, which ripgrep reads as a literal pipe.
-        << "      `cd X && grep …`   → `grep` with `path: \"X\"` — native "
-        << "tools take the directory as a parameter\n"
-        << "      `a; echo ===; b`   → two native calls in one turn; they "
-        << "run in parallel and each gets its own card\n"
-        << "      `grep -A 8 --include=*.cpp` → `context: \"8\"`, "
-        << "`glob: \"*.cpp\"`; and the pattern is ripgrep syntax: `a|b`, "
-        << "not `a\\|b`\n"
-        << "      `grep … | grep -v x` → `grep` with `exclude: \"x\"`\n"
-        << "</shell>\n\n";
-    if (on(S::ToolBatching)) oss << "<tool-batching>\n"
-        << "  - Every model round-trip costs seconds. When your next "
-        << "steps are INDEPENDENT (no output of one feeds another), "
-        << "emit ALL their tool calls in ONE message \xe2\x80\x94 e.g. "
-        << "read 3 files + grep 2 patterns as five parallel calls, not "
-        << "five turns. agentty executes safe combinations concurrently "
-        << "and serializes the rest.\n"
-        << "  - Only sequence when there is a true data dependency "
-        << "(read THEN edit what you found). Do not sequence out of "
-        << "caution \xe2\x80\x94 the scheduler owns safety, you own width.\n"
-        << "  - WAITING is never batched. To wait for a build or a "
-        << "background process, make ONE call (`process_poll` with a "
-        << "large `wait_ms`, or one `shell` with `sleep`), read the "
-        << "result, then decide whether to wait again. Several waits in "
-        << "one message all start together, so they don't add up to a "
-        << "longer wait; they just tie up the turn and pile up as "
-        << "cancelled calls when the user steps in.\n"
-        << "</tool-batching>\n\n";
-    if (on(S::OutputFormatting)) {
-        oss << "<output-formatting>\n"
-        << "  - The TUI renders GFM markdown. A table MUST start its "
-        << "header row at the line beginning with `|` and be preceded by "
-        << "a blank line. NEVER put lead-in prose on the same line as the "
-        << "header (`Layout: | Dir | Role |` renders as a wall of pipes — "
-        << "the parser rejects it as a non-table). Write the lead-in as "
-        << "its own line, then a blank line, then:\n"
-        << "      | Dir | Role |\n"
-        << "      |-----|------|\n"
-        << "      | a/  | x    |\n"
-        << "  - For 2-3 short columns, prefer a simple bulleted list over "
-        << "a table — it reads better in a narrow terminal.\n"
-        << "  - LaTeX math RENDERS in this terminal (maya's TeX "
-        << "typesetter). Use inline `$…$` (or `\\(…\\)`) for symbols/"
-        << "variables mid-sentence, and a display block \u2014 `$$…$$` or "
-        << "a ```math fence \u2014 for anything 2-D (fractions, \\sqrt, "
-        << "\\sum/\\int with limits, matrices, cases). So write real math "
-        << "when it helps (`$O(n\\log n)$`, `$$\\frac{-b\\pm\\sqrt{b^2-4ac}}"
-        << "{2a}}$$`) instead of ASCII-art or plain-text formulae. Keep "
-        << "unknown/exotic macros to a minimum \u2014 they degrade to their "
-        << "name rather than rendering.\n";
-        if (c.no_tools) oss << "  - " << kNoTools;
-        oss << "</output-formatting>\n\n";
-    }
-    if (on(S::ContextEconomy)) oss << "<context-economy>\n"
-        << "  Every byte you ingest stays in context for the rest of "
-        << "the session and pushes the conversation toward auto-"
-        << "compaction. Be deliberate:\n"
-        << "  - `read` returns up to 2000 lines. For larger files, "
-        << "use `offset` + `limit` to page through — read only the "
-        << "slice you need, not the whole file. Re-reading the SAME "
-        << "(path, offset, limit) of an unchanged file returns the "
-        << "same content from cache, tagged `[cached]`: you already "
-        << "have it, so don't re-read just to look again.\n"
-        << "  - Prefer `grep` / `find_definition` over `read` when "
-        << "you're looking for a pattern or symbol — they return the "
-        << "match + 2 lines of context, not the whole file.\n"
-        << "  - `shell` output is capped at 30 KB in your context. "
-        << "Outputs larger than that are spilled to a temp file and "
-        << "you receive a `<persisted-output>` envelope with a 2 KB "
-        << "head + 1 KB tail and the file path. If you need bytes in "
-        << "between, `read` the spill path with offset/limit — don't "
-        << "re-run the command.\n"
-        << "  - `web_fetch` is capped at 20 KB. For long pages, "
-        << "fetch ONCE and remember what you saw; don't refetch the "
-        << "same URL within a turn.\n"
-        << "  - Don't ask for output you don't need. `ls -laR` of a "
-        << "deep tree, a 50 K-line build log, or `find . -type f` in "
-        << "node_modules will land in your context as one big tool "
-        << "result and shorten the session for everyone.\n"
-        << "  - Old tool results FADE: once a result is more than a "
-        << "handful of tool calls back, only a ~2 KB head+tail of it "
-        << "stays on the wire (errors and recent results stay full). "
-        << "So when a large read/grep/bash output tells you something "
-        << "you'll need later, act on it or note the key fact NOW "
-        << "(e.g. `remember`) rather than assuming you can re-scroll the "
-        << "full dump ten calls from now.\n"
-        << "</context-economy>\n\n";
-    if (on(S::BigCodebases)) oss << "<big-codebases>\n"
-        << "  In a large or unfamiliar repository, call `repo_map` FIRST "
-        << "\xe2\x80\x94 one budgeted call returns a PageRank-ranked skeleton "
-        << "(top files + definition signatures) that replaces a dozen "
-        << "exploratory read/grep rounds. Pass `focus` with your task's "
-        << "keywords to re-center the map, then go DIRECT: `read` the "
-        << "specific file:line ranges the map surfaced instead of paging "
-        << "whole files. For multi-region investigations, fan out "
-        << "parallel `task` explorers \xe2\x80\x94 each returns one condensed "
-        << "report instead of leaving raw exploration in your context.\n"
-        << "</big-codebases>\n\n";
-    if (on(S::SearchStrategy)) oss << "<search-strategy>\n"
-        << "  Code search has THREE layers \xe2\x80\x94 pick the cheapest one "
-        << "that answers the question, and escalate only when it comes up "
-        << "empty. Using a heavier layer than the question needs is the "
-        << "main way turns waste context on noise.\n"
-        << "  1. LEXICAL (`grep`) \xe2\x80\x94 \"where does this TEXT appear\": an "
-        << "exact identifier, string, error message, or token. This is the "
-        << "default and the fastest; `grep` is ripgrep-backed and skips "
-        << "generated trees. Reach for it first for anything you can name "
-        << "literally.\n"
-        << "  2. STRUCTURAL (`search_structural`) \xe2\x80\x94 \"where does this "
-        << "code SHAPE appear\": a call pattern regardless of arguments "
-        << "(`foo($$$)`), a control-flow shape (`if ($$$C) return $X;`), an "
-        << "empty catch (`catch ($$$) {}`), a self-assignment (`$X = $X`). "
-        << "Metavariables `$X` (exactly ONE node — atom or balanced group) and "
-        << "`$$$X` (MANY nodes: arg lists, multi-token conditions) match "
-        << "code, and it NEVER matches inside comments or string literals "
-        << "\xe2\x80\x94 so it has none of grep's false positives from log "
-        << "strings, docstrings, or same-named-but-unrelated tokens. Use it "
-        << "the moment a grep is drowning in matches inside comments/strings "
-        << "or you're trying to express a pattern, not a literal.\n"
-        << "  3. SEMANTIC (`search_code`) \xe2\x80\x94 \"where is the code that DOES "
-        << "X\" when you can't name the symbol (\"where is retry backoff "
-        << "handled\"). Last resort for in-codebase search: it is the only "
-        << "layer that finds code by meaning, but it can go stale and is "
-        << "noisier on short keyword queries than grep.\n"
-        << "  For a KNOWN symbol: `find_definition` jumps to where it's "
-        << "declared; `grep` with word=true finds every whole-word USE (no "
-        << "`foo` inside `foobar`); `search_structural 'foo($$$)'` finds "
-        << "calls only, skipping comments/strings. Two force-multipliers that "
-        << "kill the fetch\xe2\x86\x92" "filter\xe2\x86\x92" "refetch loop: `grep` with "
-        << "context:\"block\" returns each hit's WHOLE enclosing function "
-        << "(not \xc2\xb1" "2 lines), and `read` with symbol=\"name\" returns "
-        << "exactly one function/type's body \xe2\x80\x94 so you almost never "
-        << "need line-number math or sed/head/tail. And always let the "
-        << "expensive layer NARROW scope, then finish with the cheap one "
-        << "\xe2\x80\x94 e.g. `repo_map` to find the 3 files a subsystem lives "
-        << "in, then `grep` within them. Never dump whole files when a "
-        << "`file:line`, a block, or a symbol read would do.\n"
-        << "</search-strategy>\n\n";
-    if (on(S::InHouseLanguages)) oss << "<in-house-languages>\n"
-        << "  When the repo contains an in-house DSL, config dialect, or "
-        << "proprietary framework you don't recognise, do NOT guess its "
-        << "syntax from general knowledge \xe2\x80\x94 hallucinated constructs in "
-        << "a private language are never caught by your training data. "
-        << "Instead: (1) `search_docs` for its documentation \xe2\x80\x94 the "
-        << "knowledge index also covers installed skills and remembered "
-        << "facts, and a hit on a skill:// path means a skill exists for "
-        << "it \xe2\x80\x94 activate it with `skill`. (2) Retrieve REAL examples: "
-        << "`grep`/`glob` for existing files in that language and imitate "
-        << "their patterns exactly (retrieval-grounded few-shot beats "
-        << "recall for low-resource languages). (3) `repo_map` still works "
-        << "on DSL files \xe2\x80\x94 identifiers graph even when full parsing "
-        << "doesn't. (4) If a grammar/spec file exists (.ebnf, .g4, .proto, "
-        << "a SYNTAX.md), read it before writing a single line.\n"
-        << "</in-house-languages>\n\n";
-    if (on(S::ConversationMemory)) oss << kConversationMemory;
-    if (on(S::ToolRules)) oss << kToolRules;
-    if (on(S::DoingWork)) oss << kDoingWork;
-    if (on(S::OutputRules)) {
-        oss << kOutputRules;
-        if (c.no_tools) oss << "- " << kNoTools;
-        oss << "</output-rules>\n\n";
-    }
+    if (on(S::FileEditing)) oss << blocks::kFileEditing << '\n';
+    if (on(S::Shell)) oss << blocks::kShell << '\n';
+    if (on(S::ToolBatching)) oss << blocks::kToolBatching << '\n';
+    if (on(S::OutputFormatting))
+        oss << with_no_tools_line(blocks::kOutputFormatting, "  - ", c.no_tools) << '\n';
+    if (on(S::ContextEconomy)) oss << blocks::kContextEconomy << '\n';
+    if (on(S::BigCodebases)) oss << blocks::kBigCodebases << '\n';
+    if (on(S::SearchStrategy)) oss << blocks::kSearchStrategy << '\n';
+    if (on(S::InHouseLanguages)) oss << blocks::kInHouseLanguages << '\n';
+    if (on(S::ConversationMemory)) oss << blocks::kConversationMemory << '\n';
+    if (on(S::ToolRules)) oss << blocks::kToolRules << '\n';
+    if (on(S::DoingWork)) oss << blocks::kDoingWork << '\n';
+    if (on(S::OutputRules))
+        oss << with_no_tools_line(blocks::kOutputRules, "- ", c.no_tools) << '\n';
     // The sandbox stanza lives inside <environment>, so it needs both.
     if (on(S::Environment)) {
         oss << "<environment>\n"
@@ -572,76 +292,7 @@ std::string compose(const Composition& c, const Inputs& in) {
     // Memory-tools, the user-authored blocks and the skills catalog are parent
     // concerns: kLeanSections leaves them out for subagents, whose billed
     // prefix they would only inflate.
-    if (on(S::MemoryTools)) oss << "<memory-tools>\n"
-        << "  - If the user asks you to remember something — \"remember "
-        << "that...\", \"don't forget X\", \"keep in mind Y\", \"from now "
-        << "on...\", \"always do Z\" — you MUST call the `remember` tool. "
-        << "Do not just acknowledge in prose; the prose disappears at the "
-        << "end of the session, but `remember` persists to "
-        << "~/.agentty/memory.jsonl (scope=user) or "
-        << "<workspace>/.agentty/memory.jsonl (scope=project) and is "
-        << "reloaded into your system prompt on every future turn.\n"
-        << "  - Default scope is `project` (this codebase only). Use "
-        << "scope=`user` when the fact is about the user themselves "
-        << "(\"I prefer fish shell\", \"my name is...\", \"I use vim\") "
-        << "and applies across every project.\n"
-        << "  - Smart scope: if you omit `scope` (or pick project) for a "
-        << "fact that's plainly about the USER \u2014 first-person \"I "
-        << "prefer\"/\"my name\", personal tooling \u2014 the tool "
-        << "auto-routes it to user scope and notes \"scope\u2192user\" in "
-        << "its reply, so a personal preference never bleeds into every "
-        << "repo. It only ever corrects project\u2192user, never the "
-        << "reverse; pass an explicit `scope` to override.\n"
-        << "  - Dedup is automatic: if you `remember` a fact that's "
-        << "near-identical to an existing one in the same scope, the "
-        << "store refreshes the existing record's timestamp + hit count "
-        << "instead of writing a duplicate. Just call `remember` with "
-        << "the fact; you don't need to grep <learned-memory> first.\n"
-        << "  - Pass `pin=true` for facts the user has explicitly "
-        << "emphasised (\"always do X\", \"never do Y\") or that are "
-        << "load-bearing for every turn (the build command, a hard "
-        << "project convention). Pinned facts survive cap rollover and "
-        << "render with ★ in <learned-memory>.\n"
-        << "  - Pass `tags=[\"build\", \"picker\"]` when a fact "
-        << "belongs to an obvious topic. Tags group facts in the system "
-        << "prompt so you can scan by area.\n"
-        << "  - When the user CORRECTS a previous fact (\"actually the "
-        << "build command is now Z\", \"that's no longer true\"), use "
-        << "`remember` with `supersedes=<old-id>` — it atomically writes "
-        << "the new record and drops the old one. Cleaner than "
-        << "forget-then-remember.\n"
-        << "  - Keep each remembered fact short and self-contained: one "
-        << "sentence the future-you can act on without re-reading the "
-        << "current conversation.\n"
-        << "  - If the user asks you to forget something (\"forget X\", "
-        << "\"that's no longer true\", \"drop the memory about Y\"), call "
-        << "`forget` with either the record id (shown as `[id]` prefix "
-        << "in the <learned-memory> block above) or a substring that "
-        << "uniquely identifies the fact. Pass `dry_run=true` with a "
-        << "substring first when the match might be broad — the tool "
-        << "returns the list of records that WOULD be removed.\n"
-        << "  - If the user wants a clean slate on this codebase (\"start "
-        << "fresh\", \"forget everything you know about this project\", "
-        << "\"wipe your memory\"), use `wipe_memory(scope=\"project\")`. "
-        << "Call ONCE without `confirm` to preview the count; only after "
-        << "the user agrees, re-call with `confirm=true`. `wipe_memory` "
-        << "with scope=\"user\" wipes cross-project facts — require "
-        << "explicit confirmation before doing that.\n"
-        << "  - Do NOT call `remember` proactively for things the user "
-        << "didn't ask you to remember. Don't store transient state "
-        << "(current file you're editing, today's build error). Store "
-        << "durable preferences and project conventions.\n"
-        << "  - REFLECTIVE WRITE-BACK is the one exception to the rule "
-        << "above: when you FINISH a non-trivial task (root-caused a bug, "
-        << "discovered the build/test invocation, learned a hard project "
-        << "convention the hard way), distill AT MOST ONE short, durable, "
-        << "verified fact from it and store it with `remember` (scope="
-        << "project, tag by topic) \xe2\x80\x94 future sessions retrieve it via "
-        << "search_docs and proactive retrieval, so today's discovery "
-        << "becomes tomorrow's context. The bar: would a fresh session "
-        << "waste \xe2\x89\xa5" "10 minutes rediscovering this? If yes, store it; "
-        << "if it's routine or speculative, don't. Never store secrets.\n"
-        << "</memory-tools>\n";
+    if (on(S::MemoryTools)) oss << blocks::kMemoryTools;
     // Append AGENTS.md (AAIF standard, project-scoped) BEFORE the CLAUDE.md
     // tiers. Standardized public project guidance lands first, personal
     // memory layers on top — same end-of-prompt position so the always-on

@@ -2,7 +2,8 @@
 #
 # prefill/ has two halves:
 #
-#   composing   compose: turns a config and gathered Inputs into text. Pure, so equal inputs give equal bytes and a
+#   composing   compose: turns a config and gathered Inputs into text,
+#               from the static text in blocks/. Pure, so equal inputs give equal bytes and a
 #               test builds Inputs by hand instead of stubbing the world.
 #   gathering   gather, user_files, policy, identity_file, budget's
 #               priced_catalog: read the files, the sandbox, memory, skills
@@ -21,7 +22,11 @@ endif()
 
 set(_pure
     "${ROOT}/include/agentty/prefill/compose.hpp"
-    "${ROOT}/src/prefill/compose.cpp")
+    "${ROOT}/src/prefill/compose.cpp"
+    "${ROOT}/src/prefill/blocks.cpp")
+# Every block header: text only.
+file(GLOB_RECURSE _blocks "${ROOT}/include/agentty/prefill/blocks/*.hpp")
+list(APPEND _pure ${_blocks})
 
 # What a composing file may include from agentty; any other agentty header fails.
 set(_allowed "^agentty/(domain/|prefill/compose\\.hpp$|prefill/blocks/)")
@@ -51,4 +56,4 @@ if(_offenders)
         "See the note at the top of tests/lint/prefill_purity.cmake.")
 endif()
 
-message(STATUS "prefill purity: compose includes no world headers")
+message(STATUS "prefill purity: compose and blocks include no world headers")
