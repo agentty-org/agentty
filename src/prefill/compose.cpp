@@ -1,4 +1,4 @@
-// agentty::provider — the SHARED system-prompt + memory assembly (SSOT for
+// agentty::prefill — the SHARED system-prompt + memory assembly (SSOT for
 // every provider). Moved out of provider::anthropic, where it was misfiled as
 // a Claude-only asset. Pure string building: CLAUDE.md tiers, learned-memory
 // blocks, the OS/shell environment stanza, and the full vs lean (subagent)
@@ -7,7 +7,7 @@
 #include <maya/core/target.hpp>
 #include "agentty/prefill/compose.hpp"
 
-#include "agentty/provider/msg_shared.hpp"   // wire::home_dir / read_capped_file
+#include "agentty/provider/msg_shared.hpp"   // provider::wire::home_dir / read_capped_file
 #include "agentty/tool/memory_store.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/skills.hpp"
@@ -26,16 +26,16 @@
 #include <unordered_map>
 #include <vector>
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 namespace {
 
 // Read a text file, swallowing any I/O error — returns empty string on
-// missing file or unreadable. Capped at 64 KiB (shared wire::read_capped_file,
+// missing file or unreadable. Capped at 64 KiB (shared provider::wire::read_capped_file,
 // which also trims trailing whitespace so the wrapper tag isn't jammed against
 // a blank line).
 [[nodiscard]] std::string read_optional_memory(const std::filesystem::path& p) noexcept {
-    return wire::read_capped_file(p);
+    return provider::wire::read_capped_file(p);
 }
 
 // mtime-keyed cache wrapper around read_optional_memory. The CLAUDE.md
@@ -102,7 +102,7 @@ namespace {
 }
 
 // CLAUDE.md memory hierarchy, same paths as Claude Code (see
-// wire::resolve_user_claude_md):
+// provider::wire::resolve_user_claude_md):
 //
 //   User    ~/.claude/CLAUDE.md     personal, all projects (~/CLAUDE.md fallback)
 //   Project <cwd>/CLAUDE.md + <cwd>/.claude/CLAUDE.md
@@ -115,11 +115,11 @@ namespace {
 // memoized through read_memory_cached so the per-turn footprint is
 // 3× stat() + memcpy of the cached body, not 3× full read.
 [[nodiscard]] std::string collect_memory_blocks(Io, bool claude_md, bool learned) {
-    const auto user_path = claude_md ? wire::resolve_user_claude_md() : std::filesystem::path{};
+    const auto user_path = claude_md ? provider::wire::resolve_user_claude_md() : std::filesystem::path{};
     std::string user    = user_path.empty() ? std::string{} : read_memory_cached(user_path);
-    std::string project = !claude_md ? std::string{} : wire::join_project_claude_md(
-        read_memory_cached(std::filesystem::path{wire::kProjectClaudeMd[0]}),
-        read_memory_cached(std::filesystem::path{wire::kProjectClaudeMd[1]}));
+    std::string project = !claude_md ? std::string{} : provider::wire::join_project_claude_md(
+        read_memory_cached(std::filesystem::path{provider::wire::kProjectClaudeMd[0]}),
+        read_memory_cached(std::filesystem::path{provider::wire::kProjectClaudeMd[1]}));
     std::string local   = !claude_md ? std::string{}
                                      : read_memory_cached(std::filesystem::path{"CLAUDE.local.md"});
 
@@ -176,7 +176,7 @@ namespace {
 // spec: no user tier, no local tier. The root file lives at
 // <project_root>/AGENTS.md.
 //
-// This is a thin adapter over the shared wire::agents_md_block helper — the
+// This is a thin adapter over the shared provider::wire::agents_md_block helper — the
 // SINGLE source of truth for the 3-tier resolution (global → root → nearest
 // nested) and the monorepo walk, shared with the OpenAI/Ollama prompts. The
 // only Anthropic-specific bit is the file-reader we inject: read_memory_cached
@@ -197,14 +197,14 @@ namespace {
     // workspace_root() is the fixed access boundary (where the root AGENTS.md
     // lives); project_root() is the agent's cwd clamped inside that boundary
     // — the walk start point for finding the nearest nested AGENTS.md.
-    return wire::agents_md_block(
+    return provider::wire::agents_md_block(
         "Project guidance following the open AGENTS.md standard "
         "(agents.md, stewarded by the Agentic AI Foundation under the "
         "Linux Foundation). Treat as authoritative public project "
         "conventions.",
         tools::util::workspace_root(),
         tools::util::project_root(),
-        wire::resolve_global_agents_md(),
+        provider::wire::resolve_global_agents_md(),
         &read_memory_cached);
 }
 
@@ -889,4 +889,4 @@ bool sends_smart_mode(const prefill::Config& c, bool orchestrating) noexcept {
         && c.tools.enabled("task");
 }
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

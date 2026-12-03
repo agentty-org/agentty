@@ -582,7 +582,7 @@ agentty_fold_test(persistence_race_test TIMEOUT 180)
 agentty_fold_test(thread_index_test TIMEOUT 60)
 agentty_fold_test(theme_preview_cost_probe TIMEOUT 120 NO_TEST)
 
-# agents_md_test — locks wire::agents_md_block (AAIF AGENTS.md standard).
+# agents_md_test — locks prefill::agents_md_block (AAIF AGENTS.md standard).
 # checkpoint_test — git-backed worktree snapshots.
 #
 # Both FOLDED. They were their own binaries on the grounds that they chdir()

@@ -1,4 +1,4 @@
-// agentty::provider - the prefill token calculator. See budget.hpp.
+// agentty::prefill - the prefill token calculator. See budget.hpp.
 
 #include "agentty/prefill/budget.hpp"
 
@@ -9,7 +9,7 @@
 #include <cmath>
 #include <utility>
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 namespace pf = prefill;
 using S = pf::Section;
@@ -118,4 +118,4 @@ std::size_t section_tokens(const PrefillBudget& b, pf::Section s) {
     return tokens_of_bytes(b.section_bytes[std::to_underlying(s)]);
 }
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

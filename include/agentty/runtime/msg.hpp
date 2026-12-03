@@ -936,7 +936,7 @@ struct PrefillKey { form::keys::Action action; };
 struct PrefillPaste { std::string text; };
 struct PrefillMeasured {
     std::uint64_t gen = 0;
-    provider::PrefillBudget budget;
+    prefill::PrefillBudget budget;
     std::string identity_status;   // "verified", or why not
     std::string identity_text;     // the file's text, for review before approval
     std::string identity_sha;      // content hash of identity_text

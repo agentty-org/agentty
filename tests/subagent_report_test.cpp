@@ -870,8 +870,8 @@ int main() {
     // just inflates its billed, cached prefix. The lean variant must drop
     // them while keeping the operational discipline it needs.
     {
-        const std::string full = provider::default_system_prompt(::agentty::IoAccess::grant(), false);
-        const std::string lean = provider::default_system_prompt(::agentty::IoAccess::grant(), true);
+        const std::string full = prefill::default_system_prompt(::agentty::IoAccess::grant(), false);
+        const std::string lean = prefill::default_system_prompt(::agentty::IoAccess::grant(), true);
         auto has = [](const std::string& s, const char* n) {
             return s.find(n) != std::string::npos;
         };

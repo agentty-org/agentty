@@ -826,7 +826,7 @@ std::optional<Skill> find(Io io, std::string_view name) {
 }
 
 std::string catalog_block(Io io) {
-    // CACHED. This runs on EVERY turn (provider::system_prompt_for →
+    // CACHED. This runs on EVERY turn (prefill::system_prompt_for →
     // default_system_prompt), and resolving trust made it expensive: a
     // JSON read of the approvals store plus a SHA-256 over every skill
     // body. Measured at 3.4 ms/turn with 40 skills of 4 KB — paid on the

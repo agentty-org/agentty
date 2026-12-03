@@ -7,14 +7,14 @@
 #include "agentty/prefill/compose.hpp"
 #include "agentty/provider/selection.hpp"
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
-std::string system_prompt_for(Io io, const Selection& selection) {
+std::string system_prompt_for(Io io, const provider::Selection& selection) {
     // An ACP backend is a delegated agent, not a model wire transport. Its
     // session owns instructions; provider::Request.system_prompt is ignored.
-    if (selection.kind == Kind::ExternalAcp) return {};
+    if (selection.kind == provider::Kind::ExternalAcp) return {};
 
-    if (selection.kind == Kind::OpenAI) {
+    if (selection.kind == provider::Kind::OpenAI) {
         // ChatGPT/Codex carries a localhost:0 sentinel Endpoint because its
         // long-lived transport does not use the generic endpoint at all. Its
         // registry capability must win before localhost detection.
@@ -43,15 +43,15 @@ std::string system_prompt_for(Io io, const Selection& selection) {
     return system_prompt_with_overlay(io, "anthropic");
 }
 
-std::string system_prompt_for(Io io, const Selection& selection,
+std::string system_prompt_for(Io io, const provider::Selection& selection,
                               const prefill::Config& config,
                               std::string_view custom_identity) {
-    if (selection.kind == Kind::ExternalAcp) return {};
+    if (selection.kind == provider::Kind::ExternalAcp) return {};
     std::string base = compose(io, {config.identity, config.sections, custom_identity,
                                     !prefill::advertises_tools(config)});
     // Same overlay seam as the default path; every overlay is empty today.
     const std::string overlay = prompt_overlay(
-        selection.kind != Kind::OpenAI ? "anthropic"
+        selection.kind != provider::Kind::OpenAI ? "anthropic"
         : selection.is_oauth_native()  ? "chatgpt"
                                        : "openai");
     if (overlay.empty()) return base;
@@ -76,20 +76,20 @@ prefill::Config effective_prefill(const prefill::Config& stored) {
     return stored;
 }
 
-bool uses_local_prompt(const Selection& selection) {
-    if (selection.kind != Kind::OpenAI || selection.is_oauth_native()) return false;
+bool uses_local_prompt(const provider::Selection& selection) {
+    if (selection.kind != provider::Kind::OpenAI || selection.is_oauth_native()) return false;
     const auto& ep = selection.openai_endpoint;
     // Ollama's native API is always a server you run.
     if (ep.native_api) return true;
-    return !ep.use_tls && openai::detail::is_local_endpoint(ep);
+    return !ep.use_tls && provider::openai::detail::is_local_endpoint(ep);
 }
 
-bool is_local_model(const Selection& selection, std::string_view model_id) {
+bool is_local_model(const provider::Selection& selection, std::string_view model_id) {
     if (!uses_local_prompt(selection)) return false;
     return !(model_id.ends_with("-cloud") || model_id.ends_with(":cloud"));
 }
 
-std::string local_prefill_notice(const Selection& selection, std::string_view model_id,
+std::string local_prefill_notice(const provider::Selection& selection, std::string_view model_id,
                                  const prefill::Config& effective, bool pinned) {
     if (!is_local_model(selection, model_id)) return {};
     if (prefill::detect_profile(effective) == prefill::Profile::Local) return {};
@@ -105,4 +105,4 @@ std::string local_system_prompt(Io io) {
     return compose(io, {c.identity, c.sections, {}});
 }
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

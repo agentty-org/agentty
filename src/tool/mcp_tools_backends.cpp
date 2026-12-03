@@ -1042,9 +1042,9 @@ std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
     // prompt left `agentty run` and every subagent on a small local model
     // without them, which is the refusal in #91.
     const auto sel = provider::active();
-    std::string base = provider::uses_local_prompt(sel)
-        ? provider::local_system_prompt(io)
-        : provider::default_system_prompt(io, /*lean=*/true);
+    std::string base = prefill::uses_local_prompt(sel)
+        ? prefill::local_system_prompt(io)
+        : prefill::default_system_prompt(io, /*lean=*/true);
     base += "\n\n<subagent>\n";
     base += std::string{type.role};
     base +=

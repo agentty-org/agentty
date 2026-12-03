@@ -35,7 +35,6 @@
 
 namespace pn = agentty::ui::panel;
 namespace pf = agentty::prefill;
-namespace pv = agentty::provider;
 
 namespace agentty::app::detail {
 
@@ -173,9 +172,9 @@ constexpr std::array kGroups{
     return true;
 }
 
-void format_row(form::Builder& f, const pf::Config& cfg, const pv::PrefillBudget* b) {
+void format_row(form::Builder& f, const pf::Config& cfg, const pf::PrefillBudget* b) {
     const auto cost = [&](pf::Section s) {
-        return b ? tok(pv::section_tokens(*b, s)) + " \xc2\xb7 " : std::string{};
+        return b ? tok(pf::section_tokens(*b, s)) + " \xc2\xb7 " : std::string{};
     };
     std::string help = std::string{section_blurb(pf::Section::OutputFormatting)} + " \xc2\xb7 compact: "
                      + std::string{section_blurb(pf::Section::OutputRules)};
@@ -193,12 +192,12 @@ void format_row(form::Builder& f, const pf::Config& cfg, const pv::PrefillBudget
 // The pane's form, from the config, the measured budget (if any) and the
 // identity status. Pure: the search index uses it with no budget.
 form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int window,
-                        const pv::PrefillPin& pin) {
+                        const pf::PrefillPin& pin) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
     form::Builder f{" Prefill "};
 
     if (b) {
-        const auto t = pv::tally(*b, cfg);
+        const auto t = pf::tally(*b, cfg);
         std::string sub = tok(t.total_tokens());
         if (window > 0) {
             const auto pct = t.total_tokens() * 100 / static_cast<std::size_t>(window);
@@ -237,7 +236,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         ids.emplace_back(pf::to_string(p));
         std::string l{pf::to_string(p)};
         if (b && p != pf::Profile::Custom)
-            l += "  " + ktok(pv::tally(*b, pf::apply_profile({}, p)).total_tokens());
+            l += "  " + ktok(pf::tally(*b, pf::apply_profile({}, p)).total_tokens());
         labels.push_back(std::move(l));
         hints.emplace_back(kHints[std::to_underlying(p)]);
     }
@@ -272,9 +271,9 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
         for (pf::Section s : g.rows) {
             std::string help;
             if (s == pf::Section::SmartMode) {
-                if (b) help = tok(pv::tokens_of_bytes(b->smart_mode_bytes));
+                if (b) help = tok(pf::tokens_of_bytes(b->smart_mode_bytes));
             } else if (b) {
-                help = tok(pv::section_tokens(*b, s));
+                help = tok(pf::section_tokens(*b, s));
             }
             if (!help.empty()) help += " \xc2\xb7 ";
             help += section_blurb(s);
@@ -296,7 +295,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     std::size_t on = 0;
     for (bool v : cfg.tools.on) on += v ? 1u : 0u;
     std::string tools_help = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size()) + " on";
-    if (b) tools_help += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    if (b) tools_help += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
     f.action(std::string{kToolsRow}, "Wire tools", std::move(tools_help), "Enter: choose");
     locked();
 
@@ -305,14 +304,14 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
 
 // The Wire tools view: a heading per group, then a switch per tool under it.
 form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
-                              const pv::PrefillPin& pin) {
+                              const pf::PrefillPin& pin) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
     form::Builder f{" Prefill \xc2\xb7 Wire tools "};
     std::size_t on = 0;
     for (bool v : cfg.tools.on) on += v ? 1u : 0u;
     std::string sub = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size())
                     + " built-in tools on";
-    if (b) sub += " \xc2\xb7 " + tok(pv::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
+    if (b) sub += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
     sub += " \xc2\xb7 off = not advertised; tool_search can still load it \xc2\xb7 Esc: back";
     f.subtitle(std::move(sub));
     const std::string lock = pin.pinned
@@ -393,7 +392,7 @@ form::Form prefill_identity_form(const pn::Prefill& pane) {
 }
 
 form::Form prefill_form_for_search(const Model& m) {
-    return prefill_form(pv::effective_prefill(m.d.persisted.prefill), nullptr, 0, pv::prefill_pin());
+    return prefill_form(pf::effective_prefill(m.d.persisted.prefill), nullptr, 0, pf::prefill_pin());
 }
 
 namespace {
@@ -403,10 +402,10 @@ namespace {
 }
 
 void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
-    const auto cfg = pv::effective_prefill(m.d.persisted.prefill);
+    const auto cfg = pf::effective_prefill(m.d.persisted.prefill);
     form::rebuild(o.form, o.identity_view ? prefill_identity_form(o)
-                        : o.tools_view    ? prefill_tools_form(cfg, &o, pv::prefill_pin())
-                                          : prefill_form(cfg, &o, window_of(m), pv::prefill_pin()),
+                        : o.tools_view    ? prefill_tools_form(cfg, &o, pf::prefill_pin())
+                                          : prefill_form(cfg, &o, window_of(m), pf::prefill_pin()),
                   prefer);
 }
 
@@ -417,21 +416,21 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
            std::uint64_t gen, bool orchestrating) {
             PrefillMeasured r;
             r.gen = gen;
-            const auto id = pv::load_identity(io);
+            const auto id = pf::load_identity(io);
             if (id) {
                 r.identity_status = "verified";
             } else {
                 r.identity_status = std::string{pf::to_string(id.error())};
                 // The text to review before approving, when only approval is missing.
                 if (id.error() == pf::IdentityError::NotApproved) {
-                    const auto raw = util::capped_read(pv::identity_path(), pf::kIdentityMaxBytes);
+                    const auto raw = util::capped_read(pf::identity_path(), pf::kIdentityMaxBytes);
                     if (const auto* c = std::get_if<util::Content>(&raw)) {
                         r.identity_text = c->text;
                         r.identity_sha = scope::content_hash(c->text);
                     }
                 }
             }
-            r.budget = pv::measure(io, pv::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
+            r.budget = pf::measure(io, pf::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
                                    orchestrating);
             out.send(Msg{std::move(r)});
         },
@@ -557,7 +556,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
                 return cmd::io_task_isolated(
                     [](Io io, const maya::unlocked& cap, maya::Sink<Msg> out, std::stop_token,
                        std::string sha) {
-                        const auto r = pv::approve_identity(io, cap, sha);
+                        const auto r = pf::approve_identity(io, cap, sha);
                         out.send(Msg{PrefillIdentityApproved{
                             r ? std::string{"verified"} : std::string{pf::to_string(r.error())}}});
                     },
@@ -566,7 +565,7 @@ Cmd prefill_update(Model& m, msg::PrefillMsg pm) {
 
             // Mid-edit keystrokes must leave the form alone (see web_search.cpp).
             if (applied.settled < 0) return Cmd::none();
-            if (pv::prefill_pin().pinned) return Cmd::none();   // every row is locked
+            if (pf::prefill_pin().pinned) return Cmd::none();   // every row is locked
 
             const auto& row = o->form.fields[static_cast<std::size_t>(applied.settled)];
             pf::Config cfg = m.d.persisted.prefill;

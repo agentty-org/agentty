@@ -20,7 +20,6 @@
 using namespace agentty;
 namespace pn = agentty::ui::panel;
 namespace pf = agentty::prefill;
-namespace pv = agentty::provider;
 namespace se = agentty::settings;
 namespace fx = agtest::fx;
 
@@ -63,8 +62,8 @@ bool is_format(pf::Section s) {
 }
 
 // A budget with a known cost per section and tool, for the gauge.
-pv::PrefillBudget fixed_budget() {
-    pv::PrefillBudget b;
+pf::PrefillBudget fixed_budget() {
+    pf::PrefillBudget b;
     for (auto& x : b.section_bytes) x = 35;   // 10 tokens each
     for (auto& x : b.identity_bytes) x = 70;
     for (auto& x : b.tool_tokens) x = 100;
@@ -204,7 +203,7 @@ TEST_CASE("prefill pane: the gauge is the tally of the measured budget") {
     CHECK(!pane_of(m).budget.has_value());
     m = send(std::move(m), Msg{PrefillMeasured{gen, fixed_budget(), "missing", {}, {}}});
     REQUIRE(pane_of(m).budget.has_value());
-    const auto t = pv::tally(fixed_budget(), m.d.persisted.prefill);
+    const auto t = pf::tally(fixed_budget(), m.d.persisted.prefill);
     const auto& sub = pane_of(m).form.subtitle;
     CHECK(sub.find("measuring") == std::string::npos);
     CHECK(sub.find("tools " + std::to_string(t.tool_tokens / 1000)) != std::string::npos);

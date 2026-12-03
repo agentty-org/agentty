@@ -2903,7 +2903,7 @@ StopReason AgentServer::stream_completion(Io io, const Cap& cap, const std::stri
     // local endpoints get the compact profile.
     {
         const auto sel = provider::active();
-        req.system_prompt = provider::system_prompt_for(io, sel);
+        req.system_prompt = prefill::system_prompt_for(io, sel);
         // First-class weak-model support (agent-zero style): weak models on
         // the Ollama native endpoint use the JSON-protocol path (inline tool
         // catalog, single {tool_name,tool_args} object) instead of the native

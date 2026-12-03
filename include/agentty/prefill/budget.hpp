@@ -1,5 +1,5 @@
 #pragma once
-// agentty::provider - the prefill token calculator (Settings -> Prefill).
+// agentty::prefill - the prefill token calculator (Settings -> Prefill).
 //
 // measure() does the IO once: it composes every block alone and prices every
 // tool schema, for THIS session (its AGENTS.md, CLAUDE.md, memory, skills,
@@ -19,7 +19,7 @@
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/util/io.hpp"
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 // One advertised tool as the calculator sees it. Plain values, so this header
 // stays below tool/registry.hpp, which the panel slot cannot include.
@@ -80,4 +80,4 @@ struct PrefillTally {
 // For the dimmed cost of an off row.
 [[nodiscard]] std::size_t section_tokens(const PrefillBudget&, prefill::Section);
 
-} // namespace agentty::provider
+} // namespace agentty::prefill

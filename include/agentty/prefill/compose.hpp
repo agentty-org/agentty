@@ -1,5 +1,5 @@
 #pragma once
-// agentty::provider — the SHARED system-prompt policy: the agent/tool/RAG
+// agentty::prefill — the SHARED system-prompt policy: the agent/tool/RAG
 // instruction text plus CLAUDE.md-tier and learned-memory assembly, used by
 // EVERY provider (Anthropic, native ChatGPT/Codex, hosted OpenAI-compatible).
 //
@@ -20,7 +20,7 @@
 #include "agentty/provider/provider.hpp"   // provider::ToolSpec
 #include "agentty/util/io.hpp"
 
-namespace agentty::provider {
+namespace agentty::prefill {
 
 using ToolSpec = provider::ToolSpec;
 
@@ -80,4 +80,4 @@ inline constexpr prefill::SectionSet kLeanSections{
 // Tool specs corresponding to our local tool implementations.
 [[nodiscard]] std::vector<ToolSpec> default_tools();
 
-} // namespace agentty::provider
+} // namespace agentty::prefill
