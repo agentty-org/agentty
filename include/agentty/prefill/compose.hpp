@@ -17,12 +17,9 @@
 
 #include "agentty/domain/complexity.hpp"
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/provider/provider.hpp"   // provider::ToolSpec
 #include "agentty/util/io.hpp"
 
 namespace agentty::prefill {
-
-using ToolSpec = provider::ToolSpec;
 
 // The text parts of a prefill: who the model is and which blocks are emitted.
 // Tools are not text; they are planned separately.
@@ -76,8 +73,5 @@ inline constexpr prefill::SectionSet kLeanSections{
 // effect; the policy layer (policy.cpp) uses it.
 [[nodiscard]] std::string system_prompt_with_overlay(Io, std::string_view provider_id,
                                                      bool lean = false);
-
-// Tool specs corresponding to our local tool implementations.
-[[nodiscard]] std::vector<ToolSpec> default_tools();
 
 } // namespace agentty::prefill

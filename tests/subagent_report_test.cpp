@@ -44,6 +44,7 @@ namespace fs = std::filesystem;
 
 #include "agentty/provider/selection.hpp"
 #include "agentty/provider/stream_epilogue.hpp"
+#include "agentty/prefill/compose.hpp"
 #include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/tool/mcp_tools_bridge.hpp"
 #include "agentty/tool/registry.hpp"

@@ -43,6 +43,7 @@
 #include "agentty/domain/conversation.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/stream_epilogue.hpp"  // complete provider::StreamResult
+#include "agentty/prefill/compose.hpp"
 #include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/runtime/msg.hpp"
 

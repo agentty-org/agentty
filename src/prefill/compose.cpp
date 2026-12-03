@@ -9,7 +9,6 @@
 
 #include "agentty/provider/msg_shared.hpp"   // provider::wire::home_dir / read_capped_file
 #include "agentty/tool/memory_store.hpp"
-#include "agentty/tool/registry.hpp"
 #include "agentty/tool/skills.hpp"
 #include "agentty/tool/util/fs_helpers.hpp"   // util::workspace_root/project_root — AGENTS.md anchor + walk start
 #include "agentty/tool/util/sandbox.hpp"      // is_active/config_snapshot — the <environment> sandbox stanza
@@ -828,15 +827,6 @@ std::string system_prompt_with_overlay(Io io, std::string_view provider_id, bool
     base.push_back('\n');
     base += overlay;
     return base;
-}
-
-std::vector<ToolSpec> default_tools() {
-    std::vector<ToolSpec> out;
-    for (const auto& td : *tools::wire_tools()) {
-        if (!td.advertise) continue;   // dispatch-only (proxy owns the schema)
-        out.push_back({td.name.value, td.description, td.input_schema});
-    }
-    return out;
 }
 
 // SOTA orchestrator-workers directive (Anthropic, "How we built our multi-agent

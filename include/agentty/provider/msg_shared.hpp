@@ -329,31 +329,6 @@ inline constexpr const char* kProjectClaudeMd[] = {"CLAUDE.md", ".claude/CLAUDE.
     return a;
 }
 
-// The CLAUDE.md memory hierarchy — the "lite" wrapper (user/project/local
-// tiers only, no learned-memory / skills) that the local-model prompts share.
-// Paths are above. Empty/missing tiers are elided; all-empty returns "". The
-// intro line is a parameter so callers can keep their exact wording
-// (byte-identity matters — this feeds the system prompt behind a cache
-// breakpoint).
-[[nodiscard]] inline std::string claude_md_blocks(std::string_view intro) {
-    const auto user_path      = resolve_user_claude_md();
-    const std::string user    = user_path.empty() ? std::string{} : read_capped_file(user_path);
-    const std::string project = join_project_claude_md(
-        read_capped_file(std::filesystem::path{kProjectClaudeMd[0]}),
-        read_capped_file(std::filesystem::path{kProjectClaudeMd[1]}));
-    const std::string local   = read_capped_file(std::filesystem::path{"CLAUDE.local.md"});
-    if (user.empty() && project.empty() && local.empty()) return {};
-
-    std::string m = "\n\n<memory>\n";
-    m += intro;
-    m += "\n";
-    if (!user.empty())    m += "<user-memory>\n"    + ::agentty::prefill::escape_closing_tags(user)    + "\n</user-memory>\n";
-    if (!project.empty()) m += "<project-memory>\n" + ::agentty::prefill::escape_closing_tags(project) + "\n</project-memory>\n";
-    if (!local.empty())   m += "<local-memory>\n"   + ::agentty::prefill::escape_closing_tags(local)   + "\n</local-memory>\n";
-    m += "</memory>";
-    return m;
-}
-
 // AGENTS.md — the open standard for project-scoped agent guidance, stewarded
 // by the Agentic AI Foundation (AAIF) under the Linux Foundation. See
 // https://agents.md. The published spec is project-scoped only (no user
