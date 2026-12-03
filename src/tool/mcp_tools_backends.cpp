@@ -38,7 +38,7 @@
 #include "agentty/provider/error_class.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/parallel_fanout.hpp"
-#include "agentty/prefill/gather.hpp"   // default_system_prompt
+#include "agentty/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
 #include "agentty/prefill/policy.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/selection.hpp"
@@ -3039,9 +3039,9 @@ namespace {
 // TRUE when the memory record behind `mem_path` ("memory://<scope>/<id>")
 // is ALREADY rendered in the system prompt's <learned-memory> block —
 // injecting it again via <retrieved-context> would spend context tokens on
-// bytes the model can already see. Mirrors the transport's selection
-// exactly (load_recent_* → select_for_prompt) and caches the id set,
-// invalidated by the same (size,mtime) stat the RAG epoch uses.
+// bytes the model can already see. Asks prefill for the ids it shows (the
+// one selection rule) and caches the set, invalidated by the same
+// (size,mtime) stat the RAG epoch uses.
 bool memory_fact_in_prompt_(const std::string& mem_path) {
     auto slash = mem_path.rfind('/');
     if (slash == std::string::npos || slash + 1 >= mem_path.size()) return false;
@@ -3070,10 +3070,7 @@ bool memory_fact_in_prompt_(const std::string& mem_path) {
     if (const auto c = cache.load(); c->stamp == now_stamp) return c->ids.count(id) > 0;
 
     std::unordered_set<std::string> ids;
-    for (auto load : {&memory::load_recent_user, &memory::load_recent_project}) {
-        auto picked = memory::select_for_prompt(load());
-        for (const auto& r : picked.records) ids.insert(r.id);
-    }
+    for (auto& i : prefill::learned_ids_in_prompt()) ids.insert(std::move(i));
     const bool in = ids.count(id) > 0;
     cache.store(PromptIds{now_stamp, std::move(ids)});
     return in;
