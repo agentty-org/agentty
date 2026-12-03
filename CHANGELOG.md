@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.70] - 2026-12-03
+
 ### Added
 - **Settings → Prefill: choose what each turn sends before your prompt.**
   Pick a profile (`none`, `chat`, `draft`, `refine`, `build`, `local`,
