@@ -4,6 +4,20 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Seventeen new thinking animations.** `plasma` (a flowing plasma field,
+  two pixels to a cell), `fractal` (a dive into the Mandelbrot set),
+  `helix` (a double helix twisting in braille), `fireworks`, `orbit` (planets
+  circling a sun), `automaton` (rule 30 and kin growing down the row),
+  `neural`, `warp`, `rocket`, `sonar`, `prism`, `rain`, `fireflies`,
+  `gravity`, `lava`, `glitch` and `pacman`. Pick one in Appearance →
+  Thinking animation.
+
+### Changed
+- **`random` only picks the showpieces.** The simple styles (spinner, dots,
+  shimmer, scanner, flow, typewriter, quiet) are still yours to choose by
+  name, but random no longer lands on them.
+
 ## [0.9.71] - 2026-12-03
 
 v0.9.70 was tagged but never published (its Linux builds failed to

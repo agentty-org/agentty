@@ -123,8 +123,11 @@ animation (stored as `ui.activity`); the host publishes it every frame
 with `look::set_thinking()`.
 
 The default, `random`, is not a style: its row has `pick_random`, and
-`look::thinking_for(seed)` resolves it to one of the animated styles
-(never `quiet`) per thinking episode. The host passes when the model
+`look::thinking_for(seed)` resolves it to one of the showpiece styles per
+thinking episode. Rows marked `simple` (spinner, dots, shimmer, scanner,
+flow, typewriter, quiet) are left out: they are for choosing on purpose,
+and random is for being surprised. Mark a new style `simple` if it is a
+plain indicator rather than a scene. The host passes when the model
 started working as the seed, so one episode keeps one animation and the
 next gets another. `tape` is the hex dump `ActivityIndicator` has always
 drawn (its row has `draw == nullptr`). Every other style is one function

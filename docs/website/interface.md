@@ -118,7 +118,7 @@ Text is shown [at a steady pace](clip:smooth-streaming), so a reply that arrives
 | Background | auto / dark / light |
 | Density | [compact](clip:density-compact) (10 rows) / normal (14) / roomy (20) / [tall](clip:density-tall) (28): how tall panels get |
 | Shape | [stroke](clip:shape-stroke) / [fill](clip:shape-fill): lines or filled panels ([below](#shape)) |
-| Thinking animation | [twenty styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
+| Thinking animation | [thirty-seven styles](clip:thinking-tape) for the row above the composer ([below](#thinking-animation)) |
 | [Prose width](clip:prose-width) | 0–200 columns (0 = no cap) |
 | [Compact turns](clip:compact-turns) | on / off |
 | Thread preview | [on](clip:thread-list) / [off](clip:thread-preview-off): the card above the [[Ctrl+J]] list showing the highlighted thread |
@@ -153,7 +153,7 @@ While the model works and nothing has arrived yet, one row above the composer sa
 
 | Style | What moves |
 |---|---|
-| **random** (default) | a different style from this list each time the model starts working; it keeps that style until the answer starts (never `quiet`) |
+| **random** (default) | a different style each time the model starts working, kept until the answer starts. It only picks the showpieces, never the simple ones (spinner, dots, shimmer, scanner, flow, typewriter, quiet); choose those by name |
 | [tape](clip:thinking-tape) | a hex dump scrolling past, the word cracked out of the bytes |
 | [shimmer](clip:thinking-shimmer) | a band of light sweeping along the word |
 | [spinner](clip:thinking-spinner) | the braille spinner `⠋⠙⠹` |
@@ -173,6 +173,23 @@ While the model works and nothing has arrived yet, one row above the composer sa
 | [matrix](clip:thinking-matrix) | digital rain in the theme's green |
 | [decrypt](clip:thinking-decrypt) | the word cracked out of noise, then scrambled away |
 | [typewriter](clip:thinking-typewriter) | the word typed, held, deleted, the next one typed |
+| plasma | a plasma field flowing in the theme's colours, two pixels to a cell |
+| helix | a double helix twisting in braille, the near strand passing over |
+| neural | signals running along a strand of neurons, nodes flaring as they land |
+| warp | stars bursting from a core and streaking outward at warp speed |
+| glitch | the word on a bad signal: bursts of torn letters and static |
+| lava | a lava lamp: blobs drifting, merging and parting, hot at the core |
+| fireworks | shells climbing, bursting into sparks that sag and fade |
+| orbit | planets circling a sun on their rings, slipping behind it |
+| rain | braille rain streaking down and splashing |
+| automaton | a cellular automaton (rule 30, 110, 90…) growing, a new seed every few seconds |
+| sonar | a ping sweeping out and lighting up the contacts it finds |
+| fireflies | fireflies drifting in the dark, each glowing on its own beat |
+| prism | white light running into a prism and leaving as a spectrum |
+| fractal | a dive into the Mandelbrot set, two pixels to a cell |
+| rocket | a rocket holding course through streaming stars, exhaust flickering |
+| pacman | Pac-Man chomping dots until the pellet turns the ghosts |
+| gravity | balls bouncing under gravity, trailing behind them |
 | [quiet](clip:thinking-quiet) | nothing moves: a muted *thinking…* |
 
 Every style uses the current model's accent and your theme's colours, so it changes with both. Each stays one row: on a narrow terminal it drops its art first, then the elapsed time, and keeps the word. Each redraws only when its next frame is due, so an idle agentty still sleeps. **Motion** *off* stops them all. The setting is stored as `"activity"` under `"ui"` in `settings.json`; an unknown name falls back to random.

@@ -41,6 +41,7 @@ set(_AGENTTY_CONSOLIDATED
     pre_tool_hooks_reducer_test
     question_tool_test
     prefill_config_test
+    thinking_styles_test
     prefill_compose_test
     prefill_identity_test
     prefill_budget_test
