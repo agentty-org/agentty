@@ -19,9 +19,10 @@ namespace agentty::prefill {
 // Reads only what an `on` section shows; every other field stays empty.
 [[nodiscard]] Inputs gather(Io, SectionSet on);
 
-// The learned-memory records the prompt shows for both scopes, by id. The one
-// selection rule, shared with retrieval's "is this fact already in the prompt?"
-[[nodiscard]] std::vector<std::string> learned_ids_in_prompt();
+// The learned-memory records a prompt with `shown` sections shows, for both
+// scopes, by id: none when LearnedMemory is off. The one selection rule,
+// shared with retrieval's "is this fact already in the prompt?"
+[[nodiscard]] std::vector<std::string> learned_ids_in_prompt(SectionSet shown);
 
 // The system prompt for the agentty preset (lean = false) or kLeanSections
 // with the agentty identity (lean = true, for subagents, which never call the

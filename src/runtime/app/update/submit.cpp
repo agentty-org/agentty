@@ -24,6 +24,7 @@
 #include "agentty/runtime/slash.hpp"
 #include "agentty/runtime/app/update.hpp"   // re-enter update() for /actions
 #include "agentty/io/persistence.hpp"   // title_from_first_message (pure)
+#include "agentty/prefill/policy.hpp"   // effective_prefill: the sections this turn's prompt shows
 #include "agentty/provider/chatgpt/provider.hpp"
 #include "agentty/provider/copilot/provider.hpp"
 #include "agentty/provider/registry.hpp"
@@ -663,14 +664,17 @@ Cmd submit_message(Model& m) {
         if (auto* c = active_ctx(m.s.phase)) c->awaiting_retrieval = rid;
         // The launch is issued by the ProactiveContextReady handler once the
         // grounding is in the transcript. Here we only kick the retrieval.
+        // The funnel keeps a memory fact out of the block only when the
+        // prompt this turn is sent with already shows it.
         launch = Cmd::task_isolated(
             [](maya::Sink<Msg> out, std::stop_token, std::string probe,
-               std::uint64_t id) {
-                auto hit = tools::proactive_retrieve_blocking(probe, /*k=*/3);
+               std::uint64_t id, prefill::SectionSet shown) {
+                auto hit = tools::proactive_retrieve_blocking(probe, shown, /*k=*/3);
                 out.send(Msg{ProactiveContextReady{
                     hit ? std::move(hit->block) : std::string{},
                     hit ? hit->confidence : -1.0, id}});
-            }, std::move(proactive_probe), rid);
+            }, std::move(proactive_probe), rid,
+            prefill::effective_prefill(m.d.persisted.prefill).sections);
     } else {
         perf_stamp("pre_launch_stream");
         launch = cmd::launch_stream(m);

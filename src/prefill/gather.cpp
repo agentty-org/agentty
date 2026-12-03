@@ -140,8 +140,9 @@ Inputs gather(Io io, SectionSet on) {
     return in;
 }
 
-std::vector<std::string> learned_ids_in_prompt() {
+std::vector<std::string> learned_ids_in_prompt(SectionSet shown) {
     std::vector<std::string> ids;
+    if (!shown.has(Section::LearnedMemory)) return ids;
     for (auto load : {&tools::memory::load_recent_user, &tools::memory::load_recent_project})
         for (const auto& r : select(load()).records) ids.push_back(r.id);
     return ids;

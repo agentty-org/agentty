@@ -33,6 +33,13 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   shimmer, scanner, flow, typewriter, quiet) are still yours to choose by
   name, but random no longer lands on them.
 
+### Fixed
+- **Proactive retrieval no longer repeats facts the prompt already shows.**
+  It was meant to leave out a remembered fact that the prompt's learned
+  memory already lists, but it never recognised one, so such facts were sent
+  twice. They are now left out, and only when the prompt really shows them:
+  profiles without learned memory (`local`, `build` and below) still get them.
+
 ## [0.9.71] - 2026-12-03
 
 v0.9.70 was tagged but never published (its Linux builds failed to
