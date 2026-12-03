@@ -14,6 +14,10 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   Thinking animation.
 
 ### Changed
+- **The shell-detour reminder follows your prefill.** After three detours
+  in a row it used to say native calls run in parallel, even on the `local`
+  profile, whose rules ask for one call at a time. It now says what the
+  prompt says, or nothing when the prompt is silent on it.
 - **The `local` prompt says how to reach `search_docs`.** Local models
   usually get the lean tool set, where `search_docs` is not sent; the rule
   that tells them to search the user's docs first now says to load it with
