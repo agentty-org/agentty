@@ -18,6 +18,21 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   with a workspace lookup (`list ...`, `show me ...`, `find ...`, `search
   ...`) now skip it, as file-changing commands already did: their words
   often occur in the docs without the docs answering anything.
+- **Proactive retrieval asks whether your docs answer the question at all.**
+  Its confidence bar never rejected anything: the score is relative to the
+  query, so the best hit is near the top for any question. It now also
+  needs the best passage to reach 0.35 of the most the question could score
+  in your docs, and the question to have at least three terms
+  (`AGENTTY_RAG_PROACTIVE_SUPPORT` / `AGENTTY_RAG_PROACTIVE_TERMS` override
+  them for a run).
+- **Retrieved passages no longer start with front matter.** The context
+  each passage carries took the document's first line as its title, so
+  docs pages began with `---` and memory facts were sent twice. It now
+  takes the title from front matter and leaves out what the passage
+  already holds. The docs and code indexes rebuild once on the next start.
+- **The shell-detour tip names the calls and stops there.** It no longer
+  says how they run ("in parallel, each with its own card"); the prompt
+  and the reminder say that, per profile.
 - **The shell-detour reminder follows your prefill.** After three detours
   in a row it used to say native calls run in parallel, even on the `local`
   profile, whose rules ask for one call at a time. It now says what the

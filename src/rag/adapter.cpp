@@ -1380,6 +1380,13 @@ struct Index {
         return p.empty() ? fs::path{} : fs::path{p.string() + ".meta.json"};
     }
 
+    // The version both persisted indexes (docs and code) are stamped with; a
+    // different one is rebuilt on open. Raise it when what rag-cpp stores in a
+    // chunk changes. v4: extractive context takes the title from front matter
+    // and leaves out what the chunk already holds (rag-cpp contextual-title),
+    // so an index saved before keeps the old contexts until rebuilt.
+    static constexpr int kPersistVersion = 4;
+
     void persist_index() {
         if (!cfg.persist || cfg.mcp_resources) return;
         auto db = ragdb_path();
@@ -1390,7 +1397,7 @@ struct Index {
         auto saved = engine.save(db.string());
         if (!saved) return;
         ::rag::plugin::Json j = {
-            {"version", 3}, {"root", indexed_root}, {"docs_fp", indexed_fp},
+            {"version", kPersistVersion}, {"root", indexed_root}, {"docs_fp", indexed_fp},
             // Per-file stamps, so a later open can update just the files that
             // changed instead of rebuilding.
             {"files", docs_files},
@@ -1429,7 +1436,7 @@ struct Index {
             auto stored = j.value("files", FileManifest{});
             const bool docs_ok = !stored.empty()
                 || j.value("docs_fp", std::uint64_t{}) == current_docs;
-            if (j.value("version", 0) != 3
+            if (j.value("version", 0) != kPersistVersion
                 || j.value("root", std::string{}) != root_s
                 || !docs_ok
                 || j.value("skills_fp", std::uint64_t{}) != current_skills
@@ -1601,7 +1608,7 @@ struct Index {
             // before that has postings for whole identifiers only: rebuild.
             // Changed files don't reject the index: we adopt its stored file
             // list and retrieve_code updates just the files that differ.
-            if (j.value("version", 0) != 3
+            if (j.value("version", 0) != kPersistVersion
                 || j.value("root", std::string{}) != root.string()
                 || stored.empty()
                 || j.value("contextual", false) != cfg.contextual
@@ -1631,7 +1638,7 @@ struct Index {
         fs::create_directories(db.parent_path(), ec);
         if (!code_engine.save(db.string())) return;
         ::rag::plugin::Json j = {
-            {"version", 3}, {"root", code_root}, {"files", code_files},
+            {"version", kPersistVersion}, {"root", code_root}, {"files", code_files},
             {"contextual", cfg.contextual},
             {"embed_identity", ::agentty::rag::embed::identity(effective_embed())},
             {"dense", dense_ready()},
@@ -1894,6 +1901,11 @@ Retrieval retrieve_locked(Index& ix, const std::string& query, int kk, bool skip
                     "folder of docs, put files under ./docs, install skills, "
                     "or store memories to give search_docs something to find.";
         return out;
+    }
+    {
+        const auto ls = active_engine.corpus().lexical_support(query);
+        out.support     = static_cast<double>(ls.support);
+        out.query_terms = ls.query_terms;
     }
 
     // HyDE / multi-query: the generator is a model call and its outputs get

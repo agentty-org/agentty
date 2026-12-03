@@ -133,9 +133,12 @@ a chained call lists each call it should have been, up to four:
 
 ```
 tip: these are 2 native calls: `git_log count: 3, oneline: true (in maya)`;
-`git_status` — make them in one turn and they run in parallel, each with
-its own card.
+`git_status`.
 ```
+
+it names the calls and stops there: whether several calls in one turn run
+in parallel, and how they are shown, is the host's to say, and agentty's
+prompt says it.
 
 a grep pattern with `\|` gets a warning that the native pattern is `a|b`.
 
@@ -215,9 +218,13 @@ from the third detour in a row:
 
 ```
 [reminder] shell detour #3 in a row. the tip below names the exact native
-call; make that call next. native calls run in parallel and each gets its
-own card.
+call; make that call next. independent calls go in one message and run in
+parallel.
 ```
+
+the last sentence follows the prompt: under the `local` profile, whose
+<tool-rules> ask for one call at a time, it says that instead, and a prompt
+with neither section gets nothing.
 
 detour-ness comes from `substitutable()`, the same gate as the tip, so a
 build or a write never counts. any other call resets the streak. this is

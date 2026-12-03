@@ -567,15 +567,25 @@ class AgenttyDocRetriever final : public mt::DocRetriever {
 public:
     std::vector<mt::DocPassage>
     retrieve(const mt::DocQuery& q, std::string& mode, std::string& err) override {
-        return run_(q, mode, err);
+        return run_(q, mode, err, nullptr);
+    }
+
+    // The same search, also reporting how well the corpus covers the query
+    // (Retrieval::support / query_terms), for the proactive gate.
+    struct Coverage { double support = -1.0; std::size_t query_terms = 0; };
+    static std::vector<mt::DocPassage>
+    retrieve_with_coverage(const mt::DocQuery& q, std::string& mode, std::string& err,
+                           Coverage& cov) {
+        return run_(q, mode, err, &cov);
     }
 
 private:
     static std::vector<mt::DocPassage>
-    run_(const mt::DocQuery& q, std::string& mode, std::string& err) {
+    run_(const mt::DocQuery& q, std::string& mode, std::string& err, Coverage* cov) {
         std::vector<mt::DocPassage> out;
         auto res = shared_retriever().retrieve(q.query, q.k);
         if (!res.error.empty()) { err = res.error; return out; }
+        if (cov) *cov = {res.support, res.query_terms};
         mode = res.mode;
         // A successful search that matched NOTHING is not a failure — but a
         // bare empty result makes "corpus is irrelevant" indistinguishable
@@ -3166,6 +3176,26 @@ double proactive_min_conf_() {
     return min_conf;
 }
 
+// The corpus-side bar for proactive injection (see run_proactive_funnel_).
+// 0.35 of the most the question could score, from rag-cpp's measurements on a
+// real history: 157 of 160 past injections fall under it. Env overrides are
+// for a one-off run; 0 turns the bar off.
+double proactive_min_support_() {
+    double v = 0.35;
+    if (const char* s = std::getenv("AGENTTY_RAG_PROACTIVE_SUPPORT"); s && s[0]) {
+        try { if (double d = std::stod(s); d >= 0) v = d; } catch (...) {}
+    }
+    return v;
+}
+
+std::size_t proactive_min_terms_() {
+    std::size_t v = 3;
+    if (const char* s = std::getenv("AGENTTY_RAG_PROACTIVE_TERMS"); s && s[0]) {
+        try { v = static_cast<std::size_t>(std::stoul(s)); } catch (...) {}
+    }
+    return v;
+}
+
 // The proactive retrieval funnel body: run the retriever, gate on confidence,
 // build the fenced <retrieved-context> block, PEEK the cross-turn dedup and
 // collect surviving keys on the hit. Does NOT commit the dedup keys — the
@@ -3176,7 +3206,6 @@ std::optional<ProactiveHit>
 run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k,
                       double min_conf) {
   try {
-    AgenttyDocRetriever r;
     mt::DocQuery q;
     q.query = query;
     q.k     = k > 0 ? k : 3;
@@ -3185,8 +3214,19 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
     // worker, so use the complete index once. The old cold-index shortcut could
     // silently search only skills/memory and miss the document that triggered
     // the knowledge-shaped query.
-    auto passages = r.retrieve(q, mode, err);
+    AgenttyDocRetriever::Coverage cov;
+    auto passages = AgenttyDocRetriever::retrieve_with_coverage(q, mode, err, cov);
     if (!err.empty() || passages.empty()) return std::nullopt;
+
+    // Does the corpus answer this question at all? The confidence below is
+    // normalized per query, so its top hit sits near 1 for ANY query (all 160
+    // injections in one user's history scored 0.90-0.96). lexical_support is
+    // the best BM25 score over the most the query could score, on the same
+    // scale for every corpus. Short questions are skipped: with one or two
+    // terms a single common word can carry the ratio. Unmeasured: don't inject.
+    if (cov.query_terms < proactive_min_terms_()
+        || cov.support < proactive_min_support_())
+        return std::nullopt;
 
     // Recover the confidence the pipeline computed (mode carries
     // ", confidence 0.NN"). If we can't parse it, be conservative and

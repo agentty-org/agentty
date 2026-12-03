@@ -907,6 +907,18 @@ int main() {
         auto none = tools::proactive_retrieve("zebra quagga migration", kShown, 3);
         check(!none.has_value(),
               "proactive_retrieve: an unreachable bar suppresses injection");
+        ::setenv("AGENTTY_RAG_PROACTIVE_MIN", "0.0", 1);
+
+        // The corpus-side bar (lexical_support) holds even with the
+        // confidence bar at 0: the fused confidence of a top hit is near 1
+        // for any query, so only coverage can tell an off-corpus question.
+        auto off = tools::proactive_retrieve("kubernetes helm chart rollback", kShown, 3);
+        check(!off.has_value(),
+              "proactive_retrieve: a question the corpus doesn't cover isn't injected");
+        // Under three terms, a single word can carry the ratio: skipped.
+        auto short_q = tools::proactive_retrieve("zebra quagga", kShown, 3);
+        check(!short_q.has_value(),
+              "proactive_retrieve: a two-term question isn't injected");
         ::unsetenv("AGENTTY_RAG_PROACTIVE_MIN");
     }
 

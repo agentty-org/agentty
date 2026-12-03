@@ -52,6 +52,13 @@ struct Retrieval {
     std::vector<Passage> passages;
     std::string          mode;            // e.g. "hybrid+ctx, reranked, confidence 0.62"
     double               confidence = 0.0;
+    // How well the corpus covers the query at all (rag-cpp's
+    // Corpus::lexical_support): the best BM25 score over the most this query
+    // could score, in [0, 1). Unlike `confidence`, the top hit isn't near 1 by
+    // construction, so the proactive path can gate on it. -1 when not measured
+    // (the code index, or a platform without rag-cpp).
+    double               support     = -1.0;
+    std::size_t          query_terms = 0;   // distinct analyzed query terms
     std::string          error;           // non-empty ⇒ failure (no knowledge, etc.)
 };
 
