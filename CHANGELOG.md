@@ -14,6 +14,10 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   Thinking animation.
 
 ### Changed
+- **The `local` prompt says how to reach `search_docs`.** Local models
+  usually get the lean tool set, where `search_docs` is not sent; the rule
+  that tells them to search the user's docs first now says to load it with
+  `tool_search` when it is missing.
 - **Prefill → Wire tools lists tools only.** The `all <group>` switch
   that headed each group is gone; groups are headings, and each tool keeps
   its own switch.
