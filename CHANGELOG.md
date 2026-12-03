@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.71] - 2026-12-03
+
 v0.9.70 was tagged but never published (its Linux builds failed to
 compile with clang 22); this release ships the same changes.
 
