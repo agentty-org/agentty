@@ -14,6 +14,10 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   Thinking animation.
 
 ### Changed
+- **Proactive retrieval skips tasks for the tools.** Messages that start
+  with a workspace lookup (`list ...`, `show me ...`, `find ...`, `search
+  ...`) now skip it, as file-changing commands already did: their words
+  often occur in the docs without the docs answering anything.
 - **The shell-detour reminder follows your prefill.** After three detours
   in a row it used to say native calls run in parallel, even on the `local`
   profile, whose rules ask for one call at a time. It now says what the

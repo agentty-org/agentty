@@ -465,6 +465,13 @@ void apply_tool_output(Model& m, const ToolCallId& id,
 void mark_tool_rejected(Model& m, const ToolCallId& id,
                         std::string_view reason);
 
+// ── update/submit.cpp helpers ────────────────────────────────────────────
+// Whether a user message is worth a proactive retrieval by its wording: at
+// least three words, and not a task for the tools ("fix x", "list the files",
+// "now find me ..."), whose words often occur in the docs without the docs
+// answering anything. The corpus-side bar is applied after retrieval.
+[[nodiscard]] bool wants_proactive_retrieval(std::string_view message);
+
 // ── Frozen-prefix immutability gate ──────────────────────────────────────
 //
 // `m.ui.frozen` is an append-only vector of fully-built Element
