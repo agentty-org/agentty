@@ -4,6 +4,37 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Settings → Prefill: choose what each turn sends before your prompt.**
+  Pick a profile (`none`, `chat`, `draft`, `refine`, `build`, `local`,
+  `agentty`) or switch individual prompt sections and tool groups on and
+  off; the pane prices each part in tokens for the current session. Saved
+  as `"prefill"` in settings.json (omitted while it's the default);
+  `AGENTTY_PREFILL_PROFILE` pins a profile for one run and locks the pane.
+  Thanks @sail3r (#141).
+- **A custom identity from `~/.agentty/IDENTITY.md`.** Replaces agentty's
+  identity line once you approve the file; any edit needs approval again.
+  Capped at 64 KiB, UTF-8 only, and on Claude OAuth the login's required
+  preamble is still sent.
+
+### Changed
+- **Self-hosted models get the full prompt by default.** Ollama and LAN
+  servers used to get the short prompt chosen by address; they now follow
+  the prefill profile like every model, and a one-time notice suggests
+  `local`, which carries the short prompt (now tagged, and the same for
+  Ollama and OpenAI-compatible servers). Hosted models' prompt is unchanged
+  byte for byte.
+- Settings panes with sections draw their headings in the accent colour,
+  and General lists its sub-pages first, then its rows, each alphabetical.
+
+### Fixed
+- **Scrolling up onto a section's first row shows its heading.** Grouped
+  panes and pickers used to stop one line short, leaving the heading out
+  of view.
+- **AGENTS.md, CLAUDE.md and memory can't close agentty's prompt blocks**,
+  in any letter case or with whitespace after `</`.
+- Anthropic requests no longer send an empty system text block.
+
 ## [0.9.69] - 2026-12-01
 
 ### Added
