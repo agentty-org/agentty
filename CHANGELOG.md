@@ -14,6 +14,9 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   Thinking animation.
 
 ### Changed
+- **Prefill → Wire tools lists tools only.** The `all <group>` switch
+  that headed each group is gone; groups are headings, and each tool keeps
+  its own switch.
 - **`random` only picks the showpieces.** The simple styles (spinner, dots,
   shimmer, scanner, flow, typewriter, quiet) are still yours to choose by
   name, but random no longer lands on them.

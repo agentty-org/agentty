@@ -50,7 +50,6 @@ constexpr std::string_view kSectionPre   = "prefill.section.";
 constexpr std::string_view kFormatRow    = "prefill.formatting";
 constexpr std::string_view kToolsRow     = "prefill.tools";
 constexpr std::string_view kMcpRow       = "prefill.mcp";
-constexpr std::string_view kGroupPre     = "prefill.group.";
 constexpr std::string_view kToolPre      = "prefill.tool.";
 constexpr std::string_view kOtherRow     = "prefill.tool_other";
 constexpr std::string_view kApproveRow   = "prefill.identity_approve";
@@ -304,9 +303,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
     return f.build();
 }
 
-// The Wire tools view: a switch per group, then one per tool under it. A
-// group reads on only when every tool in it is on; switching it sets them all.
-// Core has no group switch: one keypress would take every hand away.
+// The Wire tools view: a heading per group, then a switch per tool under it.
 form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
                               const pv::PrefillPin& pin) {
     const auto* b = pane && pane->budget ? &*pane->budget : nullptr;
@@ -324,26 +321,14 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
     const auto locked = [&] { if (!lock.empty()) f.lock(lock); };
 
     for (pf::ToolGroup g : pf::kToolGroups) {
-        const auto c = cfg.tools.count(g);
-        const bool core = g == pf::ToolGroup::Core;
-        f.header(core ? std::string{"Core tools"} : std::string{pf::to_string(g)});
+        f.header(g == pf::ToolGroup::Core ? std::string{"Core tools"}
+                                          : std::string{pf::to_string(g)});
         if (g == pf::ToolGroup::Other) {
             f.toggle(std::string{kOtherRow}, "unlisted tools", cfg.tools.other,
                      (b ? tok(b->other_tool_tokens) + " \xc2\xb7 " : std::string{})
                          + "built-in tools added after this table; none today");
             locked();
             continue;
-        }
-        std::size_t cost = 0;
-        if (b)
-            for (std::size_t i = 0; i < pf::kToolTable.size(); ++i)
-                if (pf::kToolTable[i].group == g) cost += b->tool_tokens[i];
-        if (!core) {
-            f.toggle(std::string{kGroupPre} + std::string{pf::to_string(g)},
-                     "all " + std::string{pf::to_string(g)}, c.on == c.of,
-                     std::to_string(c.on) + " / " + std::to_string(c.of) + " on"
-                         + (b ? " \xc2\xb7 " + tok(cost) : std::string{}));
-            locked();
         }
         for (std::size_t i = 0; i < pf::kToolTable.size(); ++i) {
             const auto& e = pf::kToolTable[i];
@@ -478,11 +463,6 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
     if (const auto* t = std::get_if<form::field::Toggle>(&f.value)) {
         const std::string_view id{f.id};
         if (id == kOtherRow) { cfg.tools.other = t->on; return true; }
-        if (id.starts_with(kGroupPre))
-            if (auto g = pf::parse_tool_group(id.substr(kGroupPre.size()))) {
-                cfg.tools.set_group(*g, t->on);
-                return true;
-            }
         if (id.starts_with(kToolPre)) {
             const auto name = id.substr(kToolPre.size());
             if (pf::tool_index(name) < pf::kToolTable.size()) { cfg.tools.set_tool(name, t->on); return true; }

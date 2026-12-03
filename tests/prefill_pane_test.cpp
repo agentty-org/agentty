@@ -282,8 +282,9 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     for (const auto& e : pf::kToolTable)
         CHECK(pane_of(m).form.find("prefill.tool." + std::string{e.name}) != nullptr);
     CHECK(pane_of(m).form.find("prefill.profile") == nullptr);
-    // Core is a heading with no group switch, and the view opens on its first tool.
-    CHECK(pane_of(m).form.find("prefill.group.core") == nullptr);
+    // Groups are headings only, and the view opens on the first core tool.
+    for (pf::ToolGroup g : pf::kToolGroups)
+        CHECK(pane_of(m).form.find("prefill.group." + std::string{pf::to_string(g)}) == nullptr);
     CHECK(pane_of(m).form.fields.front().label == "Core tools");
     CHECK(pane_of(m).form.focused()->id
           == "prefill.tool." + std::string{pf::kToolTable.front().name});
@@ -294,13 +295,7 @@ TEST_CASE("prefill pane: Wire tools opens per-tool rows, Esc comes back") {
     CHECK(!m2.d.persisted.prefill.tools.enabled("git_rebase"));
     CHECK(pf::detect_profile(m2.d.persisted.prefill) == pf::Profile::Custom);
     CHECK(fx::count<agentty::SaveSettings>(c) == 1);
-    // The group row reads off now that one of its tools is.
-    const auto* grp = pane_of(m2).form.find("prefill.group.git");
-    REQUIRE(grp != nullptr);
-    CHECK(!std::get<form::field::Toggle>(grp->value).on);
-
-    // Switching the group on restores every git tool: agentty again.
-    focus_row(m2, "prefill.group.git");
+    // Switching it back on restores the preset: agentty again.
     auto m3 = send(std::move(m2), key(form::keys::Intent::Activate));
     CHECK(pf::detect_profile(m3.d.persisted.prefill) == pf::Profile::Agentty);
 

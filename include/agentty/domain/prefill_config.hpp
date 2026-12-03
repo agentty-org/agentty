@@ -572,10 +572,4 @@ verify_identity(std::string_view bytes, bool approved) {
     std::terminate();
 }
 
-[[nodiscard]] constexpr std::optional<ToolGroup> parse_tool_group(std::string_view s) noexcept {
-    for (ToolGroup g : kToolGroups)
-        if (to_string(g) == s) return g;
-    return std::nullopt;
-}
-
 } // namespace agentty::prefill
