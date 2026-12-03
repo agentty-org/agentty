@@ -1305,6 +1305,12 @@ add_test(NAME util_layering
                  -P ${CMAKE_SOURCE_DIR}/tests/lint/util_layering.cmake)
 set_tests_properties(util_layering PROPERTIES LABELS "static")
 
+# prefill_purity: prefill/compose turns values into text and reads nothing.
+add_test(NAME prefill_purity
+         COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}
+                 -P ${CMAKE_SOURCE_DIR}/tests/lint/prefill_purity.cmake)
+set_tests_properties(prefill_purity PROPERTIES LABELS "static")
+
 # ── project dotdir ─────────────────────────────────────────────
 # The user root sorted itself into cache/ credentials/ logs/ threads/; the
 # project root drifted to thirteen flat entries across four lifecycles. Each
