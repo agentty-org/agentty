@@ -1,10 +1,10 @@
 #pragma once
 // agentty::prefill - the prefill token calculator (Settings -> Prefill).
 //
-// measure() does the IO once: it composes every block alone and prices every
-// tool schema, for THIS session (its AGENTS.md, CLAUDE.md, memory, skills,
-// sandbox, catalog). tally() is pure, so the pane can re-total on every
-// toggle without touching the disk.
+// measure() is pure: from one gather() result (this session's AGENTS.md,
+// CLAUDE.md, memory, skills, sandbox) and the priced catalog, it composes
+// every block alone. priced_catalog() is the IO. tally() is pure, so the
+// pane can re-total on every toggle without touching the disk.
 //
 // Text is measured in bytes through compose() itself, so the sum cannot drift
 // from what is sent: tally's text bytes equal compose(config).size() exactly.
@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/util/io.hpp"
+#include "agentty/prefill/compose.hpp"   // Inputs
 
 namespace agentty::prefill {
 
@@ -69,8 +69,10 @@ struct PrefillTally {
 
 [[nodiscard]] std::size_t tokens_of_bytes(std::size_t bytes) noexcept;
 
-// `custom_identity` is the verified IDENTITY.md text, or empty.
-[[nodiscard]] PrefillBudget measure(Io, const std::vector<PricedTool>& catalog,
+// `in` is gather()'s result with every section on, so each block is priced
+// from the same values the turn will send. `custom_identity` is the verified
+// IDENTITY.md text, or empty.
+[[nodiscard]] PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
                                     std::string_view custom_identity = {},
                                     bool orchestrating = false);
 

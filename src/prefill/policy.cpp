@@ -2,9 +2,9 @@
 
 #include <cstdlib>
 
-#include "agentty/provider/anthropic/transport.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/prefill/compose.hpp"
+#include "agentty/prefill/gather.hpp"
 #include "agentty/provider/selection.hpp"
 
 namespace agentty::prefill {
@@ -47,17 +47,12 @@ std::string system_prompt_for(Io io, const provider::Selection& selection,
                               const prefill::Config& config,
                               std::string_view custom_identity) {
     if (selection.kind == provider::Kind::ExternalAcp) return {};
-    std::string base = compose(io, {config.identity, config.sections, custom_identity,
-                                    !prefill::advertises_tools(config)});
-    // Same overlay seam as the default path; every overlay is empty today.
-    const std::string overlay = prompt_overlay(
-        selection.kind != provider::Kind::OpenAI ? "anthropic"
-        : selection.is_oauth_native()  ? "chatgpt"
-                                       : "openai");
-    if (overlay.empty()) return base;
-    if (!base.empty() && base.back() != '\n') base.push_back('\n');
-    base.push_back('\n');
-    return base + overlay;
+    const Composition c{config.identity, config.sections, custom_identity,
+                        !prefill::advertises_tools(config)};
+    return with_overlay(compose(c, gather(io, c.sections)),
+                        selection.kind != provider::Kind::OpenAI ? "anthropic"
+                        : selection.is_oauth_native()            ? "chatgpt"
+                                                                 : "openai");
 }
 
 PrefillPin parse_prefill_pin(const char* env_value) {
@@ -102,7 +97,7 @@ std::string local_prefill_notice(const provider::Selection& selection, std::stri
 
 std::string local_system_prompt(Io io) {
     const auto c = prefill::apply_profile({}, prefill::Profile::Local);
-    return compose(io, {c.identity, c.sections, {}});
+    return compose({c.identity, c.sections, {}}, gather(io, c.sections));
 }
 
 } // namespace agentty::prefill

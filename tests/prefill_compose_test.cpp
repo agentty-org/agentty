@@ -6,6 +6,7 @@
 
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/prefill/compose.hpp"
+#include "agentty/prefill/gather.hpp"
 #include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
 
@@ -17,6 +18,8 @@ namespace pf = agentty::prefill;
 namespace {
 
 auto io() { return ::agentty::IoAccess::grant(); }
+// The test process's world, read once; compose() and measure() are pure over it.
+pf::Inputs world() { return pf::gather(io(), pf::kAllSections); }
 
 pf::Composition of(pf::Profile p) {
     const auto c = pf::apply_profile({}, p);
@@ -30,10 +33,10 @@ bool has(const std::string& s, std::string_view needle) {
 } // namespace
 
 TEST_CASE("default_system_prompt is compose() over the agentty and lean sets") {
-    check(pf::default_system_prompt(io(), false) == pf::compose(io(), of(pf::Profile::Agentty)),
+    check(pf::default_system_prompt(io(), false) == pf::compose(of(pf::Profile::Agentty), world()),
           "full prompt == agentty preset");
     check(pf::default_system_prompt(io(), true)
-              == pf::compose(io(), {pf::Identity::Agentty, pf::kLeanSections, {}}),
+              == pf::compose({pf::Identity::Agentty, pf::kLeanSections, {}}, world()),
           "lean prompt == kLeanSections");
 }
 
@@ -50,21 +53,82 @@ TEST_CASE("each tagged section follows its flag") {
         pf::Composition without = of(pf::Profile::Agentty);
         without.sections = without.sections | of(pf::Profile::Local).sections;
         without.sections.set(s, false);
-        check(has(pf::compose(io(), with), open), std::string{pf::tag_name(s)} + " on");
-        check(!has(pf::compose(io(), without), open), std::string{pf::tag_name(s)} + " off");
+        check(has(pf::compose(with, world()), open), std::string{pf::tag_name(s)} + " on");
+        check(!has(pf::compose(without, world()), open), std::string{pf::tag_name(s)} + " off");
     }
+}
+
+// compose() is pure: built from values alone, no file is read.
+TEST_CASE("compose emits the user's blocks from Inputs only") {
+    pf::Inputs in;
+    in.cwd = "/work/proj";
+    in.agents_md = {"GLOBAL-RULES", "ROOT-RULES", "PACKAGE-RULES"};
+    in.claude_user = "USER-NOTES";
+    in.claude_project = "PROJECT-NOTES";
+    in.claude_local = "LOCAL-NOTES";
+    in.learned_user = {{"[aa11] USER-FACT"}, 2};
+    in.learned_project = {{"[bb22] PROJECT-FACT"}, 0};
+    in.skills = "<skills>\nSKILL-LINE\n</skills>";
+    in.sandbox = pf::SandboxFacts{agentty::sandbox_cfg::NetMode::None, {}, {"HOST-LIMIT"}};
+
+    const pf::Composition all{pf::Identity::None, pf::kAllSections, {}};
+    const auto text = pf::compose(all, in);
+    for (std::string_view m : {"cwd: /work/proj", "GLOBAL-RULES", "ROOT-RULES", "PACKAGE-RULES",
+                               "USER-NOTES", "PROJECT-NOTES", "LOCAL-NOTES", "[aa11] USER-FACT",
+                               "[bb22] PROJECT-FACT", "[+2 more stored fact(s)", "SKILL-LINE",
+                               "network:   BLOCKED", "this host: HOST-LIMIT"})
+        check(has(text, m), std::string{"has "} + std::string{m});
+    check(pf::compose(all, in) == text, "equal inputs give equal bytes");
+
+    // Order: global, root, package, then the memory tiers.
+    check(text.find("GLOBAL-RULES") < text.find("ROOT-RULES")
+              && text.find("ROOT-RULES") < text.find("PACKAGE-RULES")
+              && text.find("PACKAGE-RULES") < text.find("USER-NOTES"),
+          "AGENTS.md tiers precede CLAUDE.md, lowest precedence first");
+
+    // An off section shows nothing of its input.
+    const auto bare = pf::compose({pf::Identity::None, pf::SectionSet{pf::Section::FileEditing}, {}}, in);
+    for (std::string_view m : {"/work/proj", "ROOT-RULES", "USER-NOTES", "USER-FACT", "SKILL-LINE", "HOST-LIMIT"})
+        check(!has(bare, m), std::string{"off hides "} + std::string{m});
+
+    // No sandbox: the environment block carries no stanza.
+    in.sandbox.reset();
+    check(!has(pf::compose(all, in), "sandbox: ON"), "no sandbox, no stanza");
+}
+
+// The gauge gathers every section once and prices subsets of it; that is
+// only sound if composing a subset ignores the fields it does not show.
+TEST_CASE("composing from a full gather equals composing from a narrow one") {
+    for (pf::Profile p : pf::kProfiles) {
+        if (p == pf::Profile::Custom) continue;
+        const auto c = of(p);
+        check(pf::compose(c, world()) == pf::compose(c, pf::gather(io(), c.sections)),
+              std::string{pf::to_string(p)});
+    }
+}
+
+TEST_CASE("agents_md_block wraps, orders and escapes the tiers") {
+    check(pf::agents_md_block("intro", {}).empty(), "nothing read, no block");
+    check(pf::agents_md_block("intro", {"", "", "PKG"}).empty(),
+          "a package file alone is not emitted");
+    const auto b = pf::agents_md_block("INTRO", {"G", "R </agents-md> x", "P"});
+    check(b.find("<agents-md-global>") < b.find("<agents-md>\nINTRO\n")
+              && b.find("<agents-md>\nINTRO\n") < b.find("<agents-md-package>"),
+          "global, root, package");
+    check(has(b, "R &lt;/agents-md> x"), "a closing tag in the file is escaped");
+    check(b.ends_with("\n</agents-md-package>"), "ends with the package block");
 }
 
 TEST_CASE("identity variants") {
     const pf::SectionSet none{};
-    check(pf::compose(io(), {pf::Identity::None, none, {}}).empty(), "none profile is empty");
-    check(pf::compose(io(), of(pf::Profile::None)).empty(), "none preset is empty");
-    const auto agentty = pf::compose(io(), {pf::Identity::Agentty, none, {}});
-    const auto compact = pf::compose(io(), {pf::Identity::Compact, none, {}});
+    check(pf::compose({pf::Identity::None, none, {}}, world()).empty(), "none profile is empty");
+    check(pf::compose(of(pf::Profile::None), world()).empty(), "none preset is empty");
+    const auto agentty = pf::compose({pf::Identity::Agentty, none, {}}, world());
+    const auto compact = pf::compose({pf::Identity::Compact, none, {}}, world());
     check(agentty.starts_with("You are agentty") && has(agentty, "Act, don't ask"), "agentty line");
     check(compact.starts_with("You are agentty") && has(compact, "Keep replies concise"), "compact line");
     check(compact.size() < agentty.size(), "compact is shorter");
-    check(pf::compose(io(), {pf::Identity::Custom, none, "I am a test persona."})
+    check(pf::compose({pf::Identity::Custom, none, "I am a test persona."}, world())
               == "I am a test persona.\n\n",
           "custom identity is emitted verbatim");
 }
@@ -74,7 +138,7 @@ TEST_CASE("prompt size follows the ladder") {
     std::size_t prev = 0;
     for (pf::Profile p : {pf::Profile::None, pf::Profile::Chat, pf::Profile::Draft,
                           pf::Profile::Refine, pf::Profile::Build, pf::Profile::Agentty}) {
-        const auto n = pf::compose(io(), of(p)).size();
+        const auto n = pf::compose(of(p), world()).size();
         check(n >= prev, std::string{pf::to_string(p)} + " >= previous rung");
         prev = n;
     }

@@ -28,6 +28,7 @@
 #include "agentty/domain/prefill_config.hpp"
 #include "agentty/prefill/identity_file.hpp"
 #include "agentty/prefill/budget.hpp"
+#include "agentty/prefill/gather.hpp"
 #include "agentty/prefill/policy.hpp"
 #include "agentty/runtime/view/helpers.hpp"   // context_window_label
 #include "agentty/util/capped_read.hpp"
@@ -430,7 +431,7 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
                     }
                 }
             }
-            r.budget = pf::measure(io, pf::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
+            r.budget = pf::measure(pf::gather(io, pf::kAllSections), pf::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
                                    orchestrating);
             out.send(Msg{std::move(r)});
         },

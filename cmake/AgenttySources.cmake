@@ -76,6 +76,7 @@ set(AGENTTY_AIRGAP_SOURCES
 # text and its assembly, prompt selection, the token gauge, IDENTITY.md.
 set(AGENTTY_PREFILL_SOURCES
     src/prefill/compose.cpp
+    src/prefill/gather.cpp
     src/prefill/policy.cpp
     src/prefill/budget.cpp
     src/prefill/identity_file.cpp

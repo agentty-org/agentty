@@ -38,7 +38,7 @@
 #include "agentty/provider/error_class.hpp"
 #include "agentty/provider/openai/transport.hpp"
 #include "agentty/provider/parallel_fanout.hpp"
-#include "agentty/prefill/compose.hpp"   // default_system_prompt (subagent base)
+#include "agentty/prefill/gather.hpp"   // default_system_prompt
 #include "agentty/prefill/policy.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/selection.hpp"

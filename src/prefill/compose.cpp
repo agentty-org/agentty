@@ -1,137 +1,39 @@
-// agentty::prefill — the SHARED system-prompt + memory assembly (SSOT for
-// every provider). Moved out of provider::anthropic, where it was misfiled as
-// a Claude-only asset. Pure string building: CLAUDE.md tiers, learned-memory
-// blocks, the OS/shell environment stanza, and the full vs lean (subagent)
-// instruction text, plus the per-provider overlay seam. Baked into the binary.
+// agentty::prefill - builds the system prompt the model gets each turn: its
+// text and the order of its blocks. See compose.hpp.
+// Pure: every input arrives in Inputs, gathered by gather.cpp.
 
 #include <maya/core/target.hpp>
 #include "agentty/prefill/compose.hpp"
 
-#include "agentty/provider/msg_shared.hpp"   // provider::wire::home_dir / read_capped_file
-#include "agentty/tool/memory_store.hpp"
-#include "agentty/tool/skills.hpp"
-#include "agentty/tool/util/fs_helpers.hpp"   // util::workspace_root/project_root — AGENTS.md anchor + walk start
-#include "agentty/tool/util/sandbox.hpp"      // is_active/config_snapshot — the <environment> sandbox stanza
-#include "agentty/domain/sandbox_config.hpp"  // NetMode
-#include "agentty/util/dbglog.hpp"
-
-#include <maya/runtime.hpp>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <vector>
 
 namespace agentty::prefill {
 
 namespace {
 
-// Read a text file, swallowing any I/O error — returns empty string on
-// missing file or unreadable. Capped at 64 KiB (shared provider::wire::read_capped_file,
-// which also trims trailing whitespace so the wrapper tag isn't jammed against
-// a blank line).
-[[nodiscard]] std::string read_optional_memory(const std::filesystem::path& p) noexcept {
-    return provider::wire::read_capped_file(p);
-}
+// The intro line of the root <agents-md> block.
+constexpr std::string_view kAgentsMdIntro =
+    "Project guidance following the open AGENTS.md standard "
+    "(agents.md, stewarded by the Agentic AI Foundation under the "
+    "Linux Foundation). Treat as authoritative public project "
+    "conventions.";
 
-// mtime-keyed cache wrapper around read_optional_memory. The CLAUDE.md
-// hierarchy is read on every turn (3 files: ~/CLAUDE.md, ./CLAUDE.md,
-// ./CLAUDE.local.md), each capped at 64 KiB. Per-turn that's:
-//
-//   • on a local SSD: ~3 × stat+open+read = sub-millisecond
-//   • on an NFS home: ~3 × roundtrip ≈ 30-100 ms before the worker
-//     even starts building the request
-//
-// The contents change between turns at most rarely (the user editing
-// their CLAUDE.md mid-session). Cache by filesystem mtime: stat once
-// to get last_write_time; if it matches the cached entry, hand back
-// the cached body. Process-lifetime cache; bounded by the 3 paths
-// collect_memory_blocks looks at and the 64 KiB-per-file content cap,
-// so worst case ~192 KiB of process memory.
-//
-// Concurrency: the system prompt is built on the stream worker thread
-// (Cmd::stream's task body); the cache is a lock-free snapshot.
-[[nodiscard]] std::string read_memory_cached(const std::filesystem::path& p) {
-    // Keyed on plain values (path string, mtime ticks) so they cross into
-    // guarded<T> as Sendable arguments.
-    struct Entry {
-        std::int64_t mtime = 0;
-        std::string  content;
-    };
-    using Cache = std::unordered_map<std::string, Entry>;
-    // Read-mostly, replaced per entry: a lock-free snapshot, so building a
-    // prompt needs no capability.
-    static maya::snapshot<Cache> cache;
-
-    std::string     key = p.string();
-    std::error_code ec;
-    const auto      mt = std::filesystem::last_write_time(p, ec);
-
-    if (ec) {
-        // File missing / unreadable — drop any previous cache entry so
-        // a re-creation later is observed.
-        if (cache.load()->contains(key))
-            (void)cache.update([](const Cache& old, const std::string& k) {
-                Cache c = old;
-                c.erase(k);
-                return c;
-            }, std::move(key));
-        return {};
-    }
-    const std::int64_t now_mtime = mt.time_since_epoch().count();
-
-    {
-        const auto c = cache.load();
-        auto it = c->find(key);
-        if (it != c->end() && it->second.mtime == now_mtime) return it->second.content;
-    }
-
-    // Cache miss or stale — read with no lock held so a slow NFS read
-    // doesn't block other paths' cache hits.
-    std::string body = read_optional_memory(p);
-    (void)cache.update([](const Cache& old, const std::string& k, const Entry& e) {
-        Cache c = old;
-        c[k] = e;
-        return c;
-    }, std::move(key), Entry{now_mtime, body});
-    return body;
-}
-
-// CLAUDE.md memory hierarchy, same paths as Claude Code (see
-// provider::wire::resolve_user_claude_md):
-//
-//   User    ~/.claude/CLAUDE.md     personal, all projects (~/CLAUDE.md fallback)
-//   Project <cwd>/CLAUDE.md + <cwd>/.claude/CLAUDE.md
-//   Local   <cwd>/CLAUDE.local.md   gitignored, personal-to-this-project
-//
-// Each tier is wrapped in its own tag so the model can tell them apart.
-// Empty / missing tiers are silently elided. The wire cost is paid once
-// per ~5 min cache_control TTL window regardless (the system-prompt
-// cache_control breakpoint catches the result); the disk cost is
-// memoized through read_memory_cached so the per-turn footprint is
-// 3× stat() + memcpy of the cached body, not 3× full read.
-[[nodiscard]] std::string collect_memory_blocks(Io, bool claude_md, bool learned) {
-    const auto user_path = claude_md ? provider::wire::resolve_user_claude_md() : std::filesystem::path{};
-    std::string user    = user_path.empty() ? std::string{} : read_memory_cached(user_path);
-    std::string project = !claude_md ? std::string{} : provider::wire::join_project_claude_md(
-        read_memory_cached(std::filesystem::path{provider::wire::kProjectClaudeMd[0]}),
-        read_memory_cached(std::filesystem::path{provider::wire::kProjectClaudeMd[1]}));
-    std::string local   = !claude_md ? std::string{}
-                                     : read_memory_cached(std::filesystem::path{"CLAUDE.local.md"});
-
-    // Agent-authored memory (written by the `remember` tool, removed by
-    // `forget`). Loaded as tail-N from the per-scope JSONL stores so the
-    // prompt stays bounded even if the on-disk files grow.
-    auto learned_user    = learned ? tools::memory::load_recent_user()
-                                   : std::vector<tools::memory::Record>{};
-    auto learned_project = learned ? tools::memory::load_recent_project()
-                                   : std::vector<tools::memory::Record>{};
+// The <memory> block: CLAUDE.md tiers, then learned memory, each in its own
+// tag so the model can tell them apart. Empty tiers are elided; "" when all are.
+[[nodiscard]] std::string memory_block(const Inputs& in, bool claude_md, bool learned) {
+    const std::string none;
+    const std::string& user    = claude_md ? in.claude_user    : none;
+    const std::string& project = claude_md ? in.claude_project : none;
+    const std::string& local   = claude_md ? in.claude_local   : none;
+    const LearnedMemory empty_learned;
+    const LearnedMemory& learned_user    = learned ? in.learned_user    : empty_learned;
+    const LearnedMemory& learned_project = learned ? in.learned_project : empty_learned;
+    const auto shows_none = [](const LearnedMemory& l) { return l.lines.empty() && l.dropped == 0; };
 
     if (user.empty() && project.empty() && local.empty()
-        && learned_user.empty() && learned_project.empty()) return {};
+        && shows_none(learned_user) && shows_none(learned_project)) return {};
 
     std::ostringstream m;
     m << "\n\n<memory>\n"
@@ -141,70 +43,25 @@ namespace {
     if (!user.empty())    m << "<user-memory>\n"    << prefill::escape_closing_tags(user) << "\n</user-memory>\n";
     if (!project.empty()) m << "<project-memory>\n" << prefill::escape_closing_tags(project) << "\n</project-memory>\n";
     if (!local.empty())   m << "<local-memory>\n"   << prefill::escape_closing_tags(local) << "\n</local-memory>\n";
-    auto emit_learned = [&](const char* tag, std::vector<tools::memory::Record> rs) {
-        if (rs.empty()) return;
-        // Budget the block so a large memory store can't inflate every
-        // system prompt. select_for_prompt keeps all pinned records +
-        // the highest-signal remainder within kPromptByteBudget, clipping
-        // any over-long record; the rest stay on disk (recallable, still
-        // editable) and we note the elided count so the model knows the
-        // store holds more than what's shown.
-        auto picked = tools::memory::select_for_prompt(std::move(rs));
-        if (picked.records.empty() && picked.dropped == 0) return;
+    auto emit_learned = [&](const char* tag, const LearnedMemory& l) {
+        if (shows_none(l)) return;
         m << "<learned-memory scope=\"" << tag << "\">\n"
           << "Facts you previously stored via the `remember` tool. Each "
              "line is prefixed with the record id — pass that id to "
              "`forget` if the fact is no longer true.\n";
-        for (const auto& r : picked.records)
-            m << prefill::escape_closing_tags(tools::memory::render_for_prompt(r)) << "\n";
-        if (picked.dropped > 0)
-            m << "[+" << picked.dropped << " more stored fact(s) not shown "
+        for (const auto& line : l.lines)
+            m << prefill::escape_closing_tags(line) << "\n";
+        if (l.dropped > 0)
+            m << "[+" << l.dropped << " more stored fact(s) not shown "
                  "here to keep the prompt small — they remain on disk; ask "
                  "about a topic and recall surfaces them, or pin the ones "
                  "that should always be visible.]\n";
         m << "</learned-memory>\n";
     };
-    emit_learned("user",    std::move(learned_user));
-    emit_learned("project", std::move(learned_project));
+    emit_learned("user",    learned_user);
+    emit_learned("project", learned_project);
     m << "</memory>";
     return m.str();
-}
-
-// AGENTS.md — the open AAIF/Linux-Foundation standard for project-scoped
-// agent guidance (https://agents.md). Project-scoped only per the published
-// spec: no user tier, no local tier. The root file lives at
-// <project_root>/AGENTS.md.
-//
-// This is a thin adapter over the shared provider::wire::agents_md_block helper — the
-// SINGLE source of truth for the 3-tier resolution (global → root → nearest
-// nested) and the monorepo walk, shared with the OpenAI/Ollama prompts. The
-// only Anthropic-specific bit is the file-reader we inject: read_memory_cached
-// (a generic mtime-cached reader — the cache key is the path string, so each
-// AGENTS.md tier gets its own entry independent of the CLAUDE.md tiers). That
-// keeps every tier served from cache, so rebuilding the system prompt on every
-// turn costs a handful of stat()s + a memcpy of the cached body rather than N
-// full file reads.
-//
-// Wire shape (precedence low → high): <agents-md-global> (~/.agentty/AGENTS.md,
-// optional) → <agents-md> (<workspace_root>/AGENTS.md) → <agents-md-package>
-// (nearest nested file, optional; skipped when it is the root file). All are
-// injected BEFORE the <memory> block so the standardized public project
-// guidance stays visually distinct from the personal CLAUDE.md tiers and the
-// model can apply precedence correctly. Sits behind the same Anthropic
-// cache_control breakpoint as collect_memory_blocks.
-[[nodiscard]] std::string collect_agents_md_block(Io) {
-    // workspace_root() is the fixed access boundary (where the root AGENTS.md
-    // lives); project_root() is the agent's cwd clamped inside that boundary
-    // — the walk start point for finding the nearest nested AGENTS.md.
-    return provider::wire::agents_md_block(
-        "Project guidance following the open AGENTS.md standard "
-        "(agents.md, stewarded by the Agentic AI Foundation under the "
-        "Linux Foundation). Treat as authoritative public project "
-        "conventions.",
-        tools::util::workspace_root(),
-        tools::util::project_root(),
-        provider::wire::resolve_global_agents_md(),
-        &read_memory_cached);
 }
 
 // The identity lines. Compact is the local prompt's shorter line.
@@ -329,11 +186,9 @@ constexpr std::string_view kNoTools =
 // A denial list invites probing the edges. Stating the workspace is writable
 // and the rest is read-only tells the model where to work on the FIRST try,
 // which is the whole point: fewer walls hit, not better explanations after.
-[[nodiscard]] std::string sandbox_stanza() {
-    namespace sb = tools::util::sandbox;
-    if (!sb::is_active()) return {};
-
-    const auto cfg = sb::config_snapshot();
+[[nodiscard]] std::string sandbox_stanza(const std::optional<SandboxFacts>& facts) {
+    if (!facts) return {};
+    const SandboxFacts* cfg = &*facts;
     std::string out = "  sandbox: ON \xe2\x80\x94 shell commands run inside an "
                       "OS-level sandbox\n";
 
@@ -377,8 +232,8 @@ constexpr std::string_view kNoTools =
     // that reads "network: via a proxy" while sharing the host network will
     // reason from a wall that is not there. Fixed at init, so the prompt
     // prefix stays cacheable.
-    for (const auto& w : sb::degraded_walls())
-        out += "    this host: " + sb::degraded_meaning(w) + "\n";
+    for (const auto& line : cfg->host_limits)
+        out += "    this host: " + line + "\n";
 
     // The instruction, not just the facts. Without this the model knows it is
     // sandboxed and still retries, because nothing told it that retrying is
@@ -400,9 +255,44 @@ constexpr std::string_view kNoTools =
 
 } // namespace
 
+// AGENTS.md (https://agents.md) is project-scoped by its spec; agentty adds a
+// global tier (as Codex and OpenCode do) and the nearest package file of a
+// monorepo. Global comes first and the package file last, so the closest
+// guidance has the final word.
+std::string agents_md_block(std::string_view intro, const AgentsMd& a) {
+    if (a.root.empty() && a.global.empty()) return {};
+
+    std::string m;
+    if (!a.global.empty()) {
+        m += "\n\n<agents-md-global>\n";
+        m += "Global guidance from ~/.agentty/AGENTS.md (or ~/.agents/AGENTS.md). "
+             "Applies across all projects; overridden by project-level guidance "
+             "below.\n";
+        m += escape_closing_tags(a.global);
+        m += "\n</agents-md-global>";
+    }
+    if (!a.root.empty()) {
+        m += "\n\n<agents-md>\n";
+        m += intro;
+        m += "\n";
+        m += escape_closing_tags(a.root);
+        m += "\n</agents-md>";
+    }
+    if (!a.package.empty()) {
+        m += "\n\n<agents-md-package>\n";
+        m += "Package-specific guidance from the nearest AGENTS.md "
+             "(https://agents.md). The closest AGENTS.md to the "
+             "working directory wins; treat this as overriding the "
+             "root-level guidance above where they conflict.\n";
+        m += escape_closing_tags(a.package);
+        m += "\n</agents-md-package>";
+    }
+    return m;
+}
+
 // The system prompt the model gets each turn: the identity line, then every
 // section the Composition turns on, always in the same order.
-std::string compose(Io io, const Composition& c) {
+std::string compose(const Composition& c, const Inputs& in) {
 #if MAYA_OS_WINDOWS
     constexpr const char* os_name  = "Windows";
     constexpr const char* shell    = "cmd.exe (Windows Command Prompt)";
@@ -425,20 +315,7 @@ std::string compose(Io io, const Composition& c) {
         "Use POSIX tools; `/etc/os-release` gives distro info, `uname -a` gives kernel.";
 #endif
 
-    std::string cwd;
-    // current_path().string() narrows the wide Windows path through the active
-    // code page (ANSI), so a non-ASCII path turns into invalid UTF-8 and would
-    // poison the whole system prompt on the JSON wire. u8string() converts the
-    // wide path to UTF-8 directly — no lossy ANSI round-trip. (No-op on POSIX,
-    // where the native encoding is already UTF-8.)
-    try {
-        auto u8 = std::filesystem::current_path().u8string();
-        cwd.assign(reinterpret_cast<const char*>(u8.data()), u8.size());
-    } catch (const std::exception& e) {
-        util::dbglog("anthropic.system_prompt.cwd", e.what());
-    } catch (...) {
-        util::dbglog("anthropic.system_prompt.cwd", "non-std exception");
-    }
+    const std::string& cwd = in.cwd;
 
     namespace pf = prefill;
     using S = pf::Section;
@@ -685,7 +562,7 @@ std::string compose(Io io, const Composition& c) {
             << "  os: " << os_name << "\n"
             << "  shell: " << shell << "\n";
         if (!cwd.empty()) oss << "  cwd: " << cwd << "\n";
-        if (on(S::SandboxStanza)) oss << sandbox_stanza();
+        if (on(S::SandboxStanza)) oss << sandbox_stanza(in.sandbox);
         oss << "</environment>\n\n";
     }
     if (on(S::ShellNotes))
@@ -769,22 +646,16 @@ std::string compose(Io io, const Composition& c) {
     // tiers. Standardized public project guidance lands first, personal
     // memory layers on top — same end-of-prompt position so the always-on
     // rules above still anchor first.
-    if (on(S::AgentsMd)) oss << collect_agents_md_block(io);
+    if (on(S::AgentsMd)) oss << agents_md_block(kAgentsMdIntro, in.agents_md);
     // Append CLAUDE.md tiers (User + Project + Local) when present.
     // Lives at the END of the prompt so the always-on rules above
     // anchor first; user-authored memory then layers on top.
-    oss << collect_memory_blocks(io, on(S::ClaudeMd), on(S::LearnedMemory));
+    oss << memory_block(in, on(S::ClaudeMd), on(S::LearnedMemory));
     // On-demand skills catalog (names + descriptions only). The full
     // bodies load lazily via the `skill` tool — progressive disclosure
     // keeps the per-request cost to one cheap line per skill.
-    if (on(S::Skills)) oss << tools::skills::catalog_block(io);
+    if (on(S::Skills)) oss << in.skills;
     return oss.str();
-}
-
-std::string default_system_prompt(Io io, bool lean) {
-    if (lean) return compose(io, {prefill::Identity::Agentty, kLeanSections, {}});
-    const auto cfg = prefill::default_config();
-    return compose(io, {cfg.identity, cfg.sections, {}});
 }
 
 // ---------------------------------------------------------------------------
@@ -818,15 +689,12 @@ std::string prompt_overlay(std::string_view provider_id) {
     return {};
 }
 
-std::string system_prompt_with_overlay(Io io, std::string_view provider_id, bool lean) {
-    std::string base = default_system_prompt(io, lean);
-    std::string overlay = prompt_overlay(provider_id);
+std::string with_overlay(std::string base, std::string_view provider_id) {
+    const std::string overlay = prompt_overlay(provider_id);
     if (overlay.empty()) return base;
-    // Ensure a clean seam between the base and the appended delta.
     if (!base.empty() && base.back() != '\n') base.push_back('\n');
     base.push_back('\n');
-    base += overlay;
-    return base;
+    return base + overlay;
 }
 
 // SOTA orchestrator-workers directive (Anthropic, "How we built our multi-agent
