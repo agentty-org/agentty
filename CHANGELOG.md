@@ -4,7 +4,25 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`ctest -L toolchain` runs every test of the wire tools.** The new
+  prompt-vs-wire matrix (every prefill profile x provider shape x loading
+  mode), the planner, `tool_search`, encoders, schemas and every built-in
+  tool end to end. Nightly reports it as its own gate.
+- **Tool-chain measurements with ceilings.** Prompt and schema tokens per
+  profile, the heaviest tools, lean's share of the full wire, and whether
+  the prompt's own words for a tool find it through `tool_search`.
+
 ### Fixed
+- **The prompt names only tools the request can carry.** Profiles that turn
+  on a section but not the tools it named told the model to use tools it did
+  not have: Draft named `find_definition`, Refine `remember`, `web_fetch` and
+  `process_poll`, Build also `task` and `skill`. Each such clause now falls
+  back to wording that needs no tool, a block whose core tool is off is not
+  sent, and the Prefill pane says which rows are shorter. Subagents are no
+  longer told to fan out `task`, and read-only ones get no edit or shell
+  advice. With every tool on the prompt is unchanged, byte for byte.
+- **A misspelled tool name in the built-in prompt is a build error.**
 - **`tool_search` finds built-in tools again.** Under the lean tool profile
   the built-ins outside the core are on demand, but the search skipped every
   built-in, so `select:web_fetch` and every keyword search came back empty
