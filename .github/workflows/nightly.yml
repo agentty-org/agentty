@@ -252,6 +252,14 @@ jobs:
         # that tests_gating deliberately didn't build.
         run: ctest --test-dir build --output-on-failure -j"$(nproc)" -LE perf
 
+      - name: Toolchain gate
+        # The wire tools as one named gate: the prompt-vs-wire matrix, the
+        # planner, tool_search, encoders, schemas and every built-in tool end
+        # to end (`ctest -L toolchain`, cmake/AgenttyTests.cmake). The suite
+        # above already ran these; this step reports them on their own so a
+        # tool-chain break reads as one.
+        run: ctest --test-dir build --output-on-failure -j"$(nproc)" -L toolchain
+
       - name: Perf regression gate
         # The long_session_bench is labelled `perf` (excluded from the gating
         # suite because timing on a shared runner is noisy). Build + run it
