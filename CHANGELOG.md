@@ -4,6 +4,12 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **`tool_search` finds built-in tools again.** Under the lean tool profile
+  the built-ins outside the core are on demand, but the search skipped every
+  built-in, so `select:web_fetch` and every keyword search came back empty
+  when no MCP server was connected.
+
 ## [0.9.72] - 2026-12-03
 
 ### Added

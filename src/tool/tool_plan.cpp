@@ -154,8 +154,10 @@ Plan make_plan(const std::vector<ToolDef>& catalog,
         if (load[i]) {
             out.wire.push_back({&t, false});
             ++out.loaded;
+            out.scope.loaded.push_back(t.name.value);
         } else {
             ++out.on_demand;
+            out.scope.on_demand.push_back(t.name.value);
             if (limits.discovery == Discovery::DeferredReferences)
                 out.wire.push_back({&t, true});
         }
@@ -259,7 +261,6 @@ std::vector<Hit> search(const std::vector<ToolDef>& catalog,
             while (!name.empty() && name.front() == ' ') name.remove_prefix(1);
             while (!name.empty() && name.back() == ' ') name.remove_suffix(1);
             for (const auto& t : catalog) {
-                if (t.origin == ToolOrigin::Native) continue;
                 const std::string_view full = t.name.value;
                 // The wire name may be shortened; the server's own name isn't.
                 const std::string_view bare = !t.origin_tool.empty() ? std::string_view{t.origin_tool}
@@ -281,7 +282,7 @@ std::vector<Hit> search(const std::vector<ToolDef>& catalog,
     // names (which carry the verbs and nouns people actually type).
     std::vector<Doc> docs;
     for (const auto& t : catalog) {
-        if (t.origin == ToolOrigin::Native || !t.advertise) continue;
+        if (!t.advertise) continue;
         Doc d{&t, {}, 0};
         auto add = [&](std::string_view text, double w) {
             for (auto& tok : tokenize(text)) {
