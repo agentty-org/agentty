@@ -18,10 +18,10 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   on a section but not the tools it named told the model to use tools it did
   not have: Draft named `find_definition`, Refine `remember`, `web_fetch` and
   `process_poll`, Build also `task` and `skill`. Each such clause now falls
-  back to wording that needs no tool, a block whose core tool is off is not
-  sent, and the Prefill pane says which rows are shorter. Subagents are no
-  longer told to fan out `task`, and read-only ones get no edit or shell
-  advice. With every tool on the prompt is unchanged, byte for byte.
+  back to wording that needs no tool, a block about a tool you turned off
+  (`edit` for file editing, `shell` for the shell block) is not sent, and
+  the Prefill pane says which rows are shorter. Subagents are no longer
+  told to fan out `task`, and read-only ones get no edit or shell advice. With every tool on the prompt is unchanged, byte for byte.
 - **A request that carries no tools says so.** Compaction, ACP's tool-free
   retry, a model that declares no tool support and a subagent's final report
   used to get the full prompt, tool advice and Smart Mode's "delegate with

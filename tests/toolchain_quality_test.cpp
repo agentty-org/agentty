@@ -81,12 +81,13 @@ pf::Inputs bare() {
 
 TEST_CASE("toolchain cost: each preset stays under its token ceiling") {
     struct Ceiling { pf::Profile profile; std::size_t text, tools; };
-    // Measured with bare() inputs, so host-independent (text tokens: chat ~470,
-    // draft ~1.3k, refine ~2.6k, build ~3.0k, local ~1.0k, agentty ~4.1k;
-    // native schema tokens: draft ~4.2k, refine ~7.6k, build ~10.4k, every
-    // tool ~13.8k), plus ~25%.
+    // Measured with bare() inputs on Linux (text tokens: chat 528, which
+    // carries the no-tools line; draft 1338, refine 2661, build 3014, local
+    // 1002, agentty 4194; native schema tokens: draft 4208, refine 7596,
+    // build 10414, every tool 13778), plus ~25%. macOS's <environment> is
+    // within a few bytes of Linux's; the suite does not run on Windows.
     constexpr Ceiling kCeilings[] = {
-        {pf::Profile::Chat, 550, 0},         {pf::Profile::Draft, 1650, 5300},
+        {pf::Profile::Chat, 660, 0},         {pf::Profile::Draft, 1650, 5300},
         {pf::Profile::Refine, 3300, 9500},   {pf::Profile::Build, 3800, 13000},
         {pf::Profile::Local, 1300, 17500},   {pf::Profile::Agentty, 5200, 17500},
     };
