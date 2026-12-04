@@ -4,6 +4,25 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **`tool_search` finds built-in tools again.** Under the lean tool profile
+  the built-ins outside the core are on demand, but the search skipped every
+  built-in, so `select:web_fetch` and every keyword search came back empty
+  when no MCP server was connected.
+- **`tool_search` only returns tools this turn may use.** It searched the
+  whole catalog, so it could load a tool the prefill, the weak-model list or
+  a subagent's type had left out. It now searches what the request left on
+  demand. `select:` of a tool that is already loaded says so instead of
+  reporting no match, and an exact name wins over another server's tool with
+  the same short name (`select:read` is `read`, not `mcp__fs__read`).
+- **A stale tool reference no longer breaks an Anthropic thread.** A
+  `tool_search` result is sent as `tool_reference` blocks only when the
+  request defines every tool it names; otherwise it goes as text. This covers
+  requests with no tools (compaction, a subagent's final report) and tools
+  that left the catalog, each of which the API rejects with "Tool reference
+  ... not found in available tools" (a reference that stays in history fails
+  every later request).
+
 ## [0.9.72] - 2026-12-03
 
 ### Added

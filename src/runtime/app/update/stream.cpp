@@ -1346,6 +1346,10 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
     };
 
     return std::visit(overload{
+        [&](StreamToolScope& e) -> Cmd {
+            if (auto* a = active_ctx(m.s.phase)) a->search_scope = std::move(e.scope);
+            return Cmd::none();
+        },
         [&](StreamStarted) -> Cmd {
             auto now = m.now;
             // Stamp the last-request clock for the idle cache-lapse
@@ -1807,7 +1811,8 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                                               std::move(active_skills),
                                               m.d.current.id.value,
                                               cmd::commit_trailers_for(
-                                                  m, m.d.current.messages.back()));
+                                                  m, m.d.current.messages.back()),
+                                              cmd::search_scope_for(m, tc2.name));
                     }
                 }
             }

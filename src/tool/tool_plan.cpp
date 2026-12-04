@@ -154,8 +154,10 @@ Plan make_plan(const std::vector<ToolDef>& catalog,
         if (load[i]) {
             out.wire.push_back({&t, false});
             ++out.loaded;
+            out.scope.loaded.push_back(t.name.value);
         } else {
             ++out.on_demand;
+            out.scope.on_demand.push_back(t.name.value);
             if (limits.discovery == Discovery::DeferredReferences)
                 out.wire.push_back({&t, true});
         }
@@ -250,26 +252,30 @@ std::vector<Hit> search(const std::vector<ToolDef>& catalog,
     std::vector<Hit> out;
     if (k == 0) return out;
 
-    // select:a,b — exact names (bare or full), in the order given.
+    // select:a,b — exact names (bare or full), in the order given. A full
+    // name wins over another tool's bare name, so `select:read` is `read`,
+    // not some server's `mcp__fs__read`.
     if (query.starts_with("select:")) {
+        auto bare_of = [](const ToolDef& t) -> std::string_view {
+            // The wire name may be shortened; the server's own name isn't.
+            if (!t.origin_tool.empty()) return t.origin_tool;
+            const std::string_view full = t.name.value;
+            const auto sep = full.rfind("__");
+            return sep == std::string_view::npos ? full : full.substr(sep + 2);
+        };
         std::string_view rest = query.substr(7);
         while (!rest.empty()) {
             const auto comma = rest.find(',');
             std::string_view name = rest.substr(0, comma);
             while (!name.empty() && name.front() == ' ') name.remove_prefix(1);
             while (!name.empty() && name.back() == ' ') name.remove_suffix(1);
-            for (const auto& t : catalog) {
-                if (t.origin == ToolOrigin::Native) continue;
-                const std::string_view full = t.name.value;
-                // The wire name may be shortened; the server's own name isn't.
-                const std::string_view bare = !t.origin_tool.empty() ? std::string_view{t.origin_tool}
-                    : (full.rfind("__") == std::string_view::npos ? full
-                                                                   : full.substr(full.rfind("__") + 2));
-                if (!name.empty() && (full == name || bare == name)) {
-                    out.push_back({&t, 1.0});
-                    break;
-                }
-            }
+            const ToolDef* hit = nullptr;
+            for (const auto& t : catalog)
+                if (!name.empty() && t.name.value == name) { hit = &t; break; }
+            if (!hit)
+                for (const auto& t : catalog)
+                    if (!name.empty() && bare_of(t) == name) { hit = &t; break; }
+            if (hit) out.push_back({hit, 1.0});
             if (comma == std::string_view::npos || out.size() >= k) break;
             rest.remove_prefix(comma + 1);
         }
@@ -281,7 +287,7 @@ std::vector<Hit> search(const std::vector<ToolDef>& catalog,
     // names (which carry the verbs and nouns people actually type).
     std::vector<Doc> docs;
     for (const auto& t : catalog) {
-        if (t.origin == ToolOrigin::Native || !t.advertise) continue;
+        if (!t.advertise) continue;
         Doc d{&t, {}, 0};
         auto add = [&](std::string_view text, double w) {
             for (auto& tok : tokenize(text)) {

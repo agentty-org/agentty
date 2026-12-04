@@ -229,9 +229,6 @@ TEST_CASE("tool search: identifiers, stems, typos, other word orders") {
     CHECK(top("pull requests") == "mcp__github__list_pull_requests");
     CHECK(top("slack") == "mcp__slack__post_message");                                // server name
     CHECK(top("address") == "mcp__binary_ninja__decompile_function");                 // argument name
-    // Natives are always loaded, so search never returns one.
-    for (const auto& h : tp::search(cat, "read", 10))
-        CHECK(h.tool->origin != ToolOrigin::Native);
 }
 
 TEST_CASE("tool search: select: picks exact names, bare or full") {
@@ -241,6 +238,34 @@ TEST_CASE("tool search: select: picks exact names, bare or full") {
     REQUIRE(h.size() == 2);
     CHECK(h[0].tool->name.value == "mcp__a__two");
     CHECK(h[1].tool->name.value == "mcp__b__three");
+}
+
+// The lean profile leaves natives on demand, so search must reach them. The
+// caller (tool_loading::run_search) decides what is searchable, not search.
+TEST_CASE("tool search: finds a native by select: and by keyword") {
+    std::vector<ToolDef> cat{native("git_log"), native("web_fetch"), ext("a", "one", "x")};
+    const auto sel = tp::search(cat, "select:git_log,web_fetch", 5);
+    REQUIRE(sel.size() == 2);
+    CHECK(sel[0].tool->name.value == "git_log");
+    CHECK(sel[1].tool->name.value == "web_fetch");
+    const auto kw = tp::search(cat, "fetch", 5);
+    REQUIRE(!kw.empty());
+    CHECK(kw.front().tool->name.value == "web_fetch");
+}
+
+TEST_CASE("tool search: select: prefers an exact full name over another tool's bare name") {
+    // The server's tool comes first in the catalog, so a first-match scan
+    // would pick it for "read".
+    std::vector<ToolDef> cat{ext("fs", "read", "x"), native("read")};
+    const auto h = tp::search(cat, "select:read", 5);
+    REQUIRE(h.size() == 1);
+    CHECK(h[0].tool->name.value == "read");
+    // With no exact name, the bare name still resolves. Named, not a
+    // temporary: a Hit points into the catalog.
+    const std::vector<ToolDef> only_fs{ext("fs", "read", "x")};
+    const auto b = tp::search(only_fs, "select:read", 5);
+    REQUIRE(b.size() == 1);
+    CHECK(b[0].tool->name.value == "mcp__fs__read");
 }
 
 TEST_CASE("tool plan: loaded_in reads calls and tool_search hits from the thread") {
@@ -316,6 +341,27 @@ TEST_CASE("tool plan: lean keeps a tool the thread already used") {
     const auto w = on_wire(tp::make_plan(cat, used, &search, tp::Loading::Auto, lim));
     CHECK(w.contains("test"));
     CHECK(!w.contains("git_diff"));
+}
+
+TEST_CASE("tool plan: the scope names what is on demand and what is loaded") {
+    const auto cat = real_natives();
+    const auto search = search_tool();
+    for (const auto discovery : {tp::Discovery::ClientSide, tp::Discovery::DeferredReferences}) {
+        tp::Limits lim;
+        lim.lean = true;
+        lim.discovery = discovery;
+        const auto p = tp::make_plan(cat, {}, &search, tp::Loading::Auto, lim);
+        const std::unordered_set<std::string> od(p.scope.on_demand.begin(), p.scope.on_demand.end());
+        const std::unordered_set<std::string> ld(p.scope.loaded.begin(), p.scope.loaded.end());
+        // ClientSide leaves on-demand tools off the wire: the scope still has them.
+        CHECK(od.contains("git_diff"));
+        CHECK(!od.contains("read"));
+        CHECK(ld.contains("read"));
+        CHECK(od.size() == p.on_demand);
+        CHECK(ld.size() == p.loaded);
+        CHECK(!od.contains(std::string{tp::kSearchToolName}));
+        CHECK(!ld.contains(std::string{tp::kSearchToolName}));
+    }
 }
 
 TEST_CASE("tool plan: full is unchanged, every native rides") {

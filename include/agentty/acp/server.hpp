@@ -36,6 +36,7 @@
 #include "agentty/auth/auth.hpp"
 #include "agentty/domain/conversation.hpp"
 #include "agentty/domain/profile.hpp"
+#include "agentty/domain/search_scope.hpp"
 #include "agentty/io/http.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/rpc/peer.hpp"
@@ -76,6 +77,9 @@ struct Session {
     std::set<std::string> grants;   // session-scoped "always allow", by tool
     std::set<std::string> denials;  // session-scoped "always reject", by tool
     bool warned_context = false;    // "context nearly full" notice sent
+    // What tool_search may return: the last request's tool plan. Replaced by
+    // every request; empty when it sent no tools.
+    SearchScope search_scope;
 };
 
 // Every live session plus the in-flight prompt map, behind ONE lock. The turn
@@ -240,6 +244,7 @@ private:
         std::shared_ptr<http::CancelToken> cancel;
         std::vector<std::string> extra_roots;
         std::string thread_id;   // for CallContext::conversation
+        SearchScope search_scope;   // for CallContext::search_scope
         [[nodiscard]] bool cancelled() const { return cancel && cancel->is_cancelled(); }
     };
     std::optional<TerminalRun> run_bash_via_terminal(const Cap& cap, const TurnCtx& ctx, ToolUse& tc);

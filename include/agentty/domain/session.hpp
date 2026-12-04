@@ -22,6 +22,7 @@
 #include "agentty/domain/compaction_style.hpp"
 #include "agentty/domain/complexity.hpp"
 #include "agentty/domain/id.hpp"
+#include "agentty/domain/search_scope.hpp"
 #include "agentty/domain/smart_mode.hpp"
 
 namespace agentty::http { class CancelToken; }
@@ -204,6 +205,11 @@ struct Active {
     // Nonzero while this turn's launch waits on a deferred retrieval; only a
     // ProactiveContextReady with this id may launch it.
     std::uint64_t awaiting_retrieval = 0;
+
+    // What tool_search may return for the request in flight (StreamToolScope).
+    // launch_stream empties it, so a request that plans no tools (compaction,
+    // tools off) leaves nothing searchable rather than the last request's set.
+    SearchScope search_scope;
 };
 
 // ── Phase types ──────────────────────────────────────────────────────

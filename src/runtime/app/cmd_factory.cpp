@@ -843,6 +843,7 @@ Cmd launch_stream(Model& m) {
         // worker still winding down can't send into the new attempt.
         if (a->cancel && a->cancel != cancel) a->cancel->cancel();
         a->cancel = cancel;
+        a->search_scope = {};   // this request's plan sends its own
 
         // Arm the prompt-cache verdict: exactly one per REQUEST, decided by
         // the first usage frame that request produces. Armed here because
@@ -1367,6 +1368,7 @@ Cmd launch_stream(Model& m) {
         };
 
         tools::plan::Loaded loaded_tools;   // filled on the normal path
+        std::optional<SearchScope> search_scope;   // set when tools are planned
         if (compacting) {
             // We stripped the `[1m]` marker from req.model above, so the wire
             // window is the model's BASE (200K), not the 1M the parent picked.
@@ -1505,12 +1507,13 @@ Cmd launch_stream(Model& m) {
                     sel_now, static_cast<std::size_t>(context_max > 0 ? context_max : 0), req.model);
                 tr.server_instructions = mcp::mcp_server_instructions();
                 tr.mode   = tools::tool_loading::current();
-                const auto plan = tools::tool_loading::plan_into(tr, req.tools);
+                auto plan = tools::tool_loading::plan_into(tr, req.tools);
                 AGT_LOG(Model, Debug, "tools.plan",
                         "mode={} loaded={} on_demand={} wire={} schema_tokens={} window={} capped={}",
                         tools::plan::to_string(tr.mode), plan.loaded, plan.on_demand,
                         req.tools.size(), plan.schema_tokens, tr.limits.context_window,
                         plan.capped_by_provider ? 1 : 0);
+                search_scope = std::move(plan.scope);
             }
         }
 
@@ -1528,6 +1531,9 @@ Cmd launch_stream(Model& m) {
             if (cancel && cancel->is_cancelled()) return;
             out.send(Msg{std::move(m)});
         };
+        // Before the request: messages from one worker arrive in order, so
+        // the reducer has the scope before any tool call this stream makes.
+        if (search_scope) guarded(StreamToolScope{std::move(*search_scope)});
         try {
             // Pass `guarded` straight through as the EventSink instead of
             // wrapping it in a second lambda that just forwards to it — the
@@ -1587,12 +1593,19 @@ std::vector<std::string> commit_trailers_for(const Model& m, const Message& turn
     return {tools::attribution_trailer(model)};
 }
 
+std::optional<SearchScope> search_scope_for(const Model& m, const ToolName& tool) {
+    if (tool.value != tools::plan::kSearchToolName) return std::nullopt;
+    if (const auto* a = active_ctx(m.s.phase)) return a->search_scope;
+    return std::nullopt;
+}
+
 Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
                   http::CancelTokenPtr cancel, std::uint64_t exec_seq,
                   std::uint64_t approved_def_hash,
                   std::vector<std::string> active_skills,
                   std::string conversation,
-                  std::vector<std::string> commit_trailers) {
+                  std::vector<std::string> commit_trailers,
+                  std::optional<SearchScope> search_scope) {
     // task_isolated, NOT task: a tool that wedges (e.g. read on a hung NFS
     // mount, bash on a process that won't unblock) must not consume a slot
     // in the shared BG worker pool. With Cmd::task the pool's max workers
@@ -1609,7 +1622,8 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
            std::uint64_t approved_def_hash,
            std::vector<std::string> active_skills,
            std::string conversation,
-           std::vector<std::string> commit_trailers) {
+           std::vector<std::string> commit_trailers,
+           std::optional<SearchScope> search_scope) {
             // Everything this call carries besides its arguments, handed to
             // the tool explicitly. The skills the model can already see were
             // derived by the reducer from the visible transcript.
@@ -1617,6 +1631,7 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
             ctx.active_skills = std::move(active_skills);
             ctx.conversation  = std::move(conversation);
             ctx.commit_trailers = std::move(commit_trailers);
+            ctx.search_scope  = std::move(search_scope);
             // Every result this worker sends carries its exec_seq, so the
             // reducer can drop it if the call it was started for is gone.
             auto out = [exec_seq](ToolExecOutput o) {
@@ -1770,7 +1785,8 @@ Cmd run_tool(ToolCallId id, ToolName tool_name, nlohmann::json args,
         },
         std::move(id), std::move(tool_name), std::move(args),
         std::move(cancel), exec_seq, approved_def_hash,
-        std::move(active_skills), std::move(conversation), std::move(commit_trailers));
+        std::move(active_skills), std::move(conversation), std::move(commit_trailers),
+        std::move(search_scope));
 }
 
 Cmd run_pre_tool_hooks(ToolCallId id, ToolName tool_name, nlohmann::json args,
@@ -2442,7 +2458,8 @@ Cmd kick_pending_tools(Model& m) {
                                         tc.approved_def_hash,
                                         std::move(active_skills),
                                         m.d.current.id.value,
-                                        commit_trailers_for(m, last)));
+                                        commit_trailers_for(m, last),
+                                        search_scope_for(m, tc.name)));
 
                 // Tool wall-clock watchdog removed at user request.
                 // Tools now run for as long as their worker takes;

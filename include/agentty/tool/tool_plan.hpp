@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "agentty/domain/conversation.hpp"
+#include "agentty/domain/search_scope.hpp"
 #include "agentty/tool/registry.hpp"
 
 namespace agentty::tools::plan {
@@ -121,6 +122,9 @@ struct Plan {
     // Set when a HARD limit (not the context budget) forced tools on demand
     // under Loading::All; the UI says so instead of hiding it.
     bool capped_by_provider = false;
+    // What tool_search may return for this request. ClientSide leaves the
+    // on-demand tools out of `wire`, so this is the only record of them.
+    SearchScope scope;
 };
 
 // Rough token cost of one tool's schema on the wire (name + description +
@@ -160,7 +164,7 @@ struct Hit {
 // identifiers split (snake_case, camelCase, mcp__srv__tool) and a typo-
 // tolerant fallback, so "decompile functon" still finds decompile_function.
 // `select:a,b` loads those exact names (what Claude Code calls direct
-// selection). Natives are excluded: they are always loaded.
+// selection). Searches every advertised tool in `catalog`: the caller scopes it.
 [[nodiscard]] std::vector<Hit> search(const std::vector<ToolDef>& catalog,
                                       std::string_view query, std::size_t k);
 
