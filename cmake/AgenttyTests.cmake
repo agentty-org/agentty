@@ -42,6 +42,7 @@ set(_AGENTTY_CONSOLIDATED
     question_tool_test
     prefill_config_test
     prefill_wire_matrix_test
+    toolchain_quality_test
     thinking_styles_test
     prefill_compose_test
     prefill_identity_test
@@ -1091,7 +1092,8 @@ agentty_finalize_tests()
 # agentty_tests run by source file, one ctest each; folded tests are labelled
 # in place. Each test still runs in the full suite as before.
 set(_TOOLCHAIN_SUITES
-    prefill_wire_matrix_test prefill_compose_test prefill_budget_test prefill_config_test
+    prefill_wire_matrix_test toolchain_quality_test prefill_compose_test prefill_budget_test
+    prefill_config_test
     tool_plan_test tool_loading_wire_test tool_search_eval_test tool_advertisement_test
     tool_definition_pin_test wire_tool_order_test schema_safety_test tool_card_truth_test
     tool_call_identity_test empty_tool_args_test)

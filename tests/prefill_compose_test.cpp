@@ -221,15 +221,19 @@ TEST_CASE("compose names no tool outside Composition::tools") {
         auto c = all;
         c.tools.set_tool(e.name, false);
         const auto text = pf::compose(c, in);
-        // The one form every mark renders as; user-authored blocks are theirs.
+        // The one form every mark renders as. User-authored blocks are theirs,
+        // and <shell-notes> names host commands (Windows: "`grep`, `sed`").
         const std::string named = "`" + std::string{e.name};
         std::size_t at = 0;
         bool stray = false;
         const auto yours = text.find("<agents-md");
+        const auto notes = text.find("<shell-notes>");
+        const auto notes_end = text.find("</shell-notes>");
         while ((at = text.find(named, at)) != std::string::npos) {
             const char next = at + named.size() < text.size() ? text[at + named.size()] : ' ';
             const bool whole = next == '`' || next == '.' || next == '(';
-            if (whole && (yours == std::string::npos || at < yours)) stray = true;
+            const bool in_notes = notes != std::string::npos && at > notes && at < notes_end;
+            if (whole && !in_notes && (yours == std::string::npos || at < yours)) stray = true;
             at += named.size();
         }
         check(!stray, std::string{e.name} + " off: the prompt does not name it");
@@ -258,19 +262,15 @@ TEST_CASE("compose: a fallback replaces a clause, a missing need drops the block
           "a block that needs a core tool is not sent without it");
 }
 
-TEST_CASE("every preset composes exactly what the token gauge and the turn agree on") {
-    // The turn passes its plan pool; with the preset's own tools that is
-    // config.tools, so system_prompt_for and compose agree.
-    const auto in = world();
-    for (pf::Profile p : pf::kProfiles) {
-        if (p == pf::Profile::Custom) continue;
-        const auto cfg = pf::apply_profile({}, p);
-        const pf::Composition c{cfg.identity, cfg.sections, {}, false, cfg.tools};
-        const auto text = pf::compose(c, in);
+// Provider overlays are appended after compose() and never see the tool
+// selection. None exists today; one that names a tool must go through the
+// marks (tool_mentions.hpp) instead, or the wire matrix cannot vouch for it.
+TEST_CASE("provider overlays name no tool") {
+    for (auto id : {"anthropic", "chatgpt", "openai", "ollama", "copilot", "gemini"}) {
+        const auto o = pf::prompt_overlay(id);
         for (const auto& e : pf::kToolTable)
-            if (!cfg.tools.enabled(e.name))
-                check(!has(text, "`" + std::string{e.name} + "`"),
-                      std::string{pf::to_string(p)} + " never names off tool " + std::string{e.name});
+            check(!has(o, "`" + std::string{e.name} + "`"),
+                  std::string{id} + " overlay names `" + std::string{e.name} + "`");
     }
 }
 

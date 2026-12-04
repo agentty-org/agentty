@@ -50,8 +50,11 @@ auto io() { return ::agentty::IoAccess::grant(); }
 
 // The tool names a composed prompt uses the way marks render them: `name`
 // followed by a backtick, '.' or '('. User-authored blocks (AGENTS.md,
-// CLAUDE.md, memory, skills) are the user's words and are cut off first.
+// CLAUDE.md, memory, skills) are the user's words and are cut off first, and
+// <shell-notes> names host commands, not tools (Windows: "`grep`, `sed`").
 std::set<std::string> named_in(std::string text) {
+    if (const auto a = text.find("<shell-notes>"); a != std::string::npos)
+        if (const auto b = text.find("</shell-notes>", a); b != std::string::npos) text.erase(a, b - a);
     for (auto tag : {"\n<agents-md", "\n\n<memory>", "\n\n<skills>"})
         if (const auto at = text.find(tag); at != std::string::npos) text.resize(at);
     std::set<std::string> out;
