@@ -167,7 +167,10 @@ TEST_CASE("toolchain discovery: the prompt's words for a tool find it") {
             for (const auto& part : m.parts)
                 if (part.guard == static_cast<int>(g) && !part.fallback && !part.ref) words += part.text;
             for (auto name : m.guards[g].tools) {
-                if (tp::is_lean_core(name) || words.size() < 40) continue;
+                // Core tools and tool_search are on the wire whenever the
+                // clause is shown, so nothing searches for them.
+                if (tp::is_lean_core(name) || name == tp::kSearchToolName || words.size() < 40)
+                    continue;
                 ++probes;
                 const auto hits = tp::search(searchable, words, 5);
                 const bool found = std::ranges::any_of(hits, [&](const tp::Hit& h) {
