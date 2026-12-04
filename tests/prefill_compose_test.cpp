@@ -219,7 +219,7 @@ TEST_CASE("compose names no tool outside Composition::tools") {
     all.sections = all.sections | of(pf::Profile::Local).sections;
     for (const auto& e : pf::kToolTable) {
         auto c = all;
-        c.tools.set_tool(e.name, false);
+        c.reach.natives.set_tool(e.name, false);
         const auto text = pf::compose(c, in);
         // The one form every mark renders as. User-authored blocks are theirs,
         // and <shell-notes> names host commands (Windows: "`grep`, `sed`").
@@ -246,18 +246,18 @@ TEST_CASE("compose: a fallback replaces a clause, a missing need drops the block
     const auto full = pf::compose(c, in);
     check(has(full, "fan out parallel `task` explorers"), "task on: the explorer clause");
 
-    c.tools.set_tool("task", false);
+    c.reach.natives.set_tool("task", false);
     const auto no_task = pf::compose(c, in);
     check(has(no_task, "<big-codebases>") && !has(no_task, "`task`"), "task off: block kept, clause gone");
 
-    c.tools.set_tool("repo_map", false);
+    c.reach.natives.set_tool("repo_map", false);
     check(has(pf::compose(c, in), "map the layout first"), "repo_map off: its fallback reads instead");
 
-    c.tools.set_tool("edit", false);
+    c.reach.natives.set_tool("edit", false);
     check(!has(pf::compose(c, in), "`edit`"), "edit off: no block names it");
 
     auto bare = of(pf::Profile::Agentty);
-    bare.tools.set_tool("grep", false);
+    bare.reach.natives.set_tool("grep", false);
     check(!has(pf::compose(bare, in), "<search-strategy>"),
           "a block that needs a core tool is not sent without it");
 }
@@ -275,9 +275,9 @@ TEST_CASE("provider overlays name no tool") {
 }
 
 TEST_CASE("the subagent prompt follows its tools") {
-    pf::ToolSelection read_only{pf::detail::kAllTools};
+    pf::Reach read_only{pf::ToolSelection{pf::detail::kAllTools}, true};
     for (auto n : {"edit", "write", "apply_patch", "shell", "task", "move", "remove"})
-        read_only.set_tool(n, false);
+        read_only.natives.set_tool(n, false);
     const auto text = pf::default_system_prompt(io(), true, read_only);
     check(!has(text, "`task`"), "a subagent is never told to fan out `task`");
     check(!has(text, "`edit`") && !has(text, "`write`"), "read-only: no edit/write advice");

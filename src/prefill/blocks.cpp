@@ -57,17 +57,23 @@ constexpr std::string first_fault() {
 }
 static_assert(first_fault().empty(), first_fault());
 
-// The selection with every tool on except the `mask` bits clear among `tools`.
-constexpr ToolSelection all_but(const std::vector<std::string_view>& tools, std::size_t mask) {
-    ToolSelection on{detail::kAllTools};
+// Turns `name` off in `on`; tool_search is the plan's bit, not a native.
+constexpr void turn_off(Reach& on, std::string_view name) {
+    if (name == kSearchTool) on.search = false;
+    else on.natives.set_tool(name, false);
+}
+
+// Everything reachable except the `mask` bits clear among `tools`.
+constexpr Reach all_but(const std::vector<std::string_view>& tools, std::size_t mask) {
+    Reach on = mn::kEverything;
     for (std::size_t j = 0; j < tools.size(); ++j)
-        if (!((mask >> j) & 1u)) on.set_tool(tools[j], false);
+        if (!((mask >> j) & 1u)) turn_off(on, tools[j]);
     return on;
 }
 
 // Every tool a rendering names comes from a mark (parse rejects an unmarked
 // one), so "names only sent tools" is: every emitted mark is sent.
-constexpr bool names_only_sent(const mn::Marked& m, const ToolSelection& on) {
+constexpr bool names_only_sent(const mn::Marked& m, const Reach& on) {
     for (const auto& p : m.parts)
         if (p.ref && mn::detail::emitted(m, p.guard, p.fallback, on) && !mn::sent(on, p.text))
             return false;
@@ -164,18 +170,27 @@ static_assert(!mn::fault("{?task}fan out\n").empty());                  // unclo
 static_assert(!mn::fault("text{/}\n").empty());                         // stray close
 static_assert(!mn::fault("a{:}b\n").empty());                           // stray else
 static_assert(!mn::fault("{?task}a{:}b{:}c{/}\n").empty());             // second else
-static_assert(!mn::fault("{?tool_search}x{/}\n").empty());              // planner tool guard
 static_assert(!mn::fault("{?task}a{:}`@task`{/}\n").empty());           // fallback names its tool
 static_assert(mn::fault("mail me@@example.org\n").empty());
-static_assert(mn::render("mail me@@example.org", ToolSelection{}) == "mail me@example.org");
+static_assert(mn::render("mail me@@example.org", Reach{}) == "mail me@example.org");
+static_assert(!mn::fault("{?toolsearch}x{/}\n").empty());               // guard on no tool
+static_assert(mn::fault("{?tool_search}`@tool_search`{/}\n").empty());   // tool_search guards like any tool
 
 // evidence: witnesses - guards pick a branch, nest, and needs() is what no
 // guard covers.
-constexpr ToolSelection with(std::initializer_list<std::string_view> names) {
-    ToolSelection on;
-    for (auto n : names) on.set_tool(n, true);
+constexpr Reach with(std::initializer_list<std::string_view> names) {
+    Reach on;
+    for (auto n : names) {
+        if (n == kSearchTool) on.search = true;
+        else on.natives.set_tool(n, true);
+    }
     return on;
 }
+// tool_search is reachable only when the plan sends it: a mention needs it.
+static_assert(mn::render("a{?tool_search} b `@tool_search`{/}.", with({"read"})) == "a.");
+static_assert(mn::render("a{?tool_search} b `@tool_search`{/}.", with({"tool_search"}))
+              == "a b `tool_search`.");
+static_assert(!mn::sendable(mn::parse("use `@tool_search`"), with({"read"})));
 constexpr std::string_view kNested = "`@grep`{?task}, `@task`{?skill} and `@skill`{/}{:}, alone{/}.";
 static_assert(mn::render(kNested, with({"grep", "task", "skill"})) == "`grep`, `task` and `skill`.");
 static_assert(mn::render(kNested, with({"grep", "task"})) == "`grep`, `task`.");
@@ -212,7 +227,7 @@ constexpr std::array kPinnedText{
 };
 // proof: exhaustive - every fixed section, and both identity lines.
 constexpr bool all_on_is_unchanged() {
-    const ToolSelection all{detail::kAllTools};
+    const Reach all = mn::kEverything;
     for (const auto& p : kPinnedText)
         if (fnv1a(mn::render(*marked_block(p.section), all)) != p.hash) return false;
     return fnv1a(mn::render(blocks::kAgenttyIdentity, all)) == 0xd0b17d7f2875e04dull
@@ -250,8 +265,11 @@ constexpr bool presets_match_fallback_table() {
             const auto marked = marked_block(s);
             if (!c.sections.has(s) || !marked) continue;
             const auto m = mn::parse_checked(*marked);
-            if (!mn::sendable(m, c.tools)) return false;
-            const auto off = joined(mn::fell_back(m, c.tools));
+            // Whether tool_search rides is the plan's call; the table is the
+            // case where it does, and with it off nothing more may break.
+            if (!mn::sendable(m, Reach{c.tools, true}) || !mn::sendable(m, Reach{c.tools, false}))
+                return false;
+            const auto off = joined(mn::fell_back(m, Reach{c.tools, true}));
             bool listed = false;
             for (const auto& f : kPresetFallbacks)
                 if (f.profile == p && f.section == s) { listed = true; if (f.off != off) return false; }
@@ -263,11 +281,14 @@ constexpr bool presets_match_fallback_table() {
 }
 static_assert(presets_match_fallback_table());
 
-// evidence: witnesses - the shared predicate's outcomes, per preset.
-static_assert(section_note(Section::BigCodebases, apply_profile({}, Profile::Build).tools)
+// evidence: witnesses - the shared predicate's outcomes, per preset; the
+// local profile's tool-rules loses its tool_search line when no plan sends it.
+static_assert(section_note(Section::ToolRules, Reach{apply_profile({}, Profile::Local).tools, false})
+              == "`tool_search` off: shorter");
+static_assert(section_note(Section::BigCodebases, Reach{apply_profile({}, Profile::Build).tools, true})
               == "`task` off: shorter");
-static_assert(section_note(Section::BigCodebases, apply_profile({}, Profile::Agentty).tools).empty());
-static_assert(section_note(Section::Skills, apply_profile({}, Profile::Build).tools)
+static_assert(section_note(Section::BigCodebases, Reach{apply_profile({}, Profile::Agentty).tools, true}).empty());
+static_assert(section_note(Section::Skills, Reach{apply_profile({}, Profile::Build).tools, true})
               == "`skill` or `read` off: not sent");
 
 } // namespace

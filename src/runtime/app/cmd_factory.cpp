@@ -1253,7 +1253,8 @@ Cmd launch_stream(Model& m) {
         const bool tools_disabled_by_capability =
             !tools_allowed(model_supports_tools);
         // The tools this turn may carry, decided once: the plan gets this
-        // pool and the prompt names only its natives (prefill/tool_mentions).
+        // pool, and the prompt, composed after the plan, names only what the
+        // plan lets the model reach (prefill/tool_mentions).
         // `tool_catalog` owns what the pool points into until the plan runs.
         const tools::Catalog tool_catalog = tools::wire_tools();
         std::vector<const tools::ToolDef*> tool_pool = tools::tool_loading::pool_of(
@@ -1266,25 +1267,8 @@ Cmd launch_stream(Model& m) {
                 return !tools_disabled_by_capability && !(weak_model && weak_hidden)
                     && prefill_allows(in.prefill, t);
             });
-        {
-            // A custom identity that fails verification is replaced by the
-            // agentty line for this turn, never sent empty; the pane says why.
-            auto text_cfg = in.prefill;
-            std::string identity;
-            if (text_cfg.identity == prefill::Identity::Custom) {
-                if (auto got = prefill::load_identity(io)) identity = std::move(*got);
-                else text_cfg.identity = prefill::Identity::Agentty;
-            }
-            req.system_prompt = prefill::system_prompt_for(
-                io, sel_now, text_cfg, identity, tools::tool_loading::sendable(tool_pool));
-        }
-        // Layer 3a (orchestration): teach the Strategic model to keep the
-        // thinking and DELEGATE mechanical work to subagents — the
-        // orchestrator-workers pattern. Only on the main turn (never on the
-        // text-only compaction pass).
-        // Skipped when `task` is not on the wire: the block delegates with it.
-        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate))
-            req.system_prompt += prefill::smart_mode_block(turn_complexity);
+        // No plan (compaction, a model without tools): nothing is reachable.
+        prefill::Reach reach;
         const bool openai_provider = sel_now.kind == provider::Kind::OpenAI;
         // First-class weak-model support (agent-zero style): on the Ollama
         // native endpoint, weak models get the JSON-protocol path — no native
@@ -1516,9 +1500,34 @@ Cmd launch_stream(Model& m) {
                         tools::plan::to_string(tr.mode), plan.loaded, plan.on_demand,
                         req.tools.size(), plan.schema_tokens, tr.limits.context_window,
                         plan.capped_by_provider ? 1 : 0);
+                reach = tools::tool_loading::reach_of(tr.pool, plan);
                 search_scope = std::move(plan.scope);
             }
         }
+        // The prompt, composed after the plan so it names only what the plan
+        // lets the model reach. Both providers cache the tool list before the
+        // system prompt, so text that follows the plan changes only when the
+        // tool list does: no extra cache miss.
+        {
+            // Compaction and a model without tools plan nothing, so the text
+            // names no tool for them.
+            // A custom identity that fails verification is replaced by the
+            // agentty line for this turn, never sent empty; the pane says why.
+            auto text_cfg = in.prefill;
+            std::string identity;
+            if (text_cfg.identity == prefill::Identity::Custom) {
+                if (auto got = prefill::load_identity(io)) identity = std::move(*got);
+                else text_cfg.identity = prefill::Identity::Agentty;
+            }
+            req.system_prompt = prefill::system_prompt_for(io, sel_now, text_cfg, identity, reach);
+        }
+        // Layer 3a (orchestration): teach the Strategic model to keep the
+        // thinking and DELEGATE mechanical work to subagents — the
+        // orchestrator-workers pattern. Only on the main turn (never on the
+        // text-only compaction pass).
+        // Skipped when `task` is not on the wire: the block delegates with it.
+        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate))
+            req.system_prompt += prefill::smart_mode_block(turn_complexity);
 
         // Suppress every event after the token is tripped — including the
         // worker's own terminal StreamError("cancelled"). The UI thread

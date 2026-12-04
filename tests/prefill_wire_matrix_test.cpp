@@ -1,7 +1,7 @@
 // prefill_wire_matrix_test - what the prompt names vs what the request carries.
 //
 // The prompt (prefill::compose) and the tool list (tools::plan) are built by
-// two code paths from one pool (tool_loading::pool_of / sendable). Codex
+// two code paths from one pool (tool_loading::pool_of / reach_of). Codex
 // #14046 is what happens when two predicates decide them: the text and the
 // tool drift apart and the model gets neither. This walks the real native
 // registry through every prefill preset, provider shape, loading mode and
@@ -101,8 +101,10 @@ struct Built {
     std::vector<agentty::provider::ToolSpec> specs;
 };
 
-// What the turn does (cmd_factory launch_stream), minus IO already gathered.
-Built build(const pf::Config& cfg, const Shape& shape, tp::Loading mode, const pf::Inputs& in) {
+// What the turn does (cmd_factory launch_stream), minus IO already gathered:
+// plan the pool, then compose against what the plan lets the model reach.
+Built build(const pf::Config& cfg, const Shape& shape, tp::Loading mode, const pf::Inputs& in,
+            const tp::Loaded& loaded = {}) {
     Built b;
     const auto& reg = agentty::tools::native_registry();
     // cmd_factory's prefill_allows: natives by their switch, the rest by MCP.
@@ -110,14 +112,15 @@ Built build(const pf::Config& cfg, const Shape& shape, tp::Loading mode, const p
         return t.origin == ToolOrigin::Native ? cfg.tools.enabled(t.name.value) : cfg.mcp;
     });
     for (const auto* t : pool) b.pool.push_back(t->name.value);
-    const pf::Composition c{cfg.identity, cfg.sections, {}, !pf::advertises_tools(cfg),
-                            tl::sendable(pool)};
-    b.prompt = pf::compose(c, in);
     tl::Request r;
     r.pool = std::move(pool);
+    r.loaded = loaded;
     r.limits = shape.limits;
     r.mode = mode;
     b.plan = tl::plan_into(r, b.specs);
+    const pf::Composition c{cfg.identity, cfg.sections, {}, !pf::advertises_tools(cfg),
+                            tl::reach_of(r.pool, b.plan)};
+    b.prompt = pf::compose(c, in);
     return b;
 }
 
@@ -217,28 +220,36 @@ TEST_CASE("wire matrix: any one tool off keeps the prompt and the wire in step")
     }
 }
 
-// Prompt bytes depend on what is enabled, never on what this turn loads: a
-// thread whose tool_search loads a tool must keep the same system prompt, or
-// every load would invalidate the prompt cache.
-TEST_CASE("wire matrix: loading a tool mid-thread leaves the prompt bytes alone") {
+// The prompt follows the plan, so it may change only when the tool list
+// does in a way that matters to it: when tool_search appears or goes. Both
+// providers cache the tools before the system prompt, so that costs no extra
+// miss; any other load must leave the prompt byte-identical.
+TEST_CASE("wire matrix: a mid-thread load changes the prompt only with tool_search") {
     const auto in = pf::gather(io(), pf::kAllSections);
-    const auto cfg = pf::default_config();
-    auto lean = shapes()[3];
-    const auto before = build(cfg, lean, tp::Loading::Auto, in);
-    REQUIRE(!before.plan.scope.on_demand.empty());
-
-    const auto& reg = agentty::tools::native_registry();
-    auto pool = tl::pool_of(reg, [&](const ToolDef& t) {
-        return t.origin == ToolOrigin::Native ? cfg.tools.enabled(t.name.value) : cfg.mcp;
-    });
-    tl::Request r;
-    r.pool = pool;
-    r.limits = lean.limits;
-    r.loaded.touch(before.plan.scope.on_demand.front());
-    std::vector<agentty::provider::ToolSpec> specs;
-    const auto after_plan = tl::plan_into(r, specs);
-    const auto after_prompt = pf::compose({cfg.identity, cfg.sections, {}, false, tl::sendable(pool)}, in);
-
-    check(contains(after_plan.scope.loaded, before.plan.scope.on_demand.front()), "the load took effect");
-    check(after_prompt == before.prompt, "the prompt is byte-identical before and after the load");
+    for (pf::Profile p : {pf::Profile::Agentty, pf::Profile::Local}) {
+        const auto cfg = pf::apply_profile({}, p);
+        for (const auto& shape : shapes()) {
+            const auto before = build(cfg, shape, tp::Loading::Auto, in);
+            const std::string at = std::string{pf::to_string(p)} + "/" + shape.name;
+            if (before.plan.scope.on_demand.empty()) continue;
+            tp::Loaded loaded;
+            loaded.touch(before.plan.scope.on_demand.front());
+            const auto after = build(cfg, shape, tp::Loading::Auto, in, loaded);
+            check(contains(after.plan.scope.loaded, before.plan.scope.on_demand.front()),
+                  at + ": the load took effect");
+            if (after.plan.search == before.plan.search)
+                check(after.prompt == before.prompt, at + ": prompt unchanged by a load");
+        }
+        // Loading every on-demand tool leaves nothing to search: tool_search
+        // leaves the wire, and the prompt stops naming it with it.
+        const auto lean = shapes()[3];
+        const auto before = build(cfg, lean, tp::Loading::Auto, in);
+        tp::Loaded all;
+        for (const auto& n : before.plan.scope.on_demand) all.touch(n);
+        const auto after = build(cfg, lean, tp::Loading::Auto, in, all);
+        const std::string at{pf::to_string(p)};
+        check(before.plan.search && !after.plan.search, at + ": all loaded, tool_search leaves the wire");
+        check(!named_in(after.prompt).contains(std::string{tp::kSearchToolName}),
+              at + ": all loaded, the prompt no longer names tool_search");
+    }
 }

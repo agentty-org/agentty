@@ -76,12 +76,13 @@ struct Request {
 };
 plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out);
 
-// The native tools in `pool`, as the prefill text sees them: the one set both
-// the prompt (prefill::Composition::tools) and the plan are built from, so the
-// text never names a tool the request cannot carry. A tool is in the set even
-// when the plan leaves it on demand: tool_search reaches it. Natives the table
-// does not list share its `other` switch.
-[[nodiscard]] prefill::ToolSelection sendable(const std::vector<const ToolDef*>& pool);
+// What a planned request lets the model reach, as the prefill text sees it:
+// the natives in the pool it planned (loaded or on demand; tool_search reaches
+// the latter) and whether the plan put tool_search on the wire. The prompt is
+// composed from this after planning, so it names only tools the request can
+// carry. Natives the table does not list share its `other` switch.
+[[nodiscard]] prefill::Reach reach_of(const std::vector<const ToolDef*>& pool,
+                                      const plan::Plan& plan);
 
 // The pool a caller would hand plan_into: every tool in `catalog` that the
 // settings do not withhold and `keep` accepts. Prompt and plan both use it.

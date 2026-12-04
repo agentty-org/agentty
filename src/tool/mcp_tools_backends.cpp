@@ -1049,15 +1049,15 @@ ResolvedAgent resolve_agent_type(std::string_view t) {
 
 std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
                                    std::chrono::seconds wall,
-                                   const prefill::ToolSelection& sendable) {
+                                   const prefill::Reach& reach) {
     // A local model gets the same compact prompt (with its "do the work,
     // never refuse a big task" rules) the main turn gives it. The lean hosted
     // prompt left `agentty run` and every subagent on a small local model
     // without them, which is the refusal in #91.
     const auto sel = provider::active();
     std::string base = prefill::uses_local_prompt(sel)
-        ? prefill::local_system_prompt(io, sendable)
-        : prefill::default_system_prompt(io, /*lean=*/true, sendable);
+        ? prefill::local_system_prompt(io, reach)
+        : prefill::default_system_prompt(io, /*lean=*/true, reach);
     base += "\n\n<subagent>\n";
     base += std::string{type.role};
     base +=
@@ -1096,7 +1096,7 @@ std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
                   prefill::mentions::fault(kBudgetHint));
     base += "\n\nBUDGET: at most " + std::to_string(max_turns) + " turns and "
           + std::to_string(wall.count() / 60) + " minutes."
-          + prefill::mentions::render(kBudgetHint, sendable);
+          + prefill::mentions::render(kBudgetHint, reach);
     if (type.read_only)
         base += "\n\nYou are READ-ONLY: you have no tools that modify files, "
                 "run commands, or reach the network. Investigate and report only.";
@@ -1244,15 +1244,6 @@ bool subagent_tool_allowed(const tools::ToolDef& t, const AgentType& type,
         if ((read_only || no_network) && eff.has(Effect::Net)) return false;
     }
     return true;
-}
-
-// The native tools a subagent of `type` can be sent: the pool its plan gets,
-// so its prompt names only those (a subagent never has `task`; a read-only
-// one has no `edit`/`write`/`shell`).
-prefill::ToolSelection subagent_sendable(const AgentType& type, const RunStats* stats) {
-    const tools::Catalog cat = tools::wire_tools();
-    return tools::tool_loading::sendable(tools::tool_loading::pool_of(
-        *cat, [&](const tools::ToolDef& t) { return subagent_tool_allowed(t, type, stats); }));
 }
 
 provider::StreamResult run_one_completion(Thread& thread,
@@ -1416,8 +1407,6 @@ provider::StreamResult run_one_completion(Thread& thread,
     // the model's own known window instead of a hole.
     if (req.context_window <= 0)
         req.context_window = agentty::catalog_context_window_for(req.model);
-    req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
-                                               subagent_sendable(type, stats));
     // Smart-channel telemetry, the delegation half of the trace. Without this
     // a debug log showed ONLY the Strategic turn: subagents dispatch on a
     // worker thread through the same transport, so their requests appeared
@@ -1557,6 +1546,11 @@ provider::StreamResult run_one_completion(Thread& thread,
         tr.server_instructions = mcp::mcp_server_instructions();
         tr.mode   = tools::tool_loading::current();
         auto plan = tools::tool_loading::plan_into(tr, req.tools);
+        // The prompt names only what this plan lets the subagent reach. The
+        // forced final report keeps the run's text (its cached prefix); only
+        // its tools go.
+        req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
+                                                   tools::tool_loading::reach_of(tr.pool, plan));
         if (search_scope) *search_scope = no_tools ? SearchScope{} : std::move(plan.scope);
     }
     // The forced final report: no tools on the wire, so the model can only

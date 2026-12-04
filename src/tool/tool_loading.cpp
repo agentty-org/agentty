@@ -521,11 +521,14 @@ void annotate(mcp::PluginModel& m) {
     m.cap.max_tools = r.limits.max_tools;
 }
 
-prefill::ToolSelection sendable(const std::vector<const ToolDef*>& pool) {
-    prefill::ToolSelection on;
+static_assert(plan::kSearchToolName == prefill::kSearchTool);
+
+prefill::Reach reach_of(const std::vector<const ToolDef*>& pool, const plan::Plan& plan) {
+    prefill::Reach r;
     for (const ToolDef* t : pool)
-        if (t->origin == ToolOrigin::Native) on.set_tool(t->name.value, true);
-    return on;
+        if (t->origin == ToolOrigin::Native) r.natives.set_tool(t->name.value, true);
+    r.search = plan.search;
+    return r;
 }
 
 std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog,

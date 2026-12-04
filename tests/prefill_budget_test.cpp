@@ -38,7 +38,7 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
         if (p == pf::Profile::Custom) continue;
         const auto c = pf::apply_profile({}, p);
         const auto t = pf::tally(b, c);
-        const auto sent = pf::compose({c.identity, c.sections, {}, !pf::advertises_tools(c), c.tools},
+        const auto sent = pf::compose({c.identity, c.sections, {}, !pf::advertises_tools(c), pf::Reach{c.tools, true}},
                                       world()).size();
         check(t.text_bytes + t.yours_bytes == sent, std::string{pf::to_string(p)} + " text matches");
     }
@@ -48,7 +48,7 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     odd.sections.set(pf::Section::Environment, false);
     odd.sections.set(pf::Section::ClaudeMd, false);
     const auto t = pf::tally(b, odd);
-    check(t.text_bytes + t.yours_bytes == pf::compose({odd.identity, odd.sections, {}, false, odd.tools}, world()).size(),
+    check(t.text_bytes + t.yours_bytes == pf::compose({odd.identity, odd.sections, {}, false, pf::Reach{odd.tools, true}}, world()).size(),
           "custom mix matches");
     // Chat sends no tool, so its text carries the no-tools line.
     pf::Config chat = pf::apply_profile({}, pf::Profile::Chat);
@@ -64,7 +64,7 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     check(b.no_tools_compact_bytes > 0, "the compact no-tools line is measured");
     const auto st = pf::tally(b, small);
     check(st.text_bytes + st.yours_bytes
-              == pf::compose({small.identity, small.sections, {}, true, small.tools}, world()).size(),
+              == pf::compose({small.identity, small.sections, {}, true, pf::Reach{small.tools, true}}, world()).size(),
           "compact formatting without tools matches");
 
     // smart-mode costs nothing unless Smart Mode orchestrates; then it is the
@@ -80,7 +80,7 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     auto no_task = full;
     no_task.tools.set_tool("task", false);
     check(pf::tally(busy, no_task).text_bytes
-              == pf::compose({full.identity, full.sections, {}, false, no_task.tools}, world()).size()
+              == pf::compose({full.identity, full.sections, {}, false, pf::Reach{no_task.tools, true}}, world()).size()
                      - pf::tally(busy, no_task).yours_bytes,
           "no `task`, no block, and the blocks naming it are shorter");
 }
@@ -93,7 +93,7 @@ TEST_CASE("prefill budget: each tool off prices the text that is sent") {
         auto c = pf::default_config();
         c.tools.set_tool(e.name, false);
         const auto t = pf::tally(b, c);
-        const auto sent = pf::compose({c.identity, c.sections, {}, false, c.tools}, world()).size();
+        const auto sent = pf::compose({c.identity, c.sections, {}, false, pf::Reach{c.tools, true}}, world()).size();
         check(t.text_bytes + t.yours_bytes == sent, std::string{e.name} + " off matches");
     }
 }

@@ -243,6 +243,23 @@ struct ToolSelection {
     friend constexpr bool operator==(const ToolSelection&, const ToolSelection&) = default;
 };
 
+// The tool the request planner adds when it leaves something on demand
+// (tools::plan::kSearchToolName; tool_loading.cpp asserts they agree).
+inline constexpr std::string_view kSearchTool = "tool_search";
+
+// What a request lets the model reach: the native tools in its pool (loaded
+// or on demand), and whether its plan put tool_search on the wire. Prompt
+// text names a tool only when it is in here (prefill/tool_mentions.hpp).
+struct Reach {
+    ToolSelection natives;
+    bool search = false;
+
+    [[nodiscard]] constexpr bool has(std::string_view name) const noexcept {
+        return name == kSearchTool ? search : natives.enabled(name);
+    }
+    friend constexpr bool operator==(const Reach&, const Reach&) = default;
+};
+
 struct Config {
     Identity identity = Identity::Agentty;
     SectionSet sections;

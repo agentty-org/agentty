@@ -31,7 +31,7 @@ namespace {
 // The learned-memory bytes with `tool` off: what its clauses cost when on.
 [[nodiscard]] std::size_t learned_without(const Inputs& in, std::string_view tool) {
     Composition c{pf::Identity::None, {S::LearnedMemory}};
-    c.tools.set_tool(tool, false);
+    c.reach.natives.set_tool(tool, false);
     return compose(c, in).size();
 }
 
@@ -103,22 +103,25 @@ PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
 
 PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
     PrefillTally t;
-    // Agentty's own text names tools, so it is rendered against c.tools (a
-    // few KB of constexpr text: cheap enough for every toggle).
+    // Agentty's own text names tools, so it is rendered against the config's
+    // tools (a few KB of constexpr text: cheap enough for every toggle).
+    // Whether tool_search rides is the plan's call, per provider and model;
+    // the gauge assumes it does, which prices a clause at most a sentence long.
+    const pf::Reach reach{c.tools, true};
     const auto id = c.identity == pf::Identity::Agentty
-        ? mentions::render(blocks::kAgenttyIdentity, c.tools).size() + 1
+        ? mentions::render(blocks::kAgenttyIdentity, reach).size() + 1
         : c.identity == pf::Identity::Compact
-        ? mentions::render(blocks::kCompactIdentity, c.tools).size() + 1
+        ? mentions::render(blocks::kCompactIdentity, reach).size() + 1
         : b.identity_bytes[std::to_underlying(c.identity)];
     (c.identity == pf::Identity::Custom ? t.yours_bytes : t.text_bytes) += id;
 
     for (S s : pf::kSections) {
         if (!c.sections.has(s)) continue;
         if (s == S::SandboxStanza && !c.sections.has(S::Environment)) continue;
-        if (s == S::Skills && !pf::sends_dynamic(s, c.tools)) continue;
+        if (s == S::Skills && !pf::sends_dynamic(s, reach)) continue;
         if (pf::marked_block(s)) {
             // compose() adds a newline after each fixed block except memory-tools.
-            if (const auto text = pf::fixed_text(s, c.tools))
+            if (const auto text = pf::fixed_text(s, reach))
                 t.text_bytes += text->size() + (s == S::MemoryTools ? 0 : 1);
             continue;
         }

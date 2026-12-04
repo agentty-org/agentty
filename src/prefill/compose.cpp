@@ -48,7 +48,7 @@ static_assert(mentions::fault(kLearnedIntro).empty(), mentions::fault(kLearnedIn
 static_assert(mentions::needs(mentions::parse(kLearnedIntro)).empty());
 
 [[nodiscard]] std::string memory_block(const Inputs& in, bool claude_md, bool learned,
-                                       const ToolSelection& tools) {
+                                       const Reach& tools) {
     const std::string none;
     const std::string& user    = claude_md ? in.claude_user    : none;
     const std::string& project = claude_md ? in.claude_project : none;
@@ -250,19 +250,19 @@ std::string compose(const Composition& c, const Inputs& in) {
     namespace pf = prefill;
     using S = pf::Section;
     const auto on = [&](S s) { return c.sections.has(s); };
-    // A fixed section as sent with c.tools: its clauses about an off tool
+    // A fixed section as sent with c.reach: its clauses about an off tool
     // fall back, and a section that needs an off tool is left out.
     const auto fixed = [&](S s) -> std::string {
         if (!on(s)) return {};
-        return pf::fixed_text(s, c.tools).value_or(std::string{});
+        return pf::fixed_text(s, c.reach).value_or(std::string{});
     };
 
     std::ostringstream oss;
     switch (c.identity) {
         case pf::Identity::Agentty:
-            oss << mentions::render(blocks::kAgenttyIdentity, c.tools) << '\n'; break;
+            oss << mentions::render(blocks::kAgenttyIdentity, c.reach) << '\n'; break;
         case pf::Identity::Compact:
-            oss << mentions::render(blocks::kCompactIdentity, c.tools) << '\n'; break;
+            oss << mentions::render(blocks::kCompactIdentity, c.reach) << '\n'; break;
         case pf::Identity::None:    break;
         case pf::Identity::Custom:  oss << c.custom_identity << "\n\n"; break;
     }
@@ -309,11 +309,11 @@ std::string compose(const Composition& c, const Inputs& in) {
     // Append CLAUDE.md tiers (User + Project + Local) when present.
     // Lives at the END of the prompt so the always-on rules above
     // anchor first; user-authored memory then layers on top.
-    oss << memory_block(in, on(S::ClaudeMd), on(S::LearnedMemory), c.tools);
+    oss << memory_block(in, on(S::ClaudeMd), on(S::LearnedMemory), c.reach);
     // On-demand skills catalog (names + descriptions only). The full
     // bodies load lazily via the `skill` tool — progressive disclosure
     // keeps the per-request cost to one cheap line per skill.
-    if (on(S::Skills) && pf::sends_dynamic(S::Skills, c.tools)) oss << in.skills;
+    if (on(S::Skills) && pf::sends_dynamic(S::Skills, c.reach)) oss << in.skills;
     return oss.str();
 }
 

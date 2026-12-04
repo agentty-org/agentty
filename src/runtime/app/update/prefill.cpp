@@ -281,7 +281,7 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
             help += section_blurb(s);
             // Off tools shorten a block or keep it from being sent (tool_mentions.hpp).
             if (cfg.sections.has(s))
-                if (const auto note = pf::section_note(s, cfg.tools); !note.empty())
+                if (const auto note = pf::section_note(s, pf::Reach{cfg.tools, true}); !note.empty())
                     help += " \xc2\xb7 " + note;
             f.toggle(section_id(s), std::string{section_label(s)}, cfg.sections.has(s), std::move(help));
             locked();

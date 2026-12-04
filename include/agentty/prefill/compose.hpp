@@ -21,8 +21,8 @@ namespace agentty::prefill {
 
 // The text parts of a prefill: who the model is and which blocks are emitted.
 // Tools are not text; they are planned separately, but the text names only
-// tools in `tools` (tool_mentions.hpp), so the caller passes the same set the
-// planner gets its pool from.
+// tools in `reach` (tool_mentions.hpp), so the caller composes after planning
+// and passes what the plan was given and decided.
 struct Composition {
     prefill::Identity identity = prefill::Identity::Agentty;
     prefill::SectionSet sections;
@@ -30,9 +30,10 @@ struct Composition {
     std::string_view custom_identity;
     // No tool is advertised: the formatting text that is on tells the model so.
     bool no_tools = false;
-    // The native tools the request may send. Every tool by default, which
-    // renders every block exactly as written.
-    prefill::ToolSelection tools{prefill::detail::kAllTools};
+    // What the request lets the model reach: its pool's natives and whether
+    // its plan sends tool_search. Everything by default, which renders every
+    // block exactly as written; a request builder passes its plan's reach.
+    prefill::Reach reach{prefill::ToolSelection{prefill::detail::kAllTools}, true};
 };
 
 // The sections a subagent gets: the parent's operational discipline without

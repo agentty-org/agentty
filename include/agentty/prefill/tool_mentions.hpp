@@ -15,8 +15,11 @@
 // named where it is not covered is one the block needs, and the block is not
 // sent while a need is off. A fallback never names a tool its own guard tests.
 //
-// The text depends on which tools are enabled, never on which are loaded or
-// on demand this turn, so it stays byte-stable across a thread.
+// The text depends on what the request can reach (prefill::Reach): the
+// natives in its pool, loaded or on demand, and whether its plan sends
+// tool_search. It never depends on which tools are loaded this turn, and it
+// changes only when the tool list itself changes, which both providers'
+// caches put before the system prompt: a reach change costs no extra miss.
 //
 // fault() is the build-time check (blocks.cpp): an unknown name, a broken
 // guard, or a tool named without its mark is a compile error. Pure; parsing
@@ -46,23 +49,18 @@
 
 namespace agentty::prefill::mentions {
 
-// Tools the request planner adds itself, so no selection turns them off. Prose
-// may name them anywhere; the wire test checks they ride when named.
-inline constexpr std::string_view kPlannerTools[] = {"tool_search"};
-
-[[nodiscard]] constexpr bool is_planner_tool(std::string_view name) noexcept {
-    for (auto p : kPlannerTools) if (p == name) return true;
-    return false;
-}
-
+// A tool prose may name: a native in kToolTable, or tool_search.
 [[nodiscard]] constexpr bool known(std::string_view name) noexcept {
-    return tool_index(name) < kToolTable.size() || is_planner_tool(name);
+    return tool_index(name) < kToolTable.size() || name == kSearchTool;
 }
 
-// Whether prose may name `name` when the tools in `on` are enabled.
-[[nodiscard]] constexpr bool sent(const ToolSelection& on, std::string_view name) noexcept {
-    return is_planner_tool(name) || on.enabled(name);
+// Whether prose may name `name` in a request that reaches `on`.
+[[nodiscard]] constexpr bool sent(const Reach& on, std::string_view name) noexcept {
+    return on.has(name);
 }
+
+// Every tool on, and tool_search on the wire: renders each block as written.
+inline constexpr Reach kEverything{ToolSelection{detail::kAllTools}, true};
 
 struct Guard {
     std::vector<std::string_view> tools;
@@ -117,13 +115,13 @@ namespace detail {
     return m.guards[static_cast<std::size_t>(g)];
 }
 
-[[nodiscard]] constexpr bool held(const Guard& g, const ToolSelection& on) noexcept {
+[[nodiscard]] constexpr bool held(const Guard& g, const Reach& on) noexcept {
     for (auto n : g.tools) if (!sent(on, n)) return false;
     return true;
 }
 
 [[nodiscard]] constexpr bool emitted(const Marked& m, int g, bool fallback,
-                                     const ToolSelection& on) noexcept {
+                                     const Reach& on) noexcept {
     for (; g >= 0; fallback = at(m, g).parent_fallback, g = at(m, g).parent)
         if (held(at(m, g), on) == fallback) return false;
     return true;
@@ -167,9 +165,8 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
             while (true) {
                 const auto comma = cond.find(',');
                 const auto name = cond.substr(0, comma);
-                if (!known(name) || is_planner_tool(name))
-                    return fail("guard on `" + std::string{name}
-                                + "`, which is not a tool a selection turns on or off", i);
+                if (!known(name))
+                    return fail("guard on `" + std::string{name} + "`, which is not a tool", i);
                 guard.tools.push_back(name);
                 if (comma == std::string_view::npos) break;
                 cond.remove_prefix(comma + 1);
@@ -233,7 +230,7 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
 [[nodiscard]] constexpr std::string fault(std::string_view text) { return parse(text).fault; }
 
 // The marked text as sent with the tools in `on`.
-[[nodiscard]] constexpr std::string render(const Marked& m, const ToolSelection& on) {
+[[nodiscard]] constexpr std::string render(const Marked& m, const Reach& on) {
     std::string out;
     for (const auto& p : m.parts)
         if (detail::emitted(m, p.guard, p.fallback, on)) out += p.text;
@@ -251,13 +248,13 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
 [[nodiscard]] constexpr std::vector<std::string_view> needs(const Marked& m) {
     std::vector<std::string_view> out;
     for (const auto& p : m.parts)
-        if (p.ref && !is_planner_tool(p.text) && !detail::covered(m, p.guard, p.fallback, p.text))
+        if (p.ref && !detail::covered(m, p.guard, p.fallback, p.text))
             detail::add_once(out, p.text);
     return out;
 }
 
 // True when every tool the text needs is sent.
-[[nodiscard]] constexpr bool sendable(const Marked& m, const ToolSelection& on) {
+[[nodiscard]] constexpr bool sendable(const Marked& m, const Reach& on) {
     for (auto n : needs(m)) if (!sent(on, n)) return false;
     return true;
 }
@@ -265,7 +262,7 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
 // The off tools that made a reached guard fall back, once each: what the pane
 // shows next to a section.
 [[nodiscard]] constexpr std::vector<std::string_view> fell_back(const Marked& m,
-                                                                const ToolSelection& on) {
+                                                                const Reach& on) {
     std::vector<std::string_view> out;
     for (const auto& g : m.guards) {
         if (!detail::emitted(m, g.parent, g.parent_fallback, on) || detail::held(g, on)) continue;
@@ -282,7 +279,7 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
     return m;
 }
 
-[[nodiscard]] constexpr std::string render(std::string_view text, const ToolSelection& on) {
+[[nodiscard]] constexpr std::string render(std::string_view text, const Reach& on) {
     return render(parse_checked(text), on);
 }
 
@@ -321,7 +318,7 @@ namespace agentty::prefill {
 
 // A fixed section's text for the tools in `on`, or nothing when it is not
 // sent: the section is not fixed, or it needs a tool that is off.
-[[nodiscard]] constexpr std::optional<std::string> fixed_text(Section s, const ToolSelection& on) {
+[[nodiscard]] constexpr std::optional<std::string> fixed_text(Section s, const Reach& on) {
     const auto marked = marked_block(s);
     if (!marked) return std::nullopt;
     const auto m = mentions::parse_checked(*marked);
@@ -331,13 +328,13 @@ namespace agentty::prefill {
 
 // Whether a section built per turn is sent with the tools in `on`. The skills
 // catalog tells the model to load a skill with `skill` and `read` its files.
-[[nodiscard]] constexpr bool sends_dynamic(Section s, const ToolSelection& on) noexcept {
-    return s != Section::Skills || (on.enabled("skill") && on.enabled("read"));
+[[nodiscard]] constexpr bool sends_dynamic(Section s, const Reach& on) noexcept {
+    return s != Section::Skills || (on.has("skill") && on.has("read"));
 }
 
 // What the pane says about a section under the tools in `on`: "" when it is
 // sent as written, else why it is shorter or not sent ("`task` off: shorter").
-[[nodiscard]] constexpr std::string section_note(Section s, const ToolSelection& on) {
+[[nodiscard]] constexpr std::string section_note(Section s, const Reach& on) {
     const auto join = [](const std::vector<std::string_view>& names) {
         std::string out;
         for (auto n : names) out += (out.empty() ? "`" : ", `") + std::string{n} + "`";

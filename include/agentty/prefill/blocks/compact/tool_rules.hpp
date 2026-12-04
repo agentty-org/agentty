@@ -19,7 +19,7 @@ inline constexpr std::string_view kToolRules = R"md(<tool-rules>
 - Emit tool calls through the tool-call channel, NOT as JSON or a ```code block``` in your reply.
 - Make ONE tool call at a time and wait for its result before the next. Never invent a tool result.
 {?remember,forget,wipe_memory}- Never call @remember/@forget/@wipe_memory unless the user asks you to remember or forget something.
-{/}{?search_docs}- For questions about the user's OWN docs, manuals, specs, or notes (anything you can't reliably answer from general knowledge), call `@search_docs` FIRST to retrieve the relevant passages, then answer from what it returns. If `@search_docs` is not in your tool list, load it first with `@tool_search` and the query `select:@search_docs`. Do NOT guess from memory when the answer should come from their documents.
+{/}{?search_docs}- For questions about the user's OWN docs, manuals, specs, or notes (anything you can't reliably answer from general knowledge), call `@search_docs` FIRST to retrieve the relevant passages, then answer from what it returns.{?tool_search} If `@search_docs` is not in your tool list, load it first with `@tool_search` and the query `select:@search_docs`.{/} Do NOT guess from memory when the answer should come from their documents.
 {/}</tool-rules>
 )md";
 
