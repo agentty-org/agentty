@@ -210,6 +210,82 @@ TEST_CASE("smart-mode block and when it is sent") {
           "the last sentence follows complexity");
 }
 
+// The composed prompt names a tool only when it is in Composition::tools
+// (tool_mentions.hpp): a whole-prompt scan, so text compose() adds at run time
+// (the learned-memory intro) is covered too, not only the fixed blocks.
+TEST_CASE("compose names no tool outside Composition::tools") {
+    const auto in = world();
+    auto all = of(pf::Profile::Agentty);
+    all.sections = all.sections | of(pf::Profile::Local).sections;
+    for (const auto& e : pf::kToolTable) {
+        auto c = all;
+        c.tools.set_tool(e.name, false);
+        const auto text = pf::compose(c, in);
+        // The one form every mark renders as; user-authored blocks are theirs.
+        const std::string named = "`" + std::string{e.name};
+        std::size_t at = 0;
+        bool stray = false;
+        const auto yours = text.find("<agents-md");
+        while ((at = text.find(named, at)) != std::string::npos) {
+            const char next = at + named.size() < text.size() ? text[at + named.size()] : ' ';
+            const bool whole = next == '`' || next == '.' || next == '(';
+            if (whole && (yours == std::string::npos || at < yours)) stray = true;
+            at += named.size();
+        }
+        check(!stray, std::string{e.name} + " off: the prompt does not name it");
+    }
+}
+
+TEST_CASE("compose: a fallback replaces a clause, a missing need drops the block") {
+    const auto in = world();
+    auto c = of(pf::Profile::Agentty);
+    const auto full = pf::compose(c, in);
+    check(has(full, "fan out parallel `task` explorers"), "task on: the explorer clause");
+
+    c.tools.set_tool("task", false);
+    const auto no_task = pf::compose(c, in);
+    check(has(no_task, "<big-codebases>") && !has(no_task, "`task`"), "task off: block kept, clause gone");
+
+    c.tools.set_tool("repo_map", false);
+    check(has(pf::compose(c, in), "map the layout first"), "repo_map off: its fallback reads instead");
+
+    c.tools.set_tool("edit", false);
+    check(!has(pf::compose(c, in), "`edit`"), "edit off: no block names it");
+
+    auto bare = of(pf::Profile::Agentty);
+    bare.tools.set_tool("grep", false);
+    check(!has(pf::compose(bare, in), "<search-strategy>"),
+          "a block that needs a core tool is not sent without it");
+}
+
+TEST_CASE("every preset composes exactly what the token gauge and the turn agree on") {
+    // The turn passes its plan pool; with the preset's own tools that is
+    // config.tools, so system_prompt_for and compose agree.
+    const auto in = world();
+    for (pf::Profile p : pf::kProfiles) {
+        if (p == pf::Profile::Custom) continue;
+        const auto cfg = pf::apply_profile({}, p);
+        const pf::Composition c{cfg.identity, cfg.sections, {}, false, cfg.tools};
+        const auto text = pf::compose(c, in);
+        for (const auto& e : pf::kToolTable)
+            if (!cfg.tools.enabled(e.name))
+                check(!has(text, "`" + std::string{e.name} + "`"),
+                      std::string{pf::to_string(p)} + " never names off tool " + std::string{e.name});
+    }
+}
+
+TEST_CASE("the subagent prompt follows its tools") {
+    pf::ToolSelection read_only{pf::detail::kAllTools};
+    for (auto n : {"edit", "write", "apply_patch", "shell", "task", "move", "remove"})
+        read_only.set_tool(n, false);
+    const auto text = pf::default_system_prompt(io(), true, read_only);
+    check(!has(text, "`task`"), "a subagent is never told to fan out `task`");
+    check(!has(text, "`edit`") && !has(text, "`write`"), "read-only: no edit/write advice");
+    check(!has(text, "<file-editing>") && !has(text, "<shell>"),
+          "read-only: the blocks that need edit or shell are not sent");
+    check(has(text, "<search-strategy>"), "read-only keeps search advice");
+}
+
 TEST_CASE("AGENTTY_PREFILL_PROFILE parsing") {
     check(!pf::parse_prefill_pin(nullptr).pinned && pf::parse_prefill_pin(nullptr).invalid.empty(),
           "unset pins nothing");

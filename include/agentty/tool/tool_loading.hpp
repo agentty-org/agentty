@@ -6,6 +6,7 @@
 // settings.json and edited in the TUI, but read on turn workers (TUI, `agentty
 // run`, subagents, ACP), so it lives in one process-wide slot.
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -13,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "agentty/domain/prefill_config.hpp"
 #include "agentty/domain/search_scope.hpp"
 #include "agentty/mcp/plugin_model.hpp"
 #include "agentty/provider/provider.hpp"
@@ -73,6 +75,18 @@ struct Request {
     std::vector<std::pair<std::string, std::string>> server_instructions;
 };
 plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out);
+
+// The native tools in `pool`, as the prefill text sees them: the one set both
+// the prompt (prefill::Composition::tools) and the plan are built from, so the
+// text never names a tool the request cannot carry. A tool is in the set even
+// when the plan leaves it on demand: tool_search reaches it. Natives the table
+// does not list share its `other` switch.
+[[nodiscard]] prefill::ToolSelection sendable(const std::vector<const ToolDef*>& pool);
+
+// The pool a caller would hand plan_into: every tool in `catalog` that the
+// settings do not withhold and `keep` accepts. Prompt and plan both use it.
+[[nodiscard]] std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog,
+                                                  std::function_ref<bool(const ToolDef&)> keep);
 
 // Fill the Plugins pane's view of loading (#98): counts, cost, and which
 // tools are on demand, as a fresh thread on the ACTIVE provider would see

@@ -521,4 +521,19 @@ void annotate(mcp::PluginModel& m) {
     m.cap.max_tools = r.limits.max_tools;
 }
 
+prefill::ToolSelection sendable(const std::vector<const ToolDef*>& pool) {
+    prefill::ToolSelection on;
+    for (const ToolDef* t : pool)
+        if (t->origin == ToolOrigin::Native) on.set_tool(t->name.value, true);
+    return on;
+}
+
+std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog,
+                                    std::function_ref<bool(const ToolDef&)> keep) {
+    std::vector<const ToolDef*> pool;
+    for (const auto& t : catalog)
+        if (!withheld_by_policy(t) && keep(t)) pool.push_back(&t);
+    return pool;
+}
+
 } // namespace agentty::tools::tool_loading

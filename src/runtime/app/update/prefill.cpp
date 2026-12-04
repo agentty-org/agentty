@@ -30,6 +30,7 @@
 #include "agentty/prefill/budget.hpp"
 #include "agentty/prefill/gather.hpp"
 #include "agentty/prefill/policy.hpp"
+#include "agentty/prefill/tool_mentions.hpp"   // section_note
 #include "agentty/runtime/view/helpers.hpp"   // context_window_label
 #include "agentty/util/capped_read.hpp"
 #include "agentty/scope/scope.hpp"         // content_hash
@@ -278,6 +279,10 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
             }
             if (!help.empty()) help += " \xc2\xb7 ";
             help += section_blurb(s);
+            // Off tools shorten a block or keep it from being sent (tool_mentions.hpp).
+            if (cfg.sections.has(s))
+                if (const auto note = pf::section_note(s, cfg.tools); !note.empty())
+                    help += " \xc2\xb7 " + note;
             f.toggle(section_id(s), std::string{section_label(s)}, cfg.sections.has(s), std::move(help));
             locked();
             // The block needs orchestration and `task`; without them the row changes nothing.

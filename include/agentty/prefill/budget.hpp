@@ -33,13 +33,19 @@ struct PricedTool {
 [[nodiscard]] std::vector<PricedTool> priced_catalog();
 
 struct PrefillBudget {
-    // Bytes each block adds when on. SandboxStanza is measured inside
-    // <environment>; it adds nothing without it.
+    // Bytes each block adds when on, with every tool on. SandboxStanza is
+    // measured inside <environment>; it adds nothing without it. A fixed
+    // section's text depends on the tools (tool_mentions.hpp), so tally()
+    // renders those against the config instead of reading them here.
     std::array<std::size_t, prefill::kSections.size()> section_bytes{};
     std::array<std::size_t, prefill::kIdentities.size()> identity_bytes{};
     // The <memory> wrapper counted in both ClaudeMd and LearnedMemory; taken
     // off once when both are on.
     std::size_t memory_overlap_bytes = 0;
+    // What the learned-memory intros lose when `remember` / `forget` is off
+    // (the clauses naming them fall back); 0 when no learned memory is shown.
+    std::size_t learned_remember_bytes = 0;
+    std::size_t learned_forget_bytes = 0;
     // The no-tools line inside <output-formatting> and <output-rules>, sent
     // when no tool is.
     std::size_t no_tools_bytes = 0;

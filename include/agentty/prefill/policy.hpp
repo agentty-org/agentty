@@ -18,15 +18,22 @@ namespace agentty::prefill {
 
 // The system prompt for every entry point except the TUI turn (ACP, run,
 // subagents): hosted models get the full prompt, self-hosted endpoints the
-// `local` profile. External ACP agents own their own prompt.
-[[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection);
+// `local` profile. External ACP agents own their own prompt. `sendable` is the
+// native tools the request's plan was given; nullopt renders every block as
+// written.
+[[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
+                                            std::optional<prefill::ToolSelection> sendable = {});
 
 // The interactive TUI turn: the user's prefill config decides the text on
 // every model. ACP still gets "" and the ChatGPT overlay still applies.
 // `custom_identity` is the verified IDENTITY.md body (empty when unused).
+// `sendable` is the set of native tools the turn's tool plan was given (its
+// pool), so the text names only tools the request can carry; nullopt uses
+// config.tools.
 [[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
                                             const prefill::Config& config,
-                                            std::string_view custom_identity = {});
+                                            std::string_view custom_identity = {},
+                                            std::optional<prefill::ToolSelection> sendable = {});
 
 // AGENTTY_PREFILL_PROFILE, read once per process. `pinned` is the profile it
 // names; `invalid` holds the raw value when it names none (so the caller can
@@ -60,7 +67,8 @@ struct PrefillPin {
                                                bool pinned);
 
 // The compact prompt for a selection uses_local_prompt() accepts: the `local`
-// prefill profile, the same text on every endpoint.
-[[nodiscard]] std::string local_system_prompt(Io);
+// prefill profile, the same text on every endpoint. `sendable` as above.
+[[nodiscard]] std::string local_system_prompt(Io,
+                                              std::optional<prefill::ToolSelection> sendable = {});
 
 } // namespace agentty::prefill

@@ -2900,10 +2900,21 @@ StopReason AgentServer::stream_completion(Io io, const Cap& cap, const std::stri
         req.max_tokens = std::min(req.max_tokens, std::max(256, win / 4));
     // Product-level prompt policy is shared with the TUI request builder:
     // hosted models get the complete agent/tool/RAG contract, while constrained
-    // local endpoints get the compact profile.
+    // local endpoints get the compact profile. One pool feeds the prompt and
+    // the plan below, so the text names only tools the request can carry.
+    // Weak local models hallucinate `skill` and the memory tools on
+    // greetings/small talk — don't advertise them (mirrors cmd_factory).
+    const bool weak = is_weak_model(req.model);
+    const tools::Catalog cat = tools::wire_tools();
+    std::vector<const tools::ToolDef*> pool = tools::tool_loading::pool_of(
+        *cat, [&](const tools::ToolDef& t) {
+            const auto& n = t.name.value;
+            return !suppress_tools && !(weak && (n == "skill" || n == "remember"
+                                                 || n == "forget" || n == "wipe_memory"));
+        });
     {
         const auto sel = provider::active();
-        req.system_prompt = prefill::system_prompt_for(io, sel);
+        req.system_prompt = prefill::system_prompt_for(io, sel, tools::tool_loading::sendable(pool));
         // First-class weak-model support (agent-zero style): weak models on
         // the Ollama native endpoint use the JSON-protocol path (inline tool
         // catalog, single {tool_name,tool_args} object) instead of the native
@@ -2921,22 +2932,10 @@ StopReason AgentServer::stream_completion(Io io, const Cap& cap, const std::stri
     // cleanly only when no tools are on the wire).
     SearchScope scope;   // empty unless tools are planned below
     if (!suppress_tools) {
-        // Weak local models hallucinate `skill` and the memory tools on
-        // greetings/small talk — don't advertise them (mirrors cmd_factory).
-        const bool weak = is_weak_model(req.model);
-        auto weak_hidden = [](std::string_view n) {
-            return n == "skill" || n == "remember"
-                || n == "forget" || n == "wipe_memory";
-        };
         // Same plan as the TUI (#98): every enabled tool callable, the plan
         // decides what rides the wire, tool_search finds the rest.
-        const tools::Catalog cat = tools::wire_tools();
         tools::tool_loading::Request tr;
-        for (const auto& t : *cat) {
-            if (tools::withheld_by_policy(t)) continue;
-            if (weak && weak_hidden(t.name.value)) continue;
-            tr.pool.push_back(&t);
-        }
+        tr.pool = std::move(pool);
         tr.loaded = tools::plan::loaded_in(req.messages);
         tr.limits = tools::tool_loading::limits_for(
             provider::active(),

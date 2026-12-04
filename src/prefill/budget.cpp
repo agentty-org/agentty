@@ -3,6 +3,8 @@
 #include "agentty/prefill/budget.hpp"
 
 #include "agentty/prefill/compose.hpp"
+#include "agentty/prefill/blocks/identity.hpp"
+#include "agentty/prefill/tool_mentions.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
 
@@ -24,6 +26,13 @@ namespace {
 [[nodiscard]] std::size_t bytes_of(const Inputs& in, pf::Identity id, pf::SectionSet s,
                                    std::string_view custom = {}, bool no_tools = false) {
     return compose({id, s, custom, no_tools}, in).size();
+}
+
+// The learned-memory bytes with `tool` off: what its clauses cost when on.
+[[nodiscard]] std::size_t learned_without(const Inputs& in, std::string_view tool) {
+    Composition c{pf::Identity::None, {S::LearnedMemory}};
+    c.tools.set_tool(tool, false);
+    return compose(c, in).size();
 }
 
 } // namespace
@@ -72,6 +81,9 @@ PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
     const auto both = bytes_of(in, pf::Identity::None, {S::ClaudeMd, S::LearnedMemory});
     b.memory_overlap_bytes = b.section_bytes[std::to_underlying(S::ClaudeMd)]
                            + b.section_bytes[std::to_underlying(S::LearnedMemory)] - both;
+    const auto learned = b.section_bytes[std::to_underlying(S::LearnedMemory)];
+    b.learned_remember_bytes = learned - learned_without(in, "remember");
+    b.learned_forget_bytes = learned - learned_without(in, "forget");
 
     const pf::SectionSet fmt{S::OutputFormatting};
     b.no_tools_bytes = bytes_of(in, pf::Identity::None, fmt, {}, true)
@@ -91,16 +103,33 @@ PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
 
 PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
     PrefillTally t;
-    const auto id = b.identity_bytes[std::to_underlying(c.identity)];
+    // Agentty's own text names tools, so it is rendered against c.tools (a
+    // few KB of constexpr text: cheap enough for every toggle).
+    const auto id = c.identity == pf::Identity::Agentty
+        ? mentions::render(blocks::kAgenttyIdentity, c.tools).size() + 1
+        : c.identity == pf::Identity::Compact
+        ? mentions::render(blocks::kCompactIdentity, c.tools).size() + 1
+        : b.identity_bytes[std::to_underlying(c.identity)];
     (c.identity == pf::Identity::Custom ? t.yours_bytes : t.text_bytes) += id;
 
     for (S s : pf::kSections) {
         if (!c.sections.has(s)) continue;
         if (s == S::SandboxStanza && !c.sections.has(S::Environment)) continue;
+        if (s == S::Skills && !pf::sends_dynamic(s, c.tools)) continue;
+        if (pf::marked_block(s)) {
+            // compose() adds a newline after each fixed block except memory-tools.
+            if (const auto text = pf::fixed_text(s, c.tools))
+                t.text_bytes += text->size() + (s == S::MemoryTools ? 0 : 1);
+            continue;
+        }
         (is_yours(s) ? t.yours_bytes : t.text_bytes) += b.section_bytes[std::to_underlying(s)];
     }
     if (c.sections.has(S::ClaudeMd) && c.sections.has(S::LearnedMemory))
         t.yours_bytes -= b.memory_overlap_bytes;
+    if (c.sections.has(S::LearnedMemory)) {
+        if (!c.tools.enabled("remember")) t.yours_bytes -= b.learned_remember_bytes;
+        if (!c.tools.enabled("forget")) t.yours_bytes -= b.learned_forget_bytes;
+    }
     if (!pf::advertises_tools(c)) {
         if (c.sections.has(S::OutputFormatting)) t.text_bytes += b.no_tools_bytes;
         if (c.sections.has(S::OutputRules)) t.text_bytes += b.no_tools_compact_bytes;

@@ -148,14 +148,16 @@ std::vector<std::string> learned_ids_in_prompt(SectionSet shown) {
     return ids;
 }
 
-std::string default_system_prompt(Io io, bool lean) {
-    const Composition c = lean ? Composition{Identity::Agentty, kLeanSections, {}}
-                               : Composition{default_config().identity, default_config().sections, {}};
+std::string default_system_prompt(Io io, bool lean, std::optional<ToolSelection> sendable) {
+    Composition c = lean ? Composition{Identity::Agentty, kLeanSections, {}}
+                         : Composition{default_config().identity, default_config().sections, {}};
+    if (sendable) c.tools = *sendable;
     return compose(c, gather(io, c.sections));
 }
 
-std::string system_prompt_with_overlay(Io io, std::string_view provider_id, bool lean) {
-    return with_overlay(default_system_prompt(io, lean), provider_id);
+std::string system_prompt_with_overlay(Io io, std::string_view provider_id, bool lean,
+                                       std::optional<ToolSelection> sendable) {
+    return with_overlay(default_system_prompt(io, lean, sendable), provider_id);
 }
 
 } // namespace agentty::prefill
