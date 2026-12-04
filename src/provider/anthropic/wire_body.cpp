@@ -20,8 +20,10 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -245,9 +247,25 @@ void write_tool_use_block(std::string& out, const ToolUse& tc, CachePin pin) {
 // result in the thread and grows toward the oldest.
 enum class ReadFate { Live, Collapsed, Stale };
 
+// The names in this request's `tools`, or nullopt to skip the check.
+using WireTools = std::optional<std::unordered_set<std::string_view>>;
+
+// A tool_search result's references, if every one names a tool this request
+// defines (deferred or loaded); empty otherwise, so the result goes as text.
+// A reference to an undefined tool fails the whole request, and the result
+// stays in history, so every later request would fail too.
+std::vector<std::string> references_on_wire(const ToolUse& tc, const WireTools& wire) {
+    auto refs = wire::tool_search_references(tc);
+    if (!wire) return refs;
+    for (const auto& r : refs)
+        if (!wire->contains(r)) return {};
+    return refs;
+}
+
 void write_tool_result_block(std::string& out, const ToolUse& tc,
                              CachePin pin, int recency_rank,
-                             ReadFate superseded, unsigned max_side) {
+                             ReadFate superseded, unsigned max_side,
+                             const WireTools& wire_tools) {
     out.push_back('{');
     bool first = true;
     json_write_field(out, "type", "tool_result", first);
@@ -285,7 +303,7 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
         std::string body{wire::kStaleReadBanner};
         body += wire::cap_tool_result_aged(raw_output, recency_rank, false);
         json_write_field(out, "content", wire::scrub_utf8(body), first);
-    } else if (const auto refs = wire::tool_search_references(tc); !refs.empty()) {
+    } else if (const auto refs = references_on_wire(tc, wire_tools); !refs.empty()) {
         // tool_search on the Anthropic wire: answer with tool_reference
         // blocks, which the API expands into the deferred tools' schemas
         // itself. ONLY references: the API 400s a tool_result that mixes
@@ -352,13 +370,18 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
 
 } // namespace
 
-[[nodiscard]] std::string messages_json_string(const Thread& t,
-                                               bool include_thinking) {
+[[nodiscard]] std::string messages_json_string(
+    const Thread& t, bool include_thinking,
+    const std::optional<std::vector<std::string>>& wire_tools) {
     // Read-collapse analysis (see wire::supersede_reads): earlier reads that a
     // later read fully covers collapse to a pointer; reads a later edit made
     // stale keep their body behind a banner. Deterministic, so it never
     // churns the prompt cache.
     const auto superseded = wire::supersede_reads(t);
+
+    // Views into `wire_tools`, which outlives this call.
+    WireTools defined;
+    if (wire_tools) defined.emplace(wire_tools->begin(), wire_tools->end());
 
     // The many-image ceiling is a property of the REQUEST, not of any single
     // picture, so it is computed once here over the whole thread and passed
@@ -646,7 +669,7 @@ void write_tool_result_block(std::string& out, const ToolUse& tc,
                     : superseded.is_stale(tc.id.value) ? ReadFate::Stale
                                                        : ReadFate::Live;
                 write_tool_result_block(out, tc, pin_if_last(do_pin, last_block),
-                                        recency_rank, fate, max_side);
+                                        recency_rank, fate, max_side, defined);
             }
             out.append("]}");
         }

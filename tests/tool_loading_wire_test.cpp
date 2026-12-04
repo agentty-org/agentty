@@ -9,6 +9,7 @@
 
 #include "agtest.hpp"
 
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <vector>
@@ -61,6 +62,43 @@ std::vector<provider::ToolSpec> plan_for(const std::vector<ToolDef>& cat, provid
     std::vector<provider::ToolSpec> out;
     (void)tl::plan_into(r, out);
     return out;
+}
+
+// A thread whose one tool_search call loaded `names`.
+Thread searched(std::initializer_list<const char*> names) {
+    Thread t;
+    Message u;
+    u.role = Role::User;
+    u.text = "find tools";
+    t.messages.push_back(u);
+    Message a;
+    a.role = Role::Assistant;
+    ToolUse call;
+    call.id.value = "toolu_1";
+    call.name.value = "tool_search";
+    call.args = {{"query", "x"}};
+    std::string out = "loaded for this conversation.\n";
+    for (const char* n : names)
+        out += std::string{tp::kLoadedMarker} + n + " - d\n  schema: {\"type\":\"object\"}\n";
+    call.status = ToolUse::Done{{}, {}, out};
+    a.tool_calls.push_back(call);
+    t.messages.push_back(a);
+    return t;
+}
+
+// The `content` of that call's tool_result on the Anthropic wire.
+nlohmann::json search_result_content(const Thread& t,
+                                     const std::optional<std::vector<std::string>>& wire_tools) {
+    const auto body = nlohmann::json::parse(
+        provider::anthropic::messages_json_string(t, false, wire_tools));
+    return body.at(2).at("content").at(0).at("content");
+}
+
+bool all_references(const nlohmann::json& content) {
+    if (!content.is_array() || content.empty()) return false;
+    for (const auto& b : content)
+        if (b.at("type") != "tool_reference") return false;
+    return true;
 }
 
 std::string search(const std::vector<ToolDef>& cat, const std::optional<SearchScope>& scope,
@@ -215,6 +253,37 @@ TEST_CASE("tool loading wire: a loaded tool stays on the OpenAI wire next turn")
     for (const auto& s : after) found |= s.name == "mcp__srv__tool_150";
     CHECK(found);
     CHECK(after.size() == before.size() + 1);
+}
+
+// ── tool_reference only for tools the request defines ────────────────────
+// The API fails a request that references a tool missing from `tools`, and
+// the result stays in history, so every later request in the thread would
+// fail too. Such a result goes as text instead.
+
+TEST_CASE("tool loading wire: references go out when every name is defined, deferred or loaded") {
+    const auto t = searched({"mcp__a__one", "mcp__a__two"});
+    // A tool loaded since the search is no longer deferred; the old result
+    // keeps its references so its bytes (and the prompt cache) don't change.
+    const auto c = search_result_content(t, std::vector<std::string>{"read", "mcp__a__one", "mcp__a__two"});
+    CHECK(all_references(c));
+    CHECK(c.size() == 2);
+}
+
+TEST_CASE("tool loading wire: a name the request doesn't define sends the result as text") {
+    const auto t = searched({"mcp__a__one", "mcp__gone__tool"});
+    const auto c = search_result_content(t, std::vector<std::string>{"read", "mcp__a__one"});
+    REQUIRE(c.is_string());
+    CHECK(c.get<std::string>().find("mcp__gone__tool") != std::string::npos);
+}
+
+TEST_CASE("tool loading wire: a request with no tools sends the result as text") {
+    // Compaction, a forced final report, tools off: history, no `tools`.
+    const auto c = search_result_content(searched({"mcp__a__one"}), std::vector<std::string>{});
+    CHECK(c.is_string());
+}
+
+TEST_CASE("tool loading wire: no tool list given skips the check") {
+    CHECK(all_references(search_result_content(searched({"mcp__a__one"}), std::nullopt)));
 }
 
 // ── run_search within the request's scope ────────────────────────────────

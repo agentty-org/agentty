@@ -14,6 +14,12 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   a subagent's type had left out. It now searches what the request left on
   demand, and `select:` of a tool that is already loaded says so instead of
   reporting no match.
+- **A stale tool reference no longer breaks an Anthropic thread.** A
+  `tool_search` result is sent as `tool_reference` blocks only when the
+  request defines every tool it names; otherwise it goes as text. This covers
+  requests with no tools (compaction, a subagent's final report) and tools
+  that left the catalog, each of which failed every later request with
+  "Tool reference ... not found in available tools".
 
 ## [0.9.72] - 2026-12-03
 

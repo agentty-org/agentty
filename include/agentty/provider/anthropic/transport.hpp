@@ -4,6 +4,7 @@
 // see memory/project_claude_code_wire.md for the full header/body contract.
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -89,8 +90,14 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink,
 // Same as build_messages but emits the raw JSON string directly (hot
 // path; avoids the json tree round-trip). Applies the per-result wire
 // byte-budget cap on tool outputs. Exposed for tests.
-[[nodiscard]] std::string messages_json_string(const Thread& t,
-                                               bool include_thinking = false);
+//
+// `wire_tools`: the names in this request's `tools` (empty: it sends none).
+// A tool_search result becomes tool_reference blocks only when every name it
+// loaded is among them; otherwise it goes as text, since a reference to an
+// undefined tool fails the request. nullopt skips the check (tests, shim).
+[[nodiscard]] std::string messages_json_string(
+    const Thread& t, bool include_thinking = false,
+    const std::optional<std::vector<std::string>>& wire_tools = std::nullopt);
 
 // Fetch available models from Anthropic API. Takes the typed AuthHeader
 // so the model-list endpoint shares the same header-vs-token discipline

@@ -387,9 +387,12 @@ provider::StreamResult run_stream_sync(Request req, EventSink sink, http::Cancel
     // Replay stored thinking blocks only when this request itself enables
     // thinking (effort on). With thinking off, omit them — they're only
     // required by, and valid for, thinking-enabled requests.
+    std::vector<std::string> wire_tool_names;
+    wire_tool_names.reserve(req.tools.size());
+    for (const auto& t : req.tools) wire_tool_names.push_back(t.name);
     std::string messages_str = messages_json_string(
         Thread{ThreadId{""}, "", req.messages, {}, {}},
-        /*include_thinking=*/!req.effort.empty());
+        /*include_thinking=*/!req.effort.empty(), wire_tool_names);
     if (!req.tools.empty()) {
         json tools_j = json::array();
         for (const auto& t : req.tools) tools_j.push_back(tool_spec_to_json(t));
