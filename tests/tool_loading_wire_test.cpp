@@ -9,6 +9,7 @@
 
 #include "agtest.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,13 @@ std::vector<provider::ToolSpec> plan_for(const std::vector<ToolDef>& cat, provid
     std::vector<provider::ToolSpec> out;
     (void)tl::plan_into(r, out);
     return out;
+}
+
+std::string search(const std::vector<ToolDef>& cat, const std::optional<SearchScope>& scope,
+                   std::string query) {
+    const auto r = tl::run_search(cat, scope, {{"query", std::move(query)}});
+    if (!r) return "error: " + r.error().detail;
+    return r->text;
 }
 
 } // namespace
@@ -207,4 +215,68 @@ TEST_CASE("tool loading wire: a loaded tool stays on the OpenAI wire next turn")
     for (const auto& s : after) found |= s.name == "mcp__srv__tool_150";
     CHECK(found);
     CHECK(after.size() == before.size() + 1);
+}
+
+// ── run_search within the request's scope ────────────────────────────────
+
+namespace {
+
+std::vector<ToolDef> scope_catalog() {
+    std::vector<ToolDef> c;
+    for (const char* n : {"read", "git_log", "web_fetch"}) {
+        ToolDef t;
+        t.name.value = n;
+        t.origin = ToolOrigin::Native;
+        t.description = std::string{n} + " tool";
+        t.input_schema = {{"type", "object"}};
+        c.push_back(t);
+    }
+    ToolDef m;
+    m.name.value = "mcp__srv__fetch_page";
+    m.description = "Fetch a page";
+    m.origin = ToolOrigin::Mcp;
+    m.origin_id = "srv";
+    m.input_schema = {{"type", "object"}};
+    c.push_back(m);
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("tool search scope: finds an on-demand native (the lean-profile miss)") {
+    const auto cat = scope_catalog();
+    const SearchScope scope{{"git_log", "web_fetch", "mcp__srv__fetch_page"}, {"read"}};
+    const auto out = search(cat, scope, "select:git_log,web_fetch");
+    CHECK(out.find(std::string{tp::kLoadedMarker} + "git_log") != std::string::npos);
+    CHECK(out.find(std::string{tp::kLoadedMarker} + "web_fetch") != std::string::npos);
+}
+
+TEST_CASE("tool search scope: never returns a tool the turn left out") {
+    // The prefill turned off MCP: the plan never saw the plugin tool.
+    const auto cat = scope_catalog();
+    const SearchScope scope{{"git_log", "web_fetch"}, {"read"}};
+    CHECK(search(cat, scope, "select:mcp__srv__fetch_page").find(tp::kLoadedMarker) == std::string::npos);
+    const auto kw = search(cat, scope, "fetch page");
+    CHECK(kw.find("mcp__srv__fetch_page") == std::string::npos);
+}
+
+TEST_CASE("tool search scope: an empty scope finds nothing") {
+    const auto out = search(scope_catalog(), SearchScope{}, "select:git_log");
+    CHECK(out.find(tp::kLoadedMarker) == std::string::npos);
+}
+
+TEST_CASE("tool search scope: select: of a loaded tool says it is already loaded") {
+    const SearchScope scope{{"web_fetch"}, {"read", "git_log"}};
+    const auto out = search(scope_catalog(), scope, "select:git_log");
+    CHECK(out.find("Already loaded") != std::string::npos);
+    CHECK(out.find("git_log") != std::string::npos);
+    // Nothing is loaded by this answer, so no marker for loaded_in to read.
+    CHECK(out.find(tp::kLoadedMarker) == std::string::npos);
+}
+
+TEST_CASE("tool search scope: no scope searches the catalog outside the lean core") {
+    const auto cat = scope_catalog();
+    CHECK(search(cat, std::nullopt, "select:git_log").find(std::string{tp::kLoadedMarker} + "git_log")
+          != std::string::npos);
+    CHECK(search(cat, std::nullopt, "select:read").find(tp::kLoadedMarker) == std::string::npos);
 }

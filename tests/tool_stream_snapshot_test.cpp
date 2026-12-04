@@ -7,6 +7,7 @@
 #include "agtest.hpp"
 
 #include "agentty/io/http.hpp"
+#include "agentty/runtime/app/cmd_factory.hpp"
 #include "agentty/runtime/app/update.hpp"
 #include "agentty/runtime/app/update/internal.hpp"
 #include "agentty/runtime/model.hpp"
@@ -24,6 +25,21 @@ static A::Model apply(A::Model m, A::msg::StreamMsg event) {
     // `next` is a structured binding: no implicit move-on-return before C++23,
     // and Model's copy ctor is deleted.
     return std::move(next);
+}
+
+TEST_CASE("tool scope: the turn keeps the request's plan, and only tool_search gets it") {
+    A::Model m;
+    m.s.phase = A::phase::Streaming{};
+    const A::SearchScope scope{{"git_log"}, {"read"}};
+    m = apply(std::move(m), A::StreamToolScope{scope});
+    const auto got = agentty::app::cmd::search_scope_for(m, A::ToolName{"tool_search"});
+    REQUIRE(got.has_value());
+    CHECK(*got == scope);
+    // Other tools don't read it, so they don't carry a copy.
+    CHECK(!agentty::app::cmd::search_scope_for(m, A::ToolName{"read"}).has_value());
+    // Idle: no plan behind a call, so tool_search falls back to the catalog.
+    m.s.phase = A::phase::Idle{};
+    CHECK(!agentty::app::cmd::search_scope_for(m, A::ToolName{"tool_search"}).has_value());
 }
 
 TEST_CASE("thinking clock: starts at the block, stops when the turn ends") {

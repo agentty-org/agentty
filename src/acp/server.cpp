@@ -2919,6 +2919,7 @@ StopReason AgentServer::stream_completion(Io io, const Cap& cap, const std::stri
     // gets a tool-free retry. With no tools advertised it cannot leak another
     // and answers the user in plain text (proven: qwen2.5-coder:7b greets
     // cleanly only when no tools are on the wire).
+    SearchScope scope;   // empty unless tools are planned below
     if (!suppress_tools) {
         // Weak local models hallucinate `skill` and the memory tools on
         // greetings/small talk — don't advertise them (mirrors cmd_factory).
@@ -2942,8 +2943,13 @@ StopReason AgentServer::stream_completion(Io io, const Cap& cap, const std::stri
             static_cast<std::size_t>(std::max(0, catalog_context_window_for(req.model))), req.model);
         tr.server_instructions = mcp::mcp_server_instructions();
         tr.mode   = tools::tool_loading::current();
-        (void)tools::tool_loading::plan_into(tr, req.tools);
+        scope = tools::tool_loading::plan_into(tr, req.tools).scope;
     }
+    // Tools run after this request ends (run_tools), from the same session.
+    (void)with_session(cap, session_id, [](Session& s, SearchScope sc) {
+        s.search_scope = std::move(sc);
+        return true;
+    }, std::move(scope));
 
     Message assistant;
     assistant.role = Role::Assistant;
@@ -3235,7 +3241,7 @@ bool AgentServer::run_tools(const Cap& cap, const std::string& session_id, bool&
         const Message& last = s.thread.messages.back();
         if (last.role != Role::Assistant || last.tool_calls.empty()) return std::nullopt;
         return Batch{TurnCtx{s.id, s.cwd, last.id.value, s.cancel, s.extra_roots,
-                             s.thread.id.value},
+                             s.thread.id.value, s.search_scope},
                      s.profile, last.tool_calls, s.grants};
     });
     if (!batch || !*batch) return false;
@@ -3348,6 +3354,7 @@ bool AgentServer::run_tools(const Cap& cap, const std::string& session_id, bool&
         tools::CallContext call_ctx;
         call_ctx.active_skills = std::move(active_skills);
         call_ctx.conversation  = ctx.thread_id;
+        if (tc.name.value == tools::plan::kSearchToolName) call_ctx.search_scope = ctx.search_scope;
         // The session's cancel reaches the running tool itself (a shell is
         // stopped), not only this wait.
         if (ctx.cancel) call_ctx.cancel.push_back(ctx.cancel->token());

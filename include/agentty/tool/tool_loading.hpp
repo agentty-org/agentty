@@ -6,10 +6,14 @@
 // settings.json and edited in the TUI, but read on turn workers (TUI, `agentty
 // run`, subagents, ACP), so it lives in one process-wide slot.
 
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
+#include "agentty/domain/search_scope.hpp"
 #include "agentty/mcp/plugin_model.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/tool/registry.hpp"
@@ -32,9 +36,16 @@ void install_profile(plan::Profile p);
 [[nodiscard]] bool auto_lean(const provider::Selection& sel, std::size_t context_window,
                              std::string_view model);
 
-// The tool_search ToolDef. Searches the live catalog when called, so it sees
-// tools from a server that connected after the request was built.
+// The tool_search ToolDef. Searches the live catalog when called, within the
+// call's CallContext::search_scope when it has one.
 [[nodiscard]] const ToolDef& search_tool();
+
+// tool_search's body. With a scope, searches only `scope->on_demand`, and a
+// select: miss names any of `scope->loaded` it matched. Without one (no plan
+// behind the call: mcp-serve), every usable tool outside the lean core.
+[[nodiscard]] ExecResult run_search(const std::vector<ToolDef>& catalog,
+                                    const std::optional<SearchScope>& scope,
+                                    const nlohmann::json& args);
 
 // What a provider + model can take. `anthropic` picks deferred references;
 // `context_window` 0 = unknown. `model` decides whether on-demand loading is

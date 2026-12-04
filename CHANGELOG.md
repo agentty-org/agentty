@@ -9,6 +9,11 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   the built-ins outside the core are on demand, but the search skipped every
   built-in, so `select:web_fetch` and every keyword search came back empty
   when no MCP server was connected.
+- **`tool_search` only returns tools this turn may use.** It searched the
+  whole catalog, so it could load a tool the prefill, the weak-model list or
+  a subagent's type had left out. It now searches what the request left on
+  demand, and `select:` of a tool that is already loaded says so instead of
+  reporting no match.
 
 ## [0.9.72] - 2026-12-03
 

@@ -1249,7 +1249,10 @@ provider::StreamResult run_one_completion(Thread& thread,
                               int max_turns = subagent::kMaxTurns,
                               std::chrono::seconds wall = std::chrono::minutes(15),
                               bool no_tools = false,
-                              std::vector<ToolUse::Child>* children = nullptr) {
+                              std::vector<ToolUse::Child>* children = nullptr,
+                              // Out: what tool_search may return for this
+                              // request's tool calls (the plan's scope).
+                              SearchScope* search_scope = nullptr) {
     // Provider-agnostic request — the generic shape every transport accepts.
     // fresh_auth_header refreshes the ANTHROPIC OAuth token from disk; on any
     // other backend it would CLOBBER the provider's key with Anthropic
@@ -1536,7 +1539,8 @@ provider::StreamResult run_one_completion(Thread& thread,
             static_cast<std::size_t>(req.context_window > 0 ? req.context_window : 0), req.model);
         tr.server_instructions = mcp::mcp_server_instructions();
         tr.mode   = tools::tool_loading::current();
-        (void)tools::tool_loading::plan_into(tr, req.tools);
+        auto plan = tools::tool_loading::plan_into(tr, req.tools);
+        if (search_scope) *search_scope = no_tools ? SearchScope{} : std::move(plan.scope);
     }
     // The forced final report: no tools on the wire, so the model can only
     // answer in prose. (A tool list it can still call is how a "write your
@@ -2007,6 +2011,8 @@ public:
         child.reader   = run_reader;
         child.deadline = run_deadline;
         child.active_skills.clear();
+        // The parent's plan is not this run's: each round sets its own.
+        child.search_scope = SearchScope{};
         child.cancel.push_back(run_reg.token());
         bool deadline_hit = false;
         // Repeat-failure breaker (same rule as the parent's doom-loop
@@ -2201,11 +2207,13 @@ public:
                 wrapup_nudged = true;
             }
 
+            SearchScope round_scope;
             provider::StreamResult stream_result =
                 run_one_completion(thread, cfg, type, log, live, &run_reg, stats, &cutoff_window_full,
                                    max_turns,
                                    std::chrono::duration_cast<std::chrono::seconds>(max_wall_clock),
-                                   /*no_tools=*/false, &children);
+                                   /*no_tools=*/false, &children, &round_scope);
+            child.search_scope = std::move(round_scope);
 
             if (!stream_result.ok()) {
                 const std::string err = stream_result.error.value_or("stream failed");

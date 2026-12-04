@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include "agentty/util/sendable.hpp"
+#include "agentty/domain/search_scope.hpp"
 #include "agentty/runtime/model.hpp"
 #include "agentty/tool/effects.hpp"
 #include "agentty/util/io.hpp"
@@ -168,6 +169,10 @@ struct CallContext {
     std::vector<std::stop_token> cancel;
     // Skills whose bodies are already in the conversation the call serves.
     std::vector<std::string> active_skills;
+    // What tool_search may return: the plan of the request that issued this
+    // call. Empty optional: no plan behind the call (mcp-serve), search the
+    // catalog. A subagent sets its own per round.
+    std::optional<SearchScope> search_scope;
     // Nesting: how many subagents enclose this call, and the earliest
     // deadline any of them set (a nested run can only shorten it).
     int depth = 0;

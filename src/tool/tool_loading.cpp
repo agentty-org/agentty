@@ -2,11 +2,14 @@
 
 #include "agentty/tool/tool_loading.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "agentty/domain/catalog.hpp"
@@ -123,7 +126,11 @@ const LeanSchema* lean_schema(std::string_view name) {
 constexpr std::size_t kDefaultHits = 5;
 constexpr std::size_t kMaxHits = 20;
 
-ExecResult run_search(const nlohmann::json& args) {
+} // namespace
+
+ExecResult run_search(const std::vector<ToolDef>& catalog,
+                      const std::optional<SearchScope>& scope,
+                      const nlohmann::json& args) {
     std::string query;
     if (args.is_object() && args.contains("query") && args["query"].is_string())
         query = args["query"].get<std::string>();
@@ -135,21 +142,45 @@ ExecResult run_search(const nlohmann::json& args) {
         k = static_cast<std::size_t>(std::clamp<long long>(args["limit"].get<long long>(),
                                                            1, static_cast<long long>(kMaxHits)));
 
-    const Catalog cat = wire_tools();
+    auto usable = [](const ToolDef& t) {
+        return t.advertise && t.skipped.empty() && !withheld_by_policy(t)
+            && t.name.value != plan::kSearchToolName;
+    };
+    auto pick = [&](const std::vector<std::string>& names) {
+        const std::unordered_set<std::string_view> want(names.begin(), names.end());
+        std::vector<ToolDef> out;
+        for (const auto& t : catalog)
+            if (want.contains(t.name.value) && usable(t)) out.push_back(t);
+        return out;
+    };
     std::vector<ToolDef> searchable;
-    searchable.reserve(cat->size());
-    // Natives outside the lean core are searchable too: under the lean
-    // profile they are on demand like any plugin tool. (Under the full
-    // profile they are already loaded, and finding one again is harmless.)
-    for (const auto& t : *cat)
-        if (t.advertise && t.skipped.empty() && !withheld_by_policy(t)
-            && t.name.value != plan::kSearchToolName
-            && !(t.origin == ToolOrigin::Native && plan::is_lean_core(t.name.value)))
-            searchable.push_back(t);
+    if (scope) {
+        // Only what this request left on demand: never a tool the turn
+        // filtered out, and never one the model can already call.
+        searchable = pick(scope->on_demand);
+    } else {
+        // No plan behind this call (mcp-serve): the whole catalog, minus the
+        // core tools every plan loads.
+        for (const auto& t : catalog)
+            if (usable(t) && !(t.origin == ToolOrigin::Native && plan::is_lean_core(t.name.value)))
+                searchable.push_back(t);
+    }
     const auto hits = plan::search(searchable, query, k);
 
     ToolOutput out;
     if (hits.empty()) {
+        // select: of a tool that is already loaded would read as "it doesn't
+        // exist". Say it's there instead. No `loaded:` marker: this result
+        // loads nothing.
+        if (scope && query.starts_with("select:")) {
+            const auto loaded = pick(scope->loaded);
+            if (const auto have = plan::search(loaded, query, k); !have.empty()) {
+                out.text = "Already loaded, call directly:";
+                for (const auto& h : have) out.text += " " + h.tool->name.value;
+                out.text += ".";
+                return out;
+            }
+        }
         out.text = "No tools matched \"" + query + "\". Try other words, the server's "
                    "name, or select:<exact_name>. " + std::to_string(searchable.size())
                  + " tools are searchable.";
@@ -173,8 +204,6 @@ ExecResult run_search(const nlohmann::json& args) {
     }
     return out;
 }
-
-} // namespace
 
 void seed(Io io) {
     if (slot().load()) return;
@@ -234,7 +263,7 @@ const ToolDef& search_tool() {
         ToolDef d;
         d.name.value = std::string{plan::kSearchToolName};
         d.description =
-            "Find and load more tools. Many MCP tools are not loaded yet to save "
+            "Find and load more tools. Many tools are not loaded yet to save "
             "context; search by what you want to do (any language, typos are "
             "fine), a server name, or select:<exact_name>[,<name>] to load known "
             "names. Loaded tools stay available for the rest of the conversation. "
@@ -258,7 +287,10 @@ const ToolDef& search_tool() {
         d.output_truncation = OutputTruncation::Head;
         d.timeout = std::chrono::milliseconds{10'000};
         d.execute = [](const maya::unlocked&, const nlohmann::json& args,
-                       const CallContext&) -> ExecResult { return run_search(args); };
+                       const CallContext& ctx) -> ExecResult {
+            const Catalog cat = wire_tools();
+            return run_search(*cat, ctx.search_scope, args);
+        };
         return d;
     }();
     return def;

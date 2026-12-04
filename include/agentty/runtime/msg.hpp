@@ -204,6 +204,11 @@ struct ComposerImagePasteFromClipboard {};
 
 // ── Streaming from provider ──────────────────────────────────────────────
 struct StreamStarted {};
+// The request's tool plan, sent by the stream worker before the request goes
+// out so it is reduced before any tool call from that stream. Kept on the
+// turn (phase::Active) and handed to each tool call (CallContext): it is
+// what tool_search may return. Absent when the request sends no tools.
+struct StreamToolScope { SearchScope scope; };
 struct StreamTextDelta { std::string text; };
 // Emitted when the wire closes a TEXT content block (Anthropic
 // content_block_stop for a non-tool block). Always precedes the
@@ -1583,7 +1588,7 @@ using ComposerMsg = std::variant<
     ComposerQueuePeekPrev, ComposerQueuePeekNext, ComposerQueuePopLast>;
 
 using StreamMsg = std::variant<
-    StreamStarted, StreamTextDelta, StreamTextBlockClosed,
+    StreamStarted, StreamToolScope, StreamTextDelta, StreamTextBlockClosed,
     StreamToolUseStart, StreamToolUseDelta, StreamToolUseSnapshot,
     StreamToolUseEnd, StreamObservedToolResult, AcpPermissionAsk,
     StreamThinkingDelta,
