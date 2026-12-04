@@ -1236,28 +1236,40 @@ Cmd launch_stream(Model& m) {
         // Prefill, or the AGENTTY_PREFILL_PROFILE pin), on every model.
         const auto sel_now = in.selection;
         req.selection = sel_now;   // route to the provider this was built for
-        {
-            // A custom identity that fails verification is replaced by the
-            // agentty line for this turn, never sent empty; the pane says why.
-            auto text_cfg = in.prefill;
-            std::string identity;
-            if (text_cfg.identity == prefill::Identity::Custom) {
-                if (auto got = prefill::load_identity(io)) identity = std::move(*got);
-                else text_cfg.identity = prefill::Identity::Agentty;
-            }
-            req.system_prompt = prefill::system_prompt_for(io, sel_now, text_cfg, identity);
-        }
-        // Layer 3a (orchestration): teach the Strategic model to keep the
-        // thinking and DELEGATE mechanical work to subagents — the
-        // orchestrator-workers pattern. Only on the main turn (never on the
-        // text-only compaction pass).
-        // Skipped when `task` is not on the wire: the block delegates with it.
-        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate))
-            req.system_prompt += prefill::smart_mode_block(turn_complexity);
-        const bool openai_provider = sel_now.kind == provider::Kind::OpenAI;
         // Weak models (small local / coder ids) still hide a few footgun
-        // tools below; the prompt no longer branches on it.
+        // tools; the prompt follows through the pool below.
         const bool weak_model = is_weak_model(req.model);
+        // Capability gate: withhold tools ONLY on an explicit declaration of
+        // non-support (Ollama's /api/show probe, a provider catalog that says
+        // tool_calls:false). Unknown — not probed, not in the catalog, or a
+        // slug the server rewrote — advertises tools.
+        //
+        // The asymmetry is deliberate and lives on ModelInfo::tools_allowed():
+        // wrongly sending tools fails loudly on the first turn, wrongly
+        // withholding them fails SILENTLY — the turn succeeds and the model
+        // just says it cannot read files. Tested by hand here once, which is
+        // how a nullopt could have been read as "unsupported" by a later
+        // edit; the decision now has exactly one implementation.
+        const bool tools_disabled_by_capability =
+            !tools_allowed(model_supports_tools);
+        // The tools this turn may carry, decided once: the plan gets this
+        // pool, and the prompt, composed after the plan, names only what the
+        // plan lets the model reach (prefill/tool_mentions).
+        // `tool_catalog` owns what the pool points into until the plan runs.
+        const tools::Catalog tool_catalog = tools::wire_tools();
+        std::vector<const tools::ToolDef*> tool_pool = tools::tool_loading::pool_of(
+            *tool_catalog, [&](const tools::ToolDef& t) {
+                // `question` too: a weak model asks about everything, and a
+                // picker on "hi" is worse than no picker.
+                const auto& n = t.name.value;
+                const bool weak_hidden = n == "skill" || n == "remember" || n == "forget"
+                                      || n == "wipe_memory" || n == "question";
+                return !tools_disabled_by_capability && !(weak_model && weak_hidden)
+                    && prefill_allows(in.prefill, t);
+            });
+        // No plan (compaction, a model without tools): nothing is reachable.
+        prefill::Reach reach;
+        const bool openai_provider = sel_now.kind == provider::Kind::OpenAI;
         // First-class weak-model support (agent-zero style): on the Ollama
         // native endpoint, weak models get the JSON-protocol path — no native
         // `tools` array, the tool catalog is inlined in the prompt and the
@@ -1312,20 +1324,6 @@ Cmd launch_stream(Model& m) {
         // Someone is watching this turn: a delegated agent's permission
         // questions go to them (AcpPermissionAsk). Compaction is mechanical.
         req.interactive_asks = !compacting;
-
-        // Capability gate: withhold tools ONLY on an explicit declaration of
-        // non-support (Ollama's /api/show probe, a provider catalog that says
-        // tool_calls:false). Unknown — not probed, not in the catalog, or a
-        // slug the server rewrote — advertises tools.
-        //
-        // The asymmetry is deliberate and lives on ModelInfo::tools_allowed():
-        // wrongly sending tools fails loudly on the first turn, wrongly
-        // withholding them fails SILENTLY — the turn succeeds and the model
-        // just says it cannot read files. Tested by hand here once, which is
-        // how a nullopt could have been read as "unsupported" by a later
-        // edit; the decision now has exactly one implementation.
-        const bool tools_disabled_by_capability =
-            !tools_allowed(model_supports_tools);
 
         // Wire payload diverges on compaction kickoff:
         //   normal turn  → wire_messages_for(thread) substitutes any
@@ -1485,23 +1483,12 @@ Cmd launch_stream(Model& m) {
             // /small talk — don't put those on the wire for weak models.
             // (Memory tools still run via /slash command; skills /skill-name.)
             if (!tools_disabled_by_capability) {
-                auto weak_hidden = [](std::string_view n) {
-                    // `question` too: a weak model asks about everything,
-                    // and a picker on "hi" is worse than no picker.
-                    return n == "skill" || n == "remember"
-                        || n == "forget" || n == "wipe_memory" || n == "question";
-                };
                 // Every enabled tool stays callable; the plan decides which
                 // schemas ride this request and which the model finds with
-                // tool_search (#98).
-                const tools::Catalog cat = tools::wire_tools();
+                // tool_search (#98). The prompt is composed below, against
+                // what this plan lets the model reach.
                 tools::tool_loading::Request tr;
-                for (const auto& t : *cat) {
-                    if (tools::withheld_by_policy(t)) continue;
-                    if (weak_model && weak_hidden(t.name.value)) continue;
-                    if (!prefill_allows(in.prefill, t)) continue;
-                    tr.pool.push_back(&t);
-                }
+                tr.pool = std::move(tool_pool);
                 tr.loaded = std::move(loaded_tools);
                 tr.limits = tools::tool_loading::limits_for(
                     sel_now, static_cast<std::size_t>(context_max > 0 ? context_max : 0), req.model);
@@ -1513,9 +1500,36 @@ Cmd launch_stream(Model& m) {
                         tools::plan::to_string(tr.mode), plan.loaded, plan.on_demand,
                         req.tools.size(), plan.schema_tokens, tr.limits.context_window,
                         plan.capped_by_provider ? 1 : 0);
+                reach = tools::tool_loading::reach_of(tr.pool, plan);
                 search_scope = std::move(plan.scope);
             }
         }
+        // The prompt, composed after the plan so it names only what the plan
+        // lets the model reach. Both providers cache the tool list before the
+        // system prompt, so text that follows the plan changes only when the
+        // tool list does: no extra cache miss.
+        {
+            // Compaction and a model without tools plan nothing, so the text
+            // names no tool for them.
+            // A custom identity that fails verification is replaced by the
+            // agentty line for this turn, never sent empty; the pane says why.
+            auto text_cfg = in.prefill;
+            std::string identity;
+            if (text_cfg.identity == prefill::Identity::Custom) {
+                if (auto got = prefill::load_identity(io)) identity = std::move(*got);
+                else text_cfg.identity = prefill::Identity::Agentty;
+            }
+            req.system_prompt = prefill::system_prompt_for(io, sel_now, text_cfg, identity, reach);
+        }
+        // Layer 3a (orchestration): teach the Strategic model to keep the
+        // thinking and DELEGATE mechanical work to subagents — the
+        // orchestrator-workers pattern. Only on the main turn (never on the
+        // text-only compaction pass).
+        // Skipped when `task` is not on the wire: the block delegates with it.
+        // The plan's reach decides too: the capability gate can withhold
+        // every tool the config enables.
+        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate, reach))
+            req.system_prompt += prefill::smart_mode_block(turn_complexity);
 
         // Suppress every event after the token is tripped — including the
         // worker's own terminal StreamError("cancelled"). The UI thread

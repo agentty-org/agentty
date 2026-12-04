@@ -269,18 +269,18 @@ TEST_CASE("hosted models share agent prompt policy") {
     const auto chatgpt   = provider::parse_selection("chatgpt");
     const auto local     = provider::parse_selection("llama.cpp");
 
-    const std::string full = prefill::system_prompt_for(::agentty::IoAccess::grant(), anthropic);
+    const std::string full = prefill::system_prompt_for(::agentty::IoAccess::grant(), anthropic, ::agentty::prefill::kReachEverything);
     CHECK(!full.empty());
-    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), chatgpt) == full);
-    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), local) != full);
+    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), chatgpt, ::agentty::prefill::kReachEverything) == full);
+    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), local, ::agentty::prefill::kReachEverything) != full);
 
     // #91: a llama.cpp/vLLM on ANOTHER machine you run is still a local
     // model and must get the local prompt (with its action rules), not the
     // hosted one. It used to need host == localhost exactly.
     auto lan = local;
     lan.openai_endpoint.host = "192.168.1.40";
-    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), lan)
-          == prefill::system_prompt_for(::agentty::IoAccess::grant(), local));
+    CHECK(prefill::system_prompt_for(::agentty::IoAccess::grant(), lan, ::agentty::prefill::kReachEverything)
+          == prefill::system_prompt_for(::agentty::IoAccess::grant(), local, ::agentty::prefill::kReachEverything));
 
     // #91 again: `agentty run` and subagents pick their prompt through
     // uses_local_prompt(). It must agree with the main turn, or a local model
@@ -292,10 +292,10 @@ TEST_CASE("hosted models share agent prompt policy") {
     CHECK(!prefill::uses_local_prompt(provider::parse_selection("groq")));
     const auto ollama = provider::parse_selection("ollama");
     CHECK(prefill::uses_local_prompt(ollama));
-    CHECK(prefill::local_system_prompt(::agentty::IoAccess::grant())
-          == prefill::system_prompt_for(::agentty::IoAccess::grant(), ollama));
-    CHECK(prefill::local_system_prompt(::agentty::IoAccess::grant())
-          == prefill::system_prompt_for(::agentty::IoAccess::grant(), local));
+    CHECK(prefill::local_system_prompt(::agentty::IoAccess::grant(), ::agentty::prefill::kReachEverything)
+          == prefill::system_prompt_for(::agentty::IoAccess::grant(), ollama, ::agentty::prefill::kReachEverything));
+    CHECK(prefill::local_system_prompt(::agentty::IoAccess::grant(), ::agentty::prefill::kReachEverything)
+          == prefill::system_prompt_for(::agentty::IoAccess::grant(), local, ::agentty::prefill::kReachEverything));
 }
 
 

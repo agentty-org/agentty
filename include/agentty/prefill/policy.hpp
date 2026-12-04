@@ -18,15 +18,21 @@ namespace agentty::prefill {
 
 // The system prompt for every entry point except the TUI turn (ACP, run,
 // subagents): hosted models get the full prompt, self-hosted endpoints the
-// `local` profile. External ACP agents own their own prompt.
-[[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection);
+// `local` profile. External ACP agents own their own prompt. `reach` is what
+// the request's plan lets the model reach (tool_loading::reach_of). Required:
+// a prompt that names tools the request lacks is the bug this guards.
+[[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
+                                            const prefill::Reach& reach);
 
 // The interactive TUI turn: the user's prefill config decides the text on
 // every model. ACP still gets "" and the ChatGPT overlay still applies.
 // `custom_identity` is the verified IDENTITY.md body (empty when unused).
+// `reach` is what the turn's plan lets the model reach, so the text names
+// only tools the request can carry.
 [[nodiscard]] std::string system_prompt_for(Io, const provider::Selection& selection,
                                             const prefill::Config& config,
-                                            std::string_view custom_identity = {});
+                                            std::string_view custom_identity,
+                                            const prefill::Reach& reach);
 
 // AGENTTY_PREFILL_PROFILE, read once per process. `pinned` is the profile it
 // names; `invalid` holds the raw value when it names none (so the caller can
@@ -60,7 +66,7 @@ struct PrefillPin {
                                                bool pinned);
 
 // The compact prompt for a selection uses_local_prompt() accepts: the `local`
-// prefill profile, the same text on every endpoint.
-[[nodiscard]] std::string local_system_prompt(Io);
+// prefill profile, the same text on every endpoint. `reach` as above.
+[[nodiscard]] std::string local_system_prompt(Io, const prefill::Reach& reach);
 
 } // namespace agentty::prefill

@@ -4,25 +4,18 @@
 
 #include <maya/core/target.hpp>
 #include "agentty/prefill/compose.hpp"
-#include "agentty/prefill/blocks/compact/conversation_memory.hpp"
-#include "agentty/prefill/blocks/compact/doing_work.hpp"
-#include "agentty/prefill/blocks/compact/output_rules.hpp"
-#include "agentty/prefill/blocks/compact/tool_rules.hpp"
-#include "agentty/prefill/blocks/context/memory_tools.hpp"
+#include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/prefill/blocks/identity.hpp"
-#include "agentty/prefill/blocks/instructions/big_codebases.hpp"
-#include "agentty/prefill/blocks/instructions/context_economy.hpp"
-#include "agentty/prefill/blocks/instructions/file_editing.hpp"
-#include "agentty/prefill/blocks/instructions/in_house_languages.hpp"
-#include "agentty/prefill/blocks/instructions/output_formatting.hpp"
-#include "agentty/prefill/blocks/instructions/search_strategy.hpp"
-#include "agentty/prefill/blocks/instructions/shell.hpp"
-#include "agentty/prefill/blocks/instructions/tool_batching.hpp"
 #include "agentty/prefill/blocks/no_tools.hpp"
+#include "agentty/prefill/sections.hpp"
+#include "agentty/prefill/tool_mentions.hpp"
 
+#include <array>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace agentty::prefill {
 
@@ -50,7 +43,37 @@ constexpr std::string_view kAgentsMdIntro =
 
 // The <memory> block: CLAUDE.md tiers, then learned memory, each in its own
 // tag so the model can tell them apart. Empty tiers are elided; "" when all are.
-[[nodiscard]] std::string memory_block(const Inputs& in, bool claude_md, bool learned) {
+// The learned-memory intro is marked text, so it names remember/forget only
+// when they are sent.
+constexpr std::string_view kLearnedIntro =
+    "Facts you previously stored{?remember} via the `@remember` tool{/}. Each "
+    "line is prefixed with the record id{?forget} — pass that id to "
+    "`@forget` if the fact is no longer true{/}.\n";
+AGENTTY_STATIC_ASSERT_MSG(mentions::fault(kLearnedIntro).empty(), mentions::fault(kLearnedIntro));
+static_assert(mentions::needs(mentions::parse(kLearnedIntro)).empty());
+
+// The parsed fixed blocks and identity lines, built once per process: the
+// text is constant, so only the render follows the request's reach.
+struct ParsedBlocks {
+    std::array<std::optional<mentions::Marked>, kSections.size()> sections;
+    mentions::Marked agentty_identity, compact_identity, learned_intro;
+};
+[[nodiscard]] const ParsedBlocks& parsed() {
+    static const ParsedBlocks p = [] {
+        ParsedBlocks out;
+        for (Section s : kSections)
+            if (const auto t = marked_block(s))
+                out.sections[std::to_underlying(s)] = mentions::parse_checked(*t);
+        out.agentty_identity = mentions::parse_checked(blocks::kAgenttyIdentity);
+        out.compact_identity = mentions::parse_checked(blocks::kCompactIdentity);
+        out.learned_intro = mentions::parse_checked(kLearnedIntro);
+        return out;
+    }();
+    return p;
+}
+
+[[nodiscard]] std::string memory_block(const Inputs& in, bool claude_md, bool learned,
+                                       const Reach& tools) {
     const std::string none;
     const std::string& user    = claude_md ? in.claude_user    : none;
     const std::string& project = claude_md ? in.claude_project : none;
@@ -74,9 +97,7 @@ constexpr std::string_view kAgentsMdIntro =
     auto emit_learned = [&](const char* tag, const LearnedMemory& l) {
         if (shows_none(l)) return;
         m << "<learned-memory scope=\"" << tag << "\">\n"
-          << "Facts you previously stored via the `remember` tool. Each "
-             "line is prefixed with the record id — pass that id to "
-             "`forget` if the fact is no longer true.\n";
+          << mentions::render(parsed().learned_intro, tools);
         for (const auto& line : l.lines)
             m << prefill::escape_closing_tags(line) << "\n";
         if (l.dropped > 0)
@@ -254,28 +275,42 @@ std::string compose(const Composition& c, const Inputs& in) {
     namespace pf = prefill;
     using S = pf::Section;
     const auto on = [&](S s) { return c.sections.has(s); };
+    // A fixed section as sent with c.reach: its clauses about an off tool
+    // fall back, and a section that needs an off tool is left out.
+    const auto fixed = [&](S s) -> std::string {
+        if (!on(s)) return {};
+        return pf::fixed_text(s, c.reach).value_or(std::string{});
+    };
 
     std::ostringstream oss;
     switch (c.identity) {
-        case pf::Identity::Agentty: oss << blocks::kAgenttyIdentity << '\n'; break;
-        case pf::Identity::Compact: oss << blocks::kCompactIdentity << '\n'; break;
+        case pf::Identity::Agentty:
+            oss << mentions::render(parsed().agentty_identity, c.reach) << '\n'; break;
+        case pf::Identity::Compact:
+            oss << mentions::render(parsed().compact_identity, c.reach) << '\n'; break;
         case pf::Identity::None:    break;
         case pf::Identity::Custom:  oss << c.custom_identity << "\n\n"; break;
     }
-    if (on(S::FileEditing)) oss << blocks::kFileEditing << '\n';
-    if (on(S::Shell)) oss << blocks::kShell << '\n';
-    if (on(S::ToolBatching)) oss << blocks::kToolBatching << '\n';
-    if (on(S::OutputFormatting))
-        oss << with_no_tools_line(blocks::kOutputFormatting, "  - ", c.no_tools) << '\n';
-    if (on(S::ContextEconomy)) oss << blocks::kContextEconomy << '\n';
-    if (on(S::BigCodebases)) oss << blocks::kBigCodebases << '\n';
-    if (on(S::SearchStrategy)) oss << blocks::kSearchStrategy << '\n';
-    if (on(S::InHouseLanguages)) oss << blocks::kInHouseLanguages << '\n';
-    if (on(S::ConversationMemory)) oss << blocks::kConversationMemory << '\n';
-    if (on(S::ToolRules)) oss << blocks::kToolRules << '\n';
-    if (on(S::DoingWork)) oss << blocks::kDoingWork << '\n';
-    if (on(S::OutputRules))
-        oss << with_no_tools_line(blocks::kOutputRules, "- ", c.no_tools) << '\n';
+    const auto emit = [&](S s) {
+        if (auto t = fixed(s); !t.empty()) oss << t << '\n';
+    };
+    // A request that reaches no tool says so, whatever its caller set.
+    const bool no_tools = c.no_tools || !c.reach.any;
+    const auto emit_with_no_tools = [&](S s, std::string_view bullet) {
+        if (auto t = fixed(s); !t.empty()) oss << with_no_tools_line(t, bullet, no_tools) << '\n';
+    };
+    emit(S::FileEditing);
+    emit(S::Shell);
+    emit(S::ToolBatching);
+    emit_with_no_tools(S::OutputFormatting, "  - ");
+    emit(S::ContextEconomy);
+    emit(S::BigCodebases);
+    emit(S::SearchStrategy);
+    emit(S::InHouseLanguages);
+    emit(S::ConversationMemory);
+    emit(S::ToolRules);
+    emit(S::DoingWork);
+    emit_with_no_tools(S::OutputRules, "- ");
     // The sandbox stanza lives inside <environment>, so it needs both.
     if (on(S::Environment)) {
         oss << "<environment>\n"
@@ -292,7 +327,7 @@ std::string compose(const Composition& c, const Inputs& in) {
     // Memory-tools, the user-authored blocks and the skills catalog are parent
     // concerns: kLeanSections leaves them out for subagents, whose billed
     // prefix they would only inflate.
-    if (on(S::MemoryTools)) oss << blocks::kMemoryTools;
+    oss << fixed(S::MemoryTools);
     // Append AGENTS.md (AAIF standard, project-scoped) BEFORE the CLAUDE.md
     // tiers. Standardized public project guidance lands first, personal
     // memory layers on top — same end-of-prompt position so the always-on
@@ -301,11 +336,11 @@ std::string compose(const Composition& c, const Inputs& in) {
     // Append CLAUDE.md tiers (User + Project + Local) when present.
     // Lives at the END of the prompt so the always-on rules above
     // anchor first; user-authored memory then layers on top.
-    oss << memory_block(in, on(S::ClaudeMd), on(S::LearnedMemory));
+    oss << memory_block(in, on(S::ClaudeMd), on(S::LearnedMemory), c.reach);
     // On-demand skills catalog (names + descriptions only). The full
     // bodies load lazily via the `skill` tool — progressive disclosure
     // keeps the per-request cost to one cheap line per skill.
-    if (on(S::Skills)) oss << in.skills;
+    if (on(S::Skills) && pf::sends_dynamic(S::Skills, c.reach)) oss << in.skills;
     return oss.str();
 }
 
@@ -393,9 +428,32 @@ std::string smart_mode_block(smart::Complexity cx) {
         + budget + "\n</smart-mode>";
 }
 
+const mentions::Marked* parsed_block(Section s) {
+    const auto& m = parsed().sections[std::to_underlying(s)];
+    return m ? &*m : nullptr;
+}
+
+std::optional<std::string> fixed_text(Section s, const Reach& on) {
+    const auto* m = parsed_block(s);
+    if (!m) return std::nullopt;
+    return fixed_text(s, *m, on);
+}
+
+std::string section_note(Section s, const Reach& on) {
+    if (!sends_dynamic(s, on)) return "`skill` or `read` off: not sent";
+    if (about_tools(s) && !on.any) return "no tools: not sent";
+    const auto* m = parsed_block(s);
+    return m ? fixed_note(*m, on) : std::string{};
+}
+
 bool sends_smart_mode(const prefill::Config& c, bool orchestrating) noexcept {
     return orchestrating && c.sections.has(prefill::Section::SmartMode)
         && c.tools.enabled("task");
+}
+
+bool sends_smart_mode(const prefill::Config& c, bool orchestrating,
+                      const prefill::Reach& reach) noexcept {
+    return sends_smart_mode(c, orchestrating) && reach.has("task");
 }
 
 } // namespace agentty::prefill

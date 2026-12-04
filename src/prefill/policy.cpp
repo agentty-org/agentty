@@ -9,7 +9,8 @@
 
 namespace agentty::prefill {
 
-std::string system_prompt_for(Io io, const provider::Selection& selection) {
+std::string system_prompt_for(Io io, const provider::Selection& selection,
+                              const prefill::Reach& reach) {
     // An ACP backend is a delegated agent, not a model wire transport. Its
     // session owns instructions; provider::Request.system_prompt is ignored.
     if (selection.kind == provider::Kind::ExternalAcp) return {};
@@ -19,7 +20,7 @@ std::string system_prompt_for(Io io, const provider::Selection& selection) {
         // long-lived transport does not use the generic endpoint at all. Its
         // registry capability must win before localhost detection.
         if (selection.is_oauth_native())
-            return system_prompt_with_overlay(io, "chatgpt");
+            return system_prompt_with_overlay(io, "chatgpt", false, reach);
 
         // Compact prompting is a model/endpoint capability decision, not a
         // provider-brand decision. Keep it for self-hosted servers (Ollama's
@@ -31,24 +32,25 @@ std::string system_prompt_for(Io io, const provider::Selection& selection) {
         // gpt-oss the long hosted prompt and none of the local action rules
         // (#91).
         if (uses_local_prompt(selection))
-            return local_system_prompt(io);
+            return local_system_prompt(io, reach);
 
         // Hosted OpenAI-compatible model on the shared base + any openai delta.
-        return system_prompt_with_overlay(io, "openai");
+        return system_prompt_with_overlay(io, "openai", false, reach);
     }
 
     // Anthropic (and any other wire that reaches here) receives the shared
     // agent/tool/RAG policy plus its provider overlay. Provider adapters only
     // decide how this string is encoded on their wire.
-    return system_prompt_with_overlay(io, "anthropic");
+    return system_prompt_with_overlay(io, "anthropic", false, reach);
 }
 
 std::string system_prompt_for(Io io, const provider::Selection& selection,
                               const prefill::Config& config,
-                              std::string_view custom_identity) {
+                              std::string_view custom_identity,
+                              const prefill::Reach& reach) {
     if (selection.kind == provider::Kind::ExternalAcp) return {};
     const Composition c{config.identity, config.sections, custom_identity,
-                        !prefill::advertises_tools(config)};
+                        !prefill::advertises_tools(config), reach};
     return with_overlay(compose(c, gather(io, c.sections)),
                         selection.kind != provider::Kind::OpenAI ? "anthropic"
                         : selection.is_oauth_native()            ? "chatgpt"
@@ -95,9 +97,10 @@ std::string local_prefill_notice(const provider::Selection& selection, std::stri
                    : std::string{"Settings \xe2\x86\x92 Prefill \xe2\x86\x92 Profile"});
 }
 
-std::string local_system_prompt(Io io) {
+std::string local_system_prompt(Io io, const prefill::Reach& reach) {
     const auto c = prefill::apply_profile({}, prefill::Profile::Local);
-    return compose({c.identity, c.sections, {}}, gather(io, c.sections));
+    return compose({c.identity, c.sections, {}, false, reach},
+                   gather(io, c.sections));
 }
 
 } // namespace agentty::prefill

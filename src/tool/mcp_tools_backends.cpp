@@ -40,6 +40,8 @@
 #include "agentty/provider/parallel_fanout.hpp"
 #include "agentty/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
 #include "agentty/prefill/policy.hpp"
+#include "agentty/prefill/tool_mentions.hpp"   // the subagent budget hint's marks
+#include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/provider/credentials.hpp"
@@ -1047,15 +1049,16 @@ ResolvedAgent resolve_agent_type(std::string_view t) {
 }
 
 std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
-                                   std::chrono::seconds wall) {
+                                   std::chrono::seconds wall,
+                                   const prefill::Reach& reach) {
     // A local model gets the same compact prompt (with its "do the work,
     // never refuse a big task" rules) the main turn gives it. The lean hosted
     // prompt left `agentty run` and every subagent on a small local model
     // without them, which is the refusal in #91.
     const auto sel = provider::active();
     std::string base = prefill::uses_local_prompt(sel)
-        ? prefill::local_system_prompt(io)
-        : prefill::default_system_prompt(io, /*lean=*/true);
+        ? prefill::local_system_prompt(io, reach)
+        : prefill::default_system_prompt(io, /*lean=*/true, reach);
     base += "\n\n<subagent>\n";
     base += std::string{type.role};
     base +=
@@ -1083,12 +1086,18 @@ std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
         "impossible or underspecified beyond a reasonable assumption, say so and "
         "explain exactly what's missing rather than guessing.";
     // The budget, stated. A run that doesn't know it has 32 turns plans like
-    // it has 200 and is cut off mid-investigation.
+    // it has 200 and is cut off mid-investigation. Marked text: the tools it
+    // names are only named when this subagent can call them.
+    static constexpr std::string_view kBudgetHint =
+        " Batch independent reads and searches into ONE turn (several separate "
+        "tool calls in one message run together).{?grep,read} Prefer @grep"
+        "{?find_definition} / @find_definition{/} / `@read` with a symbol or line "
+        "range over reading whole files.{/}";
+    AGENTTY_STATIC_ASSERT_MSG(prefill::mentions::fault(kBudgetHint).empty(),
+                              prefill::mentions::fault(kBudgetHint));
     base += "\n\nBUDGET: at most " + std::to_string(max_turns) + " turns and "
-          + std::to_string(wall.count() / 60) + " minutes. Batch independent "
-            "reads and searches into ONE turn (several separate tool calls in one "
-            "message run together). Prefer grep / find_definition / `read` "
-            "with a symbol or line range over reading whole files.";
+          + std::to_string(wall.count() / 60) + " minutes."
+          + prefill::mentions::render(kBudgetHint, reach);
     if (type.read_only)
         base += "\n\nYou are READ-ONLY: you have no tools that modify files, "
                 "run commands, or reach the network. Investigate and report only.";
@@ -1399,7 +1408,6 @@ provider::StreamResult run_one_completion(Thread& thread,
     // the model's own known window instead of a hole.
     if (req.context_window <= 0)
         req.context_window = agentty::catalog_context_window_for(req.model);
-    req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall);   // subagent runs on a tool worker
     // Smart-channel telemetry, the delegation half of the trace. Without this
     // a debug log showed ONLY the Strategic turn: subagents dispatch on a
     // worker thread through the same transport, so their requests appeared
@@ -1531,8 +1539,7 @@ provider::StreamResult run_one_completion(Thread& thread,
         // run's own history says what it already loaded.
         const tools::Catalog cat = tools::wire_tools();
         tools::tool_loading::Request tr;
-        for (const auto& t : *cat)
-            if (!tools::withheld_by_policy(t) && allowed(t)) tr.pool.push_back(&t);
+        tr.pool = tools::tool_loading::pool_of(*cat, allowed);
         tr.loaded = tools::plan::loaded_in(req.messages);
         tr.limits = tools::tool_loading::limits_for(
             req.selection ? *req.selection : provider::active(),
@@ -1540,6 +1547,12 @@ provider::StreamResult run_one_completion(Thread& thread,
         tr.server_instructions = mcp::mcp_server_instructions();
         tr.mode   = tools::tool_loading::current();
         auto plan = tools::tool_loading::plan_into(tr, req.tools);
+        // The prompt names only what this plan lets the subagent reach. The
+        // forced final report carries no tools, so its text names none and
+        // says so (dropping the tools already changes the cached prefix).
+        req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
+                                                   no_tools ? prefill::Reach{}
+                                                            : tools::tool_loading::reach_of(tr.pool, plan));
         if (search_scope) *search_scope = no_tools ? SearchScope{} : std::move(plan.scope);
     }
     // The forced final report: no tools on the wire, so the model can only

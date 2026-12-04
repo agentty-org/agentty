@@ -20,7 +20,9 @@
 namespace agentty::prefill {
 
 // The text parts of a prefill: who the model is and which blocks are emitted.
-// Tools are not text; they are planned separately.
+// Tools are not text; they are planned separately, but the text names only
+// tools in `reach` (tool_mentions.hpp), so the caller composes after planning
+// and passes what the plan was given and decided.
 struct Composition {
     prefill::Identity identity = prefill::Identity::Agentty;
     prefill::SectionSet sections;
@@ -28,6 +30,11 @@ struct Composition {
     std::string_view custom_identity;
     // No tool is advertised: the formatting text that is on tells the model so.
     bool no_tools = false;
+    // What the request lets the model reach: its pool's natives, whether its
+    // plan sends tool_search, and whether it carries any tool. Nothing by
+    // default, so a builder that forgets its plan names no tool; a request
+    // passes tool_loading::reach_of, the gauge kReachEverything.
+    prefill::Reach reach;
 };
 
 // The sections a subagent gets: the parent's operational discipline without
@@ -103,6 +110,11 @@ struct Inputs {
 // Whether the block is sent: the row is on, Smart Mode orchestrates, and
 // `task`, the tool it tells the model to delegate with, is on the wire.
 [[nodiscard]] bool sends_smart_mode(const prefill::Config&, bool orchestrating) noexcept;
+
+// The turn's decision: as above, and the request's plan reaches `task` (the
+// capability gate can withhold every tool the config enables).
+[[nodiscard]] bool sends_smart_mode(const prefill::Config&, bool orchestrating,
+                                    const prefill::Reach& reach) noexcept;
 
 // Per-provider prompt OVERLAY — a small delta appended to the shared base so a
 // specific (usually "pedantic") model can get extra rules or tone tweaks

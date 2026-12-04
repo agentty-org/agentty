@@ -30,6 +30,7 @@
 #include "agentty/prefill/budget.hpp"
 #include "agentty/prefill/gather.hpp"
 #include "agentty/prefill/policy.hpp"
+#include "agentty/prefill/sections.hpp"   // section_note
 #include "agentty/runtime/view/helpers.hpp"   // context_window_label
 #include "agentty/util/capped_read.hpp"
 #include "agentty/scope/scope.hpp"         // content_hash
@@ -278,6 +279,10 @@ form::Form prefill_form(const pf::Config& cfg, const pn::Prefill* pane, int wind
             }
             if (!help.empty()) help += " \xc2\xb7 ";
             help += section_blurb(s);
+            // Off tools shorten a block or keep it from being sent (tool_mentions.hpp).
+            if (cfg.sections.has(s))
+                if (const auto note = pf::section_note(s, pf::assumed_reach(cfg)); !note.empty())
+                    help += " \xc2\xb7 " + note;
             f.toggle(section_id(s), std::string{section_label(s)}, cfg.sections.has(s), std::move(help));
             locked();
             // The block needs orchestration and `task`; without them the row changes nothing.
@@ -313,7 +318,8 @@ form::Form prefill_tools_form(const pf::Config& cfg, const pn::Prefill* pane,
     std::string sub = std::to_string(on) + " / " + std::to_string(pf::kToolTable.size())
                     + " built-in tools on";
     if (b) sub += " \xc2\xb7 " + tok(pf::tally(*b, cfg).tool_tokens - (cfg.mcp ? b->mcp_tokens : 0));
-    sub += " \xc2\xb7 off = not advertised; tool_search can still load it \xc2\xb7 Esc: back";
+    sub += " \xc2\xb7 off = not advertised; tool_search can still load it"
+           " \xc2\xb7 prompt costs assume tool_search rides \xc2\xb7 Esc: back";
     f.subtitle(std::move(sub));
     const std::string lock = pin.pinned
         ? "pinned by AGENTTY_PREFILL_PROFILE=" + std::string{pf::to_string(*pin.pinned)}

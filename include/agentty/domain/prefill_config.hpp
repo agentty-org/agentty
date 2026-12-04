@@ -243,6 +243,27 @@ struct ToolSelection {
     friend constexpr bool operator==(const ToolSelection&, const ToolSelection&) = default;
 };
 
+// The tool the request planner adds when it leaves something on demand
+// (tools::plan::kSearchToolName; tool_loading.cpp asserts they agree).
+inline constexpr std::string_view kSearchTool = "tool_search";
+
+// What a request lets the model reach: the native tools in its pool (loaded
+// or on demand), whether its plan put tool_search on the wire, and whether it
+// carries any tool at all (MCP included). Prompt text names a tool only when
+// it is in here (prefill/tool_mentions.hpp); with `any` false it says so.
+// Value-initialised it reaches nothing: a caller that forgets the plan names
+// no tool rather than every tool.
+struct Reach {
+    ToolSelection natives;
+    bool search = false;
+    bool any = false;
+
+    [[nodiscard]] constexpr bool has(std::string_view name) const noexcept {
+        return name == kSearchTool ? search : natives.enabled(name);
+    }
+    friend constexpr bool operator==(const Reach&, const Reach&) = default;
+};
+
 struct Config {
     Identity identity = Identity::Agentty;
     SectionSet sections;
@@ -327,6 +348,17 @@ inline constexpr auto kPresets = [] {
 }
 
 } // namespace detail
+
+// Every tool reachable and tool_search on the wire: what each block reads as
+// written. For the gauge and the proofs; a request passes its plan's reach.
+inline constexpr Reach kReachEverything{ToolSelection{detail::kAllTools}, true, true};
+
+// What the token gauge and the Prefill pane assume a config reaches: its
+// tools, with tool_search on the wire. Whether tool_search rides is the
+// plan's call per provider and model, so they may price one sentence more.
+[[nodiscard]] constexpr Reach assumed_reach(const Config& c) noexcept {
+    return Reach{c.tools, true, advertises_tools(c)};
+}
 
 // Picking a profile overwrites every dial; picking Custom changes nothing.
 [[nodiscard]] constexpr Config apply_profile(const Config& c, Profile p) {

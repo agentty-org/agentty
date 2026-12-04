@@ -521,4 +521,16 @@ void annotate(mcp::PluginModel& m) {
     m.cap.max_tools = r.limits.max_tools;
 }
 
+static_assert(plan::kSearchToolName == prefill::kSearchTool);
+
+prefill::Reach reach_of(const std::vector<const ToolDef*>& pool, const plan::Plan& plan) {
+    prefill::Reach r;
+    for (const ToolDef* t : pool)
+        if (t->origin == ToolOrigin::Native) r.natives.set_tool(t->name.value, true);
+    r.search = plan.search;
+    r.any = !pool.empty();
+    return r;
+}
+
+
 } // namespace agentty::tools::tool_loading

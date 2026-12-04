@@ -7,6 +7,7 @@
 // without touching anything else, so the token gauge and the turn build from
 // the same values.
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,12 +27,14 @@ namespace agentty::prefill {
 
 // The system prompt for the agentty preset (lean = false) or kLeanSections
 // with the agentty identity (lean = true, for subagents, which never call the
-// memory tools and do not drive skills). Gathers, then composes.
-[[nodiscard]] std::string default_system_prompt(Io, bool lean = false);
+// memory tools and do not drive skills). Gathers, then composes. `reach` is
+// what the request's plan lets the model reach (Composition::reach);
+// kReachEverything renders every block as written.
+[[nodiscard]] std::string default_system_prompt(Io, bool lean, const Reach& reach);
 
 // default_system_prompt() with the provider's overlay (prompt_overlay)
 // appended; the policy layer uses it so overlays take effect.
 [[nodiscard]] std::string system_prompt_with_overlay(Io, std::string_view provider_id,
-                                                     bool lean = false);
+                                                     bool lean, const Reach& reach);
 
 } // namespace agentty::prefill

@@ -6,6 +6,7 @@
 // settings.json and edited in the TUI, but read on turn workers (TUI, `agentty
 // run`, subagents, ACP), so it lives in one process-wide slot.
 
+#include <concepts>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -13,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "agentty/domain/prefill_config.hpp"
 #include "agentty/domain/search_scope.hpp"
 #include "agentty/mcp/plugin_model.hpp"
 #include "agentty/provider/provider.hpp"
@@ -73,6 +75,26 @@ struct Request {
     std::vector<std::pair<std::string, std::string>> server_instructions;
 };
 plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out);
+
+// What a planned request lets the model reach, as the prefill text sees it:
+// the natives in the pool it planned (loaded or on demand; tool_search reaches
+// the latter) and whether the plan put tool_search on the wire. The prompt is
+// composed from this after planning, so it names only tools the request can
+// carry. Natives the table does not list share its `other` switch.
+[[nodiscard]] prefill::Reach reach_of(const std::vector<const ToolDef*>& pool,
+                                      const plan::Plan& plan);
+
+// The pool a caller would hand plan_into: every tool in `catalog` that the
+// settings do not withhold and `keep` accepts. Prompt and plan both use it.
+// A template, not std::function_ref: libc++ and MSVC's STL lack it, and the
+// release (Alpine, clang 22 on libstdc++ 15) and Windows builds use them.
+template <std::predicate<const ToolDef&> Keep>
+[[nodiscard]] std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog, Keep keep) {
+    std::vector<const ToolDef*> pool;
+    for (const auto& t : catalog)
+        if (!withheld_by_policy(t) && keep(t)) pool.push_back(&t);
+    return pool;
+}
 
 // Fill the Plugins pane's view of loading (#98): counts, cost, and which
 // tools are on demand, as a fresh thread on the ACTIVE provider would see

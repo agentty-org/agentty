@@ -41,6 +41,8 @@ set(_AGENTTY_CONSOLIDATED
     pre_tool_hooks_reducer_test
     question_tool_test
     prefill_config_test
+    prefill_wire_matrix_test
+    toolchain_quality_test
     thinking_styles_test
     prefill_compose_test
     prefill_identity_test
@@ -1083,6 +1085,28 @@ endif()
 # ── Finalize: build agentty_tests + derived aggregates ──────────────────────
 agentty_finalize_tests()
 
+# ── toolchain: every test of the wire tools, one label ──────────────────────
+# `ctest -L toolchain` runs what decides, advertises, describes and dispatches
+# the tools: the prompt-vs-wire matrix, the planner, tool_search, the
+# encoders, schemas, and every built-in tool end to end. Doctest suites in
+# agentty_tests run by source file, one ctest each; folded tests are labelled
+# in place. The per-file entries repeat cases the full suite already runs
+# one by one, so they also carry `rerun`: a full run passes `-LE rerun` and
+# reports each failure once.
+set(_TOOLCHAIN_SUITES
+    prefill_wire_matrix_test toolchain_quality_test prefill_compose_test prefill_budget_test
+    prefill_config_test
+    tool_plan_test tool_loading_wire_test tool_search_eval_test tool_advertisement_test
+    tool_definition_pin_test wire_tool_order_test schema_safety_test tool_card_truth_test
+    tool_call_identity_test empty_tool_args_test)
+foreach(_s ${_TOOLCHAIN_SUITES})
+    agentty_add_ctest(toolchain.${_s} TIMEOUT 120 LABELS "toolchain;rerun"
+        COMMAND agentty_tests --source-file=*${_s}.cpp)
+endforeach()
+foreach(_f toolset_e2e_test tool_budget_env_test plugin_disabled_tools_test subagent_report_test)
+    set_property(TEST ${_f} APPEND PROPERTY LABELS toolchain)
+endforeach()
+
 # ── reveal_stream_gate arms — ctest entries running anthropic_md_stream ──────
 # Regression gate on the live reveal glide over a recorded Anthropic stream.
 set(_RSG_FIXTURE ${CMAKE_SOURCE_DIR}/tests/fixtures/anthropic_md_smoke.jsonl)
@@ -1309,7 +1333,7 @@ set_tests_properties(util_layering PROPERTIES LABELS "static")
 add_test(NAME prefill_purity
          COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}
                  -P ${CMAKE_SOURCE_DIR}/tests/lint/prefill_purity.cmake)
-set_tests_properties(prefill_purity PROPERTIES LABELS "static")
+set_tests_properties(prefill_purity PROPERTIES LABELS "static;toolchain")
 
 # ── project dotdir ─────────────────────────────────────────────
 # The user root sorted itself into cache/ credentials/ logs/ threads/; the

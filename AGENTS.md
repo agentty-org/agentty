@@ -26,6 +26,9 @@
 ## Tests
 
 - `cd build && ctest -R <name> --output-on-failure`.
+- `ctest -L toolchain` runs every test of the wire tools (prompt vs tool list,
+  planner, tool_search, schemas). Its per-file entries are also labelled
+  `rerun`; a full run passes `-LE rerun` so each failure is reported once.
 - Standalone suites (MCP, logx, PTY, …) live in `agentty_standalone_tests`. Build
   that target first (`scripts/build.sh -- --target agentty_standalone_tests`),
   otherwise ctest reports them as *Not Run*. A few `race` tests are their own
