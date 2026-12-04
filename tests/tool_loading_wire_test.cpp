@@ -343,6 +343,32 @@ TEST_CASE("tool search scope: select: of a loaded tool says it is already loaded
     CHECK(out.find(tp::kLoadedMarker) == std::string::npos);
 }
 
+TEST_CASE("tool search scope: select: of a loaded name never loads a server's tool of that short name") {
+    auto cat = scope_catalog();
+    ToolDef fs;
+    fs.name.value = "mcp__fs__read";
+    fs.description = "Read a file over fs";
+    fs.origin = ToolOrigin::Mcp;
+    fs.origin_id = "fs";
+    fs.input_schema = {{"type", "object"}};
+    cat.insert(cat.begin(), fs);   // first in the catalog, so order can't save us
+    const SearchScope scope{{"mcp__fs__read", "git_log"}, {"read"}};
+    const auto out = search(cat, scope, "select:read");
+    CHECK(out.find("Already loaded") != std::string::npos);
+    CHECK(out.find(tp::kLoadedMarker) == std::string::npos);
+    // Asking for it by its full name still loads it.
+    CHECK(search(cat, scope, "select:mcp__fs__read").find(std::string{tp::kLoadedMarker} + "mcp__fs__read")
+          != std::string::npos);
+}
+
+TEST_CASE("tool search scope: a mixed select: loads the new tools and names the loaded ones") {
+    const SearchScope scope{{"git_log", "web_fetch"}, {"read"}};
+    const auto out = search(scope_catalog(), scope, "select:git_log,read");
+    CHECK(out.find(std::string{tp::kLoadedMarker} + "git_log") != std::string::npos);
+    CHECK(out.find("Already loaded, call directly: read.") != std::string::npos);
+    CHECK(out.find(std::string{tp::kLoadedMarker} + "read") == std::string::npos);
+}
+
 TEST_CASE("tool search scope: no scope searches the catalog outside the lean core") {
     const auto cat = scope_catalog();
     CHECK(search(cat, std::nullopt, "select:git_log").find(std::string{tp::kLoadedMarker} + "git_log")

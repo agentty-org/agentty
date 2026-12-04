@@ -1048,6 +1048,38 @@ int main() {
               "P: the old Cheap floor really did land on the weakest model");
     }
 
+    // ── S. A subagent's tool_search searches its own round's plan. ──
+    //
+    // The run plans its own tools each round (lean: git_log is on demand), and
+    // its tool_search must search that, not the parent's scope copied in with
+    // the context. The parent's scope has nothing on demand but `read`, so an
+    // inherited scope finds nothing for git_log.
+    {
+        ::setenv("AGENTTY_TOOL_PROFILE", "lean", 1);
+        std::string result;
+        install_scripted_stream(
+            [&](int, const provider::Request& req, const provider::EventSink& sink) {
+                for (const auto& m : req.messages)
+                    for (const auto& tc : m.tool_calls)
+                        if (tc.name.value == "tool_search") result = std::string{tc.output()};
+                if (result.empty()) {
+                    emit_tool_call(sink, "s_find", "tool_search",
+                                   json{{"query", "select:git_log"}});
+                    emit_finish(sink, StopReason::ToolUse);
+                    return;
+                }
+                emit_text(sink, "REPORT_S");
+                emit_finish(sink);
+            });
+        tools::CallContext parent;
+        parent.search_scope = SearchScope{{"read"}, {"git_log"}};
+        (void)run_task("find git_log", parent);
+        ::unsetenv("AGENTTY_TOOL_PROFILE");
+        check(has(result, "loaded: git_log"),
+              "S: tool_search in a subagent loads from the round's on-demand set, "
+              "not the parent's scope");
+    }
+
     // ── Q. Shutdown stops a running subagent, and WAITS for it.
     //
     // A subagent runs on a Cmd::task_isolated thread, which jaal detaches:

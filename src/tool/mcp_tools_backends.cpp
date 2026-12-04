@@ -2011,8 +2011,8 @@ public:
         child.reader   = run_reader;
         child.deadline = run_deadline;
         child.active_skills.clear();
-        // The parent's plan is not this run's: each round sets its own.
-        child.search_scope = SearchScope{};
+        // The parent's plan is not this run's: tool_search calls get the round's.
+        child.search_scope.reset();
         child.cancel.push_back(run_reg.token());
         bool deadline_hit = false;
         // Repeat-failure breaker (same rule as the parent's doom-loop
@@ -2213,7 +2213,6 @@ public:
                                    max_turns,
                                    std::chrono::duration_cast<std::chrono::seconds>(max_wall_clock),
                                    /*no_tools=*/false, &children, &round_scope);
-            child.search_scope = std::move(round_scope);
 
             if (!stream_result.ok()) {
                 const std::string err = stream_result.error.value_or("stream failed");
@@ -2371,6 +2370,8 @@ public:
                             CallContext tool_ctx = child;
                             tool_ctx.progress = {};   // the feed is written by the serial pass
                             tool_ctx.active_skills = skills_now;
+                            if (tc.name.value == tools::plan::kSearchToolName)
+                                tool_ctx.search_scope = round_scope;
                             const auto run = [&](const maya::unlocked& cap) {
                                 const auto t0 = std::chrono::steady_clock::now();
                                 prefetched[k] = tool::DynamicDispatch::execute(
@@ -2464,6 +2465,8 @@ public:
                     // deadline, the parent's card for live output (as before).
                     CallContext tool_ctx = child;
                     tool_ctx.active_skills = skills::active_in(::agentty::visible_text(thread));
+                    if (tc.name.value == tools::plan::kSearchToolName)
+                        tool_ctx.search_scope = round_scope;
                     // Attribution names the model that wrote this turn.
                     if (!tool_ctx.commit_trailers.empty() && !thread.messages.empty())
                         tool_ctx.commit_trailers = {attribution_trailer(

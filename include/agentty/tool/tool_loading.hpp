@@ -40,9 +40,10 @@ void install_profile(plan::Profile p);
 // call's CallContext::search_scope when it has one.
 [[nodiscard]] const ToolDef& search_tool();
 
-// tool_search's body. With a scope, searches only `scope->on_demand`, and a
-// select: miss names any of `scope->loaded` it matched. Without one (no plan
-// behind the call: mcp-serve), every usable tool outside the lean core.
+// tool_search's body. With a scope, searches only `scope->on_demand`; a
+// select: name that resolves to one of `scope->loaded` is reported as already
+// loaded instead. Without one (no plan behind the call: mcp-serve, or a call
+// run with no turn in flight), every usable tool outside the lean core.
 [[nodiscard]] ExecResult run_search(const std::vector<ToolDef>& catalog,
                                     const std::optional<SearchScope>& scope,
                                     const nlohmann::json& args);

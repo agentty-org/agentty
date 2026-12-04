@@ -253,6 +253,19 @@ TEST_CASE("tool search: finds a native by select: and by keyword") {
     CHECK(kw.front().tool->name.value == "web_fetch");
 }
 
+TEST_CASE("tool search: select: prefers an exact full name over another tool's bare name") {
+    // The server's tool comes first in the catalog, so a first-match scan
+    // would pick it for "read".
+    std::vector<ToolDef> cat{ext("fs", "read", "x"), native("read")};
+    const auto h = tp::search(cat, "select:read", 5);
+    REQUIRE(h.size() == 1);
+    CHECK(h[0].tool->name.value == "read");
+    // With no exact name, the bare name still resolves.
+    const auto b = tp::search({ext("fs", "read", "x")}, "select:read", 5);
+    REQUIRE(b.size() == 1);
+    CHECK(b[0].tool->name.value == "mcp__fs__read");
+}
+
 TEST_CASE("tool plan: loaded_in reads calls and tool_search hits from the thread") {
     Thread t;
     Message m;

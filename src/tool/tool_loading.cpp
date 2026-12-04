@@ -20,6 +20,7 @@
 #include "agentty/tool/subagent.hpp"
 #include "agentty/util/snapshot.hpp"
 #include "agentty/util/dbglog.hpp"
+#include "agentty/util/logx.hpp"
 
 namespace agentty::tools::tool_loading {
 
@@ -159,30 +160,49 @@ ExecResult run_search(const std::vector<ToolDef>& catalog,
         // filtered out, and never one the model can already call.
         searchable = pick(scope->on_demand);
     } else {
-        // No plan behind this call (mcp-serve): the whole catalog, minus the
-        // core tools every plan loads.
+        // No plan behind this call (mcp-serve, or a call run with no turn in
+        // flight): the whole catalog, minus the core tools every plan loads.
         for (const auto& t : catalog)
             if (usable(t) && !(t.origin == ToolOrigin::Native && plan::is_lean_core(t.name.value)))
                 searchable.push_back(t);
     }
-    const auto hits = plan::search(searchable, query, k);
+    const std::size_t n_searchable = searchable.size();
+
+    // select: resolves each name against the loaded tools too, so a loaded
+    // `read` beats an on-demand `mcp__fs__read`, and is reported, not loaded.
+    std::vector<plan::Hit> hits;
+    std::vector<std::string> already;
+    if (scope && query.starts_with("select:")) {
+        const std::size_t n_on_demand = searchable.size();
+        for (auto& t : pick(scope->loaded)) searchable.push_back(std::move(t));
+        for (const auto& h : plan::search(searchable, query, k)) {
+            if (static_cast<std::size_t>(h.tool - searchable.data()) < n_on_demand)
+                hits.push_back(h);
+            else
+                already.push_back(h.tool->name.value);
+        }
+    } else {
+        hits = plan::search(searchable, query, k);
+    }
+    // A miss logs ok=1 like a hit; the count is what tells them apart.
+    AGT_LOG(Tool, Debug, "tool_search.result", "hits={} already={} searchable={} scoped={}",
+            hits.size(), already.size(), n_searchable, scope ? 1 : 0);
 
     ToolOutput out;
+    // No `loaded:` marker for these: this result loads nothing for them.
+    std::string already_note;
+    if (!already.empty()) {
+        already_note = "Already loaded, call directly:";
+        for (const auto& n : already) already_note += " " + n;
+        already_note += ".";
+    }
     if (hits.empty()) {
-        // select: of a tool that is already loaded would read as "it doesn't
-        // exist". Say it's there instead. No `loaded:` marker: this result
-        // loads nothing.
-        if (scope && query.starts_with("select:")) {
-            const auto loaded = pick(scope->loaded);
-            if (const auto have = plan::search(loaded, query, k); !have.empty()) {
-                out.text = "Already loaded, call directly:";
-                for (const auto& h : have) out.text += " " + h.tool->name.value;
-                out.text += ".";
-                return out;
-            }
+        if (!already_note.empty()) {
+            out.text = std::move(already_note);
+            return out;
         }
         out.text = "No tools matched \"" + query + "\". Try other words, the server's "
-                   "name, or select:<exact_name>. " + std::to_string(searchable.size())
+                   "name, or select:<exact_name>. " + std::to_string(n_searchable)
                  + " tools are searchable.";
         return out;
     }
@@ -193,6 +213,7 @@ ExecResult run_search(const std::vector<ToolDef>& catalog,
     // model call it right away by name.
     out.text = std::to_string(hits.size()) + (hits.size() == 1 ? " tool" : " tools")
              + " loaded for this conversation. Call them by name.\n";
+    if (!already_note.empty()) out.text += already_note + "\n";
     for (const auto& h : hits) {
         const auto& t = *h.tool;
         std::string desc = t.description;
