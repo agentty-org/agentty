@@ -10,7 +10,7 @@
 namespace agentty::prefill {
 
 std::string system_prompt_for(Io io, const provider::Selection& selection,
-                              std::optional<prefill::Reach> reach) {
+                              const prefill::Reach& reach) {
     // An ACP backend is a delegated agent, not a model wire transport. Its
     // session owns instructions; provider::Request.system_prompt is ignored.
     if (selection.kind == provider::Kind::ExternalAcp) return {};
@@ -47,11 +47,10 @@ std::string system_prompt_for(Io io, const provider::Selection& selection,
 std::string system_prompt_for(Io io, const provider::Selection& selection,
                               const prefill::Config& config,
                               std::string_view custom_identity,
-                              std::optional<prefill::Reach> reach) {
+                              const prefill::Reach& reach) {
     if (selection.kind == provider::Kind::ExternalAcp) return {};
     const Composition c{config.identity, config.sections, custom_identity,
-                        !prefill::advertises_tools(config),
-                        reach.value_or(Reach{config.tools, true})};
+                        !prefill::advertises_tools(config), reach};
     return with_overlay(compose(c, gather(io, c.sections)),
                         selection.kind != provider::Kind::OpenAI ? "anthropic"
                         : selection.is_oauth_native()            ? "chatgpt"
@@ -98,9 +97,9 @@ std::string local_prefill_notice(const provider::Selection& selection, std::stri
                    : std::string{"Settings \xe2\x86\x92 Prefill \xe2\x86\x92 Profile"});
 }
 
-std::string local_system_prompt(Io io, std::optional<prefill::Reach> reach) {
+std::string local_system_prompt(Io io, const prefill::Reach& reach) {
     const auto c = prefill::apply_profile({}, prefill::Profile::Local);
-    return compose({c.identity, c.sections, {}, false, reach.value_or(Reach{c.tools, true})},
+    return compose({c.identity, c.sections, {}, false, reach},
                    gather(io, c.sections));
 }
 

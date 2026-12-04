@@ -6,11 +6,15 @@
 #include "agentty/prefill/compose.hpp"
 #include "agentty/prefill/blocks/identity.hpp"
 #include "agentty/prefill/blocks/no_tools.hpp"
+#include "agentty/prefill/sections.hpp"
 #include "agentty/prefill/tool_mentions.hpp"
 
+#include <array>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace agentty::prefill {
 
@@ -44,8 +48,28 @@ constexpr std::string_view kLearnedIntro =
     "Facts you previously stored{?remember} via the `@remember` tool{/}. Each "
     "line is prefixed with the record id{?forget} — pass that id to "
     "`@forget` if the fact is no longer true{/}.\n";
-static_assert(mentions::fault(kLearnedIntro).empty(), mentions::fault(kLearnedIntro));
+AGENTTY_STATIC_ASSERT_MSG(mentions::fault(kLearnedIntro).empty(), mentions::fault(kLearnedIntro));
 static_assert(mentions::needs(mentions::parse(kLearnedIntro)).empty());
+
+// The parsed fixed blocks and identity lines, built once per process: the
+// text is constant, so only the render follows the request's reach.
+struct ParsedBlocks {
+    std::array<std::optional<mentions::Marked>, kSections.size()> sections;
+    mentions::Marked agentty_identity, compact_identity, learned_intro;
+};
+[[nodiscard]] const ParsedBlocks& parsed() {
+    static const ParsedBlocks p = [] {
+        ParsedBlocks out;
+        for (Section s : kSections)
+            if (const auto t = marked_block(s))
+                out.sections[std::to_underlying(s)] = mentions::parse_checked(*t);
+        out.agentty_identity = mentions::parse_checked(blocks::kAgenttyIdentity);
+        out.compact_identity = mentions::parse_checked(blocks::kCompactIdentity);
+        out.learned_intro = mentions::parse_checked(kLearnedIntro);
+        return out;
+    }();
+    return p;
+}
 
 [[nodiscard]] std::string memory_block(const Inputs& in, bool claude_md, bool learned,
                                        const Reach& tools) {
@@ -72,7 +96,7 @@ static_assert(mentions::needs(mentions::parse(kLearnedIntro)).empty());
     auto emit_learned = [&](const char* tag, const LearnedMemory& l) {
         if (shows_none(l)) return;
         m << "<learned-memory scope=\"" << tag << "\">\n"
-          << mentions::render(kLearnedIntro, tools);
+          << mentions::render(parsed().learned_intro, tools);
         for (const auto& line : l.lines)
             m << prefill::escape_closing_tags(line) << "\n";
         if (l.dropped > 0)
@@ -260,17 +284,19 @@ std::string compose(const Composition& c, const Inputs& in) {
     std::ostringstream oss;
     switch (c.identity) {
         case pf::Identity::Agentty:
-            oss << mentions::render(blocks::kAgenttyIdentity, c.reach) << '\n'; break;
+            oss << mentions::render(parsed().agentty_identity, c.reach) << '\n'; break;
         case pf::Identity::Compact:
-            oss << mentions::render(blocks::kCompactIdentity, c.reach) << '\n'; break;
+            oss << mentions::render(parsed().compact_identity, c.reach) << '\n'; break;
         case pf::Identity::None:    break;
         case pf::Identity::Custom:  oss << c.custom_identity << "\n\n"; break;
     }
     const auto emit = [&](S s) {
         if (auto t = fixed(s); !t.empty()) oss << t << '\n';
     };
+    // A request that reaches no tool says so, whatever its caller set.
+    const bool no_tools = c.no_tools || !c.reach.any;
     const auto emit_with_no_tools = [&](S s, std::string_view bullet) {
-        if (auto t = fixed(s); !t.empty()) oss << with_no_tools_line(t, bullet, c.no_tools) << '\n';
+        if (auto t = fixed(s); !t.empty()) oss << with_no_tools_line(t, bullet, no_tools) << '\n';
     };
     emit(S::FileEditing);
     emit(S::Shell);
@@ -399,6 +425,23 @@ std::string smart_mode_block(smart::Complexity cx) {
         "task(agent_type:\"tester\"); critical review \u2192 "
         "task(agent_type:\"reviewer\"). Start wide, then narrow.\n"}
         + budget + "\n</smart-mode>";
+}
+
+const mentions::Marked* parsed_block(Section s) {
+    const auto& m = parsed().sections[std::to_underlying(s)];
+    return m ? &*m : nullptr;
+}
+
+std::optional<std::string> fixed_text(Section s, const Reach& on) {
+    const auto* m = parsed_block(s);
+    if (!m) return std::nullopt;
+    return fixed_text(*m, on);
+}
+
+std::string section_note(Section s, const Reach& on) {
+    if (!sends_dynamic(s, on)) return "`skill` or `read` off: not sent";
+    const auto* m = parsed_block(s);
+    return m ? fixed_note(*m, on) : std::string{};
 }
 
 bool sends_smart_mode(const prefill::Config& c, bool orchestrating) noexcept {

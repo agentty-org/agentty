@@ -148,15 +148,15 @@ std::vector<std::string> learned_ids_in_prompt(SectionSet shown) {
     return ids;
 }
 
-std::string default_system_prompt(Io io, bool lean, std::optional<Reach> reach) {
+std::string default_system_prompt(Io io, bool lean, const Reach& reach) {
     Composition c = lean ? Composition{Identity::Agentty, kLeanSections, {}}
                          : Composition{default_config().identity, default_config().sections, {}};
-    if (reach) c.reach = *reach;
+    c.reach = reach;
     return compose(c, gather(io, c.sections));
 }
 
 std::string system_prompt_with_overlay(Io io, std::string_view provider_id, bool lean,
-                                       std::optional<Reach> reach) {
+                                       const Reach& reach) {
     return with_overlay(default_system_prompt(io, lean, reach), provider_id);
 }
 

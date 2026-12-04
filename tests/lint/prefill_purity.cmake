@@ -23,6 +23,7 @@ endif()
 set(_pure
     "${ROOT}/include/agentty/prefill/compose.hpp"
     "${ROOT}/include/agentty/prefill/tool_mentions.hpp"
+    "${ROOT}/include/agentty/prefill/sections.hpp"
     "${ROOT}/src/prefill/compose.cpp"
     "${ROOT}/src/prefill/blocks.cpp")
 # Every block header: text only.
@@ -30,7 +31,7 @@ file(GLOB_RECURSE _blocks "${ROOT}/include/agentty/prefill/blocks/*.hpp")
 list(APPEND _pure ${_blocks})
 
 # What a composing file may include from agentty; any other agentty header fails.
-set(_allowed "^agentty/(domain/|prefill/compose\\.hpp$|prefill/tool_mentions\\.hpp$|prefill/blocks/)")
+set(_allowed "^agentty/(domain/|prefill/compose\\.hpp$|prefill/tool_mentions\\.hpp$|prefill/sections\\.hpp$|prefill/blocks/)")
 
 set(_offenders "")
 foreach(_f IN LISTS _pure)

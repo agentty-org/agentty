@@ -21,31 +21,31 @@
 // changes only when the tool list itself changes, which both providers'
 // caches put before the system prompt: a reach change costs no extra miss.
 //
+// A name a selection can turn on, written in backticks (`test`, `todo`), is
+// read as a tool and must be marked; prose about the concept says it without
+// backticks.
+//
 // fault() is the build-time check (blocks.cpp): an unknown name, a broken
-// guard, or a tool named without its mark is a compile error. Pure; parsing
-// and rendering allocate.
+// guard, or a tool named without its mark is a compile error. This header is
+// the engine only; which block is which section is prefill/sections.hpp.
+// Pure; parsing and rendering allocate.
 
 #include <cstddef>
 #include <exception>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "agentty/domain/prefill_config.hpp"
-#include "agentty/prefill/blocks/compact/conversation_memory.hpp"
-#include "agentty/prefill/blocks/compact/doing_work.hpp"
-#include "agentty/prefill/blocks/compact/output_rules.hpp"
-#include "agentty/prefill/blocks/compact/tool_rules.hpp"
-#include "agentty/prefill/blocks/context/memory_tools.hpp"
-#include "agentty/prefill/blocks/instructions/big_codebases.hpp"
-#include "agentty/prefill/blocks/instructions/context_economy.hpp"
-#include "agentty/prefill/blocks/instructions/file_editing.hpp"
-#include "agentty/prefill/blocks/instructions/in_house_languages.hpp"
-#include "agentty/prefill/blocks/instructions/output_formatting.hpp"
-#include "agentty/prefill/blocks/instructions/search_strategy.hpp"
-#include "agentty/prefill/blocks/instructions/shell.hpp"
-#include "agentty/prefill/blocks/instructions/tool_batching.hpp"
+
+// static_assert with a computed message (P2741: GCC 14, Clang 17) where the
+// compiler takes one, so a markup fault names the block and the text near
+// it; a plain static_assert elsewhere (MSVC), which still fails the build.
+#if defined(__cpp_static_assert) && __cpp_static_assert >= 202306L
+#define AGENTTY_STATIC_ASSERT_MSG(cond, msg) static_assert(cond, msg)
+#else
+#define AGENTTY_STATIC_ASSERT_MSG(cond, msg) static_assert(cond)
+#endif
 
 namespace agentty::prefill::mentions {
 
@@ -59,8 +59,6 @@ namespace agentty::prefill::mentions {
     return on.has(name);
 }
 
-// Every tool on, and tool_search on the wire: renders each block as written.
-inline constexpr Reach kEverything{ToolSelection{detail::kAllTools}, true};
 
 struct Guard {
     std::vector<std::string_view> tools;
@@ -99,11 +97,12 @@ namespace detail {
 // `search(`) or, being unmistakable, any name with an underscore.
 [[nodiscard]] constexpr bool reads_as_tool(std::string_view t, std::size_t i,
                                            std::string_view name) noexcept {
-    if (!known(name)) return false;
+    // The table lookup last: most words are neither spanned nor snake_case,
+    // and the build-time proofs parse every block many times.
     const std::size_t end = i + name.size();
     const bool spanned = i > 0 && t[i - 1] == '`' && end < t.size()
         && (t[end] == '`' || t[end] == '.' || t[end] == '(');
-    return spanned || name.find('_') != std::string_view::npos;
+    return (spanned || name.find('_') != std::string_view::npos) && known(name);
 }
 
 [[nodiscard]] constexpr std::string near(std::string_view t, std::size_t i) {
@@ -157,7 +156,13 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
     };
     std::size_t i = 0;
     while (i < t.size()) {
-        if (t.substr(i, 2) == "{?") {
+        const char c = t[i];
+        // Dispatch on one character first: a substr compare per character
+        // blew clang's and MSVC's constexpr step budget.
+        if (c != '{' && c != '@' && !detail::ident(c)) { ++i; continue; }
+        const char next = i + 1 < t.size() ? t[i + 1] : '\0';
+        const char third = i + 2 < t.size() ? t[i + 2] : '\0';
+        if (c == '{' && next == '?') {
             const auto close = t.find('}', i + 2);
             if (close == std::string_view::npos) return fail("unclosed {? condition", i);
             Guard guard{{}, g, fb};
@@ -178,14 +183,14 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
             i = lit = close + 1;
             continue;
         }
-        if (t.substr(i, 3) == "{:}") {
+        if (c == '{' && next == ':' && third == '}') {
             if (g < 0 || fb) return fail("{:} outside a guard's text", i);
             flush(i);
             fb = true;
             i = lit = i + 3;
             continue;
         }
-        if (t.substr(i, 3) == "{/}") {
+        if (c == '{' && next == '/' && third == '}') {
             if (g < 0) return fail("{/} closes no guard", i);
             flush(i);
             fb = detail::at(m, g).parent_fallback;
@@ -193,8 +198,8 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
             i = lit = i + 3;
             continue;
         }
-        if (t[i] == '@') {
-            if (i + 1 < t.size() && t[i + 1] == '@') {
+        if (c == '@') {
+            if (next == '@') {
                 flush(i + 1);
                 i = lit = i + 2;
                 continue;
@@ -211,7 +216,7 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
             i = lit = i + 1 + name.size();
             continue;
         }
-        if (detail::ident(t[i]) && (i == 0 || !detail::ident(t[i - 1]))) {
+        if (detail::ident(c) && (i == 0 || !detail::ident(t[i - 1]))) {
             const auto name = detail::run_at(t, i);
             if (detail::reads_as_tool(t, i, name))
                 return fail("tool `" + std::string{name} + "` named without its mark: write @"
@@ -260,7 +265,8 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
 }
 
 // The off tools that made a reached guard fall back, once each: what the pane
-// shows next to a section.
+// shows next to a section. A guard nested in one that already fell back is
+// not reached, so only the outermost failing tools are named.
 [[nodiscard]] constexpr std::vector<std::string_view> fell_back(const Marked& m,
                                                                 const Reach& on) {
     std::vector<std::string_view> out;
@@ -284,72 +290,3 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
 }
 
 } // namespace agentty::prefill::mentions
-
-namespace agentty::prefill {
-
-// The marked text of each fixed section, or nothing for a section built from
-// Inputs or per turn. A switch without default: -Wswitch names a section left out.
-[[nodiscard]] constexpr std::optional<std::string_view> marked_block(Section s) {
-    switch (s) {
-        case Section::FileEditing:        return blocks::kFileEditing;
-        case Section::Shell:              return blocks::kShell;
-        case Section::OutputFormatting:   return blocks::kOutputFormatting;
-        case Section::ToolBatching:       return blocks::kToolBatching;
-        case Section::SearchStrategy:     return blocks::kSearchStrategy;
-        case Section::ContextEconomy:     return blocks::kContextEconomy;
-        case Section::BigCodebases:       return blocks::kBigCodebases;
-        case Section::InHouseLanguages:   return blocks::kInHouseLanguages;
-        case Section::ConversationMemory: return blocks::kConversationMemory;
-        case Section::ToolRules:          return blocks::kToolRules;
-        case Section::DoingWork:          return blocks::kDoingWork;
-        case Section::OutputRules:        return blocks::kOutputRules;
-        case Section::MemoryTools:        return blocks::kMemoryTools;
-        case Section::Environment:
-        case Section::SandboxStanza:
-        case Section::ShellNotes:
-        case Section::AgentsMd:
-        case Section::ClaudeMd:
-        case Section::LearnedMemory:
-        case Section::Skills:
-        case Section::SmartMode:          return std::nullopt;
-    }
-    std::terminate();
-}
-
-// A fixed section's text for the tools in `on`, or nothing when it is not
-// sent: the section is not fixed, or it needs a tool that is off.
-[[nodiscard]] constexpr std::optional<std::string> fixed_text(Section s, const Reach& on) {
-    const auto marked = marked_block(s);
-    if (!marked) return std::nullopt;
-    const auto m = mentions::parse_checked(*marked);
-    if (!mentions::sendable(m, on)) return std::nullopt;
-    return mentions::render(m, on);
-}
-
-// Whether a section built per turn is sent with the tools in `on`. The skills
-// catalog tells the model to load a skill with `skill` and `read` its files.
-[[nodiscard]] constexpr bool sends_dynamic(Section s, const Reach& on) noexcept {
-    return s != Section::Skills || (on.has("skill") && on.has("read"));
-}
-
-// What the pane says about a section under the tools in `on`: "" when it is
-// sent as written, else why it is shorter or not sent ("`task` off: shorter").
-[[nodiscard]] constexpr std::string section_note(Section s, const Reach& on) {
-    const auto join = [](const std::vector<std::string_view>& names) {
-        std::string out;
-        for (auto n : names) out += (out.empty() ? "`" : ", `") + std::string{n} + "`";
-        return out;
-    };
-    if (!sends_dynamic(s, on)) return "`skill` or `read` off: not sent";
-    const auto marked = marked_block(s);
-    if (!marked) return {};
-    const auto m = mentions::parse_checked(*marked);
-    std::vector<std::string_view> missing;
-    for (auto n : mentions::needs(m)) if (!mentions::sent(on, n)) missing.push_back(n);
-    if (!missing.empty()) return join(missing) + " off: not sent";
-    const auto fell = mentions::fell_back(m, on);
-    if (!fell.empty()) return join(fell) + " off: shorter";
-    return {};
-}
-
-} // namespace agentty::prefill

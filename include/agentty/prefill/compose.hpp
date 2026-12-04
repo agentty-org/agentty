@@ -30,10 +30,11 @@ struct Composition {
     std::string_view custom_identity;
     // No tool is advertised: the formatting text that is on tells the model so.
     bool no_tools = false;
-    // What the request lets the model reach: its pool's natives and whether
-    // its plan sends tool_search. Everything by default, which renders every
-    // block exactly as written; a request builder passes its plan's reach.
-    prefill::Reach reach{prefill::ToolSelection{prefill::detail::kAllTools}, true};
+    // What the request lets the model reach: its pool's natives, whether its
+    // plan sends tool_search, and whether it carries any tool. Nothing by
+    // default, so a builder that forgets its plan names no tool; a request
+    // passes tool_loading::reach_of, the gauge kReachEverything.
+    prefill::Reach reach;
 };
 
 // The sections a subagent gets: the parent's operational discipline without

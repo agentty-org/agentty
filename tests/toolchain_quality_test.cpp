@@ -36,6 +36,7 @@
 #include "agentty/prefill/budget.hpp"
 #include "agentty/prefill/compose.hpp"
 #include "agentty/prefill/gather.hpp"
+#include "agentty/prefill/sections.hpp"
 #include "agentty/prefill/tool_mentions.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/tool/registry.hpp"

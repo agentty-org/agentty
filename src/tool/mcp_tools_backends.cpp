@@ -1092,8 +1092,8 @@ std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
         "tool calls in one message run together).{?grep,read} Prefer @grep"
         "{?find_definition} / @find_definition{/} / `@read` with a symbol or line "
         "range over reading whole files.{/}";
-    static_assert(prefill::mentions::fault(kBudgetHint).empty(),
-                  prefill::mentions::fault(kBudgetHint));
+    AGENTTY_STATIC_ASSERT_MSG(prefill::mentions::fault(kBudgetHint).empty(),
+                              prefill::mentions::fault(kBudgetHint));
     base += "\n\nBUDGET: at most " + std::to_string(max_turns) + " turns and "
           + std::to_string(wall.count() / 60) + " minutes."
           + prefill::mentions::render(kBudgetHint, reach);
@@ -1547,10 +1547,11 @@ provider::StreamResult run_one_completion(Thread& thread,
         tr.mode   = tools::tool_loading::current();
         auto plan = tools::tool_loading::plan_into(tr, req.tools);
         // The prompt names only what this plan lets the subagent reach. The
-        // forced final report keeps the run's text (its cached prefix); only
-        // its tools go.
+        // forced final report carries no tools, so its text names none and
+        // says so (dropping the tools already changes the cached prefix).
         req.system_prompt = subagent_system_prompt(IoAccess::grant(), type, max_turns, wall,   // subagent runs on a tool worker
-                                                   tools::tool_loading::reach_of(tr.pool, plan));
+                                                   no_tools ? prefill::Reach{}
+                                                            : tools::tool_loading::reach_of(tr.pool, plan));
         if (search_scope) *search_scope = no_tools ? SearchScope{} : std::move(plan.scope);
     }
     // The forced final report: no tools on the wire, so the model can only

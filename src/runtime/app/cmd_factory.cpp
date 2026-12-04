@@ -1485,8 +1485,8 @@ Cmd launch_stream(Model& m) {
             if (!tools_disabled_by_capability) {
                 // Every enabled tool stays callable; the plan decides which
                 // schemas ride this request and which the model finds with
-                // tool_search (#98). The pool is the one the prompt was
-                // composed against, so the text names only tools it holds.
+                // tool_search (#98). The prompt is composed below, against
+                // what this plan lets the model reach.
                 tools::tool_loading::Request tr;
                 tr.pool = std::move(tool_pool);
                 tr.loaded = std::move(loaded_tools);

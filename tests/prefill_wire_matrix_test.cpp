@@ -253,3 +253,22 @@ TEST_CASE("wire matrix: a mid-thread load changes the prompt only with tool_sear
               at + ": all loaded, the prompt no longer names tool_search");
     }
 }
+
+// Requests that carry no tool (compaction, ACP's tool-free retry, a model
+// without tools, a subagent's final report) compose against an empty reach:
+// every preset's text then names no tool and, where it has a formatting
+// block, tells the model it has none.
+TEST_CASE("wire matrix: a tool-less request names no tool and says so") {
+    const auto in = pf::gather(io(), pf::kAllSections);
+    for (pf::Profile p : pf::kProfiles) {
+        if (p == pf::Profile::Custom) continue;
+        const auto cfg = pf::apply_profile({}, p);
+        const auto text = pf::compose({cfg.identity, cfg.sections, {}, false, pf::Reach{}}, in);
+        const std::string at{pf::to_string(p)};
+        check(named_in(text).empty(), at + ": a tool-less request names a tool");
+        const bool formats = cfg.sections.has(pf::Section::OutputFormatting)
+                          || cfg.sections.has(pf::Section::OutputRules);
+        check(!formats || text.find("No tools are available") != std::string::npos,
+              at + ": a tool-less request is not told it has no tools");
+    }
+}

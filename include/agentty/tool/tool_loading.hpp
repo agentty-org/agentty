@@ -6,7 +6,7 @@
 // settings.json and edited in the TUI, but read on turn workers (TUI, `agentty
 // run`, subagents, ACP), so it lives in one process-wide slot.
 
-#include <functional>
+#include <concepts>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -86,8 +86,15 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out);
 
 // The pool a caller would hand plan_into: every tool in `catalog` that the
 // settings do not withhold and `keep` accepts. Prompt and plan both use it.
-[[nodiscard]] std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog,
-                                                  std::function_ref<bool(const ToolDef&)> keep);
+// A template, not std::function_ref: libc++ and MSVC's STL lack it, and the
+// release (Alpine, clang 22 on libstdc++ 15) and Windows builds use them.
+template <std::predicate<const ToolDef&> Keep>
+[[nodiscard]] std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog, Keep keep) {
+    std::vector<const ToolDef*> pool;
+    for (const auto& t : catalog)
+        if (!withheld_by_policy(t) && keep(t)) pool.push_back(&t);
+    return pool;
+}
 
 // Fill the Plugins pane's view of loading (#98): counts, cost, and which
 // tools are on demand, as a fresh thread on the ACTIVE provider would see

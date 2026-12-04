@@ -99,7 +99,7 @@ int do_capture(const std::string& out_path,
 
     provider::anthropic::Request req;
     req.model         = model.empty() ? std::string{"claude-sonnet-4-5"} : model;
-    req.system_prompt = prefill::default_system_prompt(::agentty::IoAccess::grant());
+    req.system_prompt = prefill::default_system_prompt(::agentty::IoAccess::grant(), false, ::agentty::prefill::kReachEverything);
     req.messages      = t.messages;
     req.max_tokens    = provider::kSafeMaxTokens;
     req.auth          = hdr;

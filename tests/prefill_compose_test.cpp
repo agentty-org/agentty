@@ -9,6 +9,7 @@
 #include "agentty/prefill/gather.hpp"
 #include "agentty/prefill/policy.hpp"
 #include "agentty/provider/selection.hpp"
+#include "agentty/tool/subagent.hpp"
 
 #include <string>
 #include <string_view>
@@ -21,10 +22,15 @@ auto io() { return ::agentty::IoAccess::grant(); }
 // The test process's world, read once; compose() and measure() are pure over it.
 pf::Inputs world() { return pf::gather(io(), pf::kAllSections); }
 
+// A preset's text as written: everything reachable, as the gauge prices it.
 pf::Composition of(pf::Profile p) {
     const auto c = pf::apply_profile({}, p);
-    return {c.identity, c.sections, {}};
+    return {c.identity, c.sections, {}, false, pf::kReachEverything};
 }
+constexpr const pf::Reach& kAll = pf::kReachEverything;
+// What the TUI turn would pass for a config on a provider that sends
+// tool_search: its tools reachable.
+pf::Reach reach(const pf::Config& c) { return pf::assumed_reach(c); }
 
 bool has(const std::string& s, std::string_view needle) {
     return s.find(needle) != std::string::npos;
@@ -33,10 +39,10 @@ bool has(const std::string& s, std::string_view needle) {
 } // namespace
 
 TEST_CASE("default_system_prompt is compose() over the agentty and lean sets") {
-    check(pf::default_system_prompt(io(), false) == pf::compose(of(pf::Profile::Agentty), world()),
+    check(pf::default_system_prompt(io(), false, kAll) == pf::compose(of(pf::Profile::Agentty), world()),
           "full prompt == agentty preset");
-    check(pf::default_system_prompt(io(), true)
-              == pf::compose({pf::Identity::Agentty, pf::kLeanSections, {}}, world()),
+    check(pf::default_system_prompt(io(), true, kAll)
+              == pf::compose({pf::Identity::Agentty, pf::kLeanSections, {}, false, kAll}, world()),
           "lean prompt == kLeanSections");
 }
 
@@ -49,7 +55,7 @@ TEST_CASE("each tagged section follows its flag") {
                 S::DoingWork, S::OutputRules, S::Environment, S::ShellNotes,
                 S::MemoryTools}) {
         const std::string open = "<" + std::string{pf::tag_name(s)} + ">\n";
-        pf::Composition with{pf::Identity::None, pf::SectionSet{s}, {}};
+        pf::Composition with{pf::Identity::None, pf::SectionSet{s}, {}, false, kAll};
         pf::Composition without = of(pf::Profile::Agentty);
         without.sections = without.sections | of(pf::Profile::Local).sections;
         without.sections.set(s, false);
@@ -71,7 +77,7 @@ TEST_CASE("compose emits the user's blocks from Inputs only") {
     in.skills = "<skills>\nSKILL-LINE\n</skills>";
     in.sandbox = pf::SandboxFacts{agentty::sandbox_cfg::NetMode::None, {}, {"HOST-LIMIT"}};
 
-    const pf::Composition all{pf::Identity::None, pf::kAllSections, {}};
+    const pf::Composition all{pf::Identity::None, pf::kAllSections, {}, false, kAll};
     const auto text = pf::compose(all, in);
     for (std::string_view m : {"cwd: /work/proj", "GLOBAL-RULES", "ROOT-RULES", "PACKAGE-RULES",
                                "USER-NOTES", "PROJECT-NOTES", "LOCAL-NOTES", "[aa11] USER-FACT",
@@ -87,7 +93,7 @@ TEST_CASE("compose emits the user's blocks from Inputs only") {
           "AGENTS.md tiers precede CLAUDE.md, lowest precedence first");
 
     // An off section shows nothing of its input.
-    const auto bare = pf::compose({pf::Identity::None, pf::SectionSet{pf::Section::FileEditing}, {}}, in);
+    const auto bare = pf::compose({pf::Identity::None, pf::SectionSet{pf::Section::FileEditing}, {}, false, kAll}, in);
     for (std::string_view m : {"/work/proj", "ROOT-RULES", "USER-NOTES", "USER-FACT", "SKILL-LINE", "HOST-LIMIT"})
         check(!has(bare, m), std::string{"off hides "} + std::string{m});
 
@@ -121,14 +127,14 @@ TEST_CASE("agents_md_block wraps, orders and escapes the tiers") {
 
 TEST_CASE("identity variants") {
     const pf::SectionSet none{};
-    check(pf::compose({pf::Identity::None, none, {}}, world()).empty(), "none profile is empty");
+    check(pf::compose({pf::Identity::None, none, {}, false, kAll}, world()).empty(), "none profile is empty");
     check(pf::compose(of(pf::Profile::None), world()).empty(), "none preset is empty");
-    const auto agentty = pf::compose({pf::Identity::Agentty, none, {}}, world());
-    const auto compact = pf::compose({pf::Identity::Compact, none, {}}, world());
+    const auto agentty = pf::compose({pf::Identity::Agentty, none, {}, false, kAll}, world());
+    const auto compact = pf::compose({pf::Identity::Compact, none, {}, false, kAll}, world());
     check(agentty.starts_with("You are agentty") && has(agentty, "Act, don't ask"), "agentty line");
     check(compact.starts_with("You are agentty") && has(compact, "Keep replies concise"), "compact line");
     check(compact.size() < agentty.size(), "compact is shorter");
-    check(pf::compose({pf::Identity::Custom, none, "I am a test persona."}, world())
+    check(pf::compose({pf::Identity::Custom, none, "I am a test persona.", false, kAll}, world())
               == "I am a test persona.\n\n",
           "custom identity is emitted verbatim");
 }
@@ -153,13 +159,14 @@ TEST_CASE("TUI prompt follows the prefill config on every provider") {
     const auto ollama = pr::parse_selection("ollama");
     const auto agentty_cfg = pf::default_config();
     const auto local_cfg = pf::apply_profile({}, pf::Profile::Local);
-    check(pf::system_prompt_for(io(), anthropic, agentty_cfg) == pf::system_prompt_for(io(), anthropic),
+    check(pf::system_prompt_for(io(), anthropic, agentty_cfg, {}, kAll)
+              == pf::system_prompt_for(io(), anthropic, kAll),
           "default config == today's hosted prompt");
-    check(pf::system_prompt_for(io(), ollama, local_cfg) == pf::system_prompt_for(io(), ollama),
+    check(pf::system_prompt_for(io(), ollama, local_cfg, {}, kAll) == pf::system_prompt_for(io(), ollama, kAll),
           "local config == today's local prompt");
-    check(pf::system_prompt_for(io(), ollama, agentty_cfg) == pf::default_system_prompt(io(), false),
+    check(pf::system_prompt_for(io(), ollama, agentty_cfg, {}, kAll) == pf::default_system_prompt(io(), false, kAll),
           "a local endpoint can take the full prompt");
-    check(pf::system_prompt_for(io(), anthropic, pf::apply_profile({}, pf::Profile::None)).empty(),
+    check(pf::system_prompt_for(io(), anthropic, pf::apply_profile({}, pf::Profile::None), {}, kAll).empty(),
           "none sends no text");
 }
 
@@ -171,21 +178,25 @@ TEST_CASE("TUI prompt says when no tool is available") {
     constexpr std::string_view note = "No tools are available";
     auto chat = pf::apply_profile({}, pf::Profile::Chat);
     check(!pf::advertises_tools(chat), "chat advertises nothing");
-    check(has(pf::system_prompt_for(io(), anthropic, chat), note), "chat carries the line");
-    check(!has(pf::system_prompt_for(io(), anthropic, pf::apply_profile({}, pf::Profile::Draft)), note),
-          "draft does not");
+    check(has(pf::system_prompt_for(io(), anthropic, chat, {}, reach(chat)), note), "chat carries the line");
+    const auto draft = pf::apply_profile({}, pf::Profile::Draft);
+    check(!has(pf::system_prompt_for(io(), anthropic, draft, {}, reach(draft)), note), "draft does not");
     chat.mcp = true;
-    check(!has(pf::system_prompt_for(io(), anthropic, chat), note), "MCP alone drops it");
+    check(!has(pf::system_prompt_for(io(), anthropic, chat, {}, reach(chat)), note), "MCP alone drops it");
     // The line lives in the formatting text; without one nothing is added.
     auto bare = pf::apply_profile({}, pf::Profile::Chat);
     bare.sections.set(pf::Section::OutputFormatting, false);
-    check(!has(pf::system_prompt_for(io(), anthropic, bare), note), "no section, no line");
+    check(!has(pf::system_prompt_for(io(), anthropic, bare, {}, reach(bare)), note), "no section, no line");
     // Compact formatting carries it inside <output-rules>.
     bare.sections.set(pf::Section::OutputRules, true);
-    const auto compact = pf::system_prompt_for(io(), anthropic, bare);
+    const auto compact = pf::system_prompt_for(io(), anthropic, bare, {}, reach(bare));
     check(has(compact, note) && compact.find(note) < compact.find("</output-rules>"),
           "compact formatting carries the line");
-    check(!has(pf::default_system_prompt(io(), false), note), "never in the default prompt");
+    check(!has(pf::default_system_prompt(io(), false, kAll), note), "never in the default prompt");
+    // A request that reaches nothing says so too, whatever the config: the
+    // compaction pass, ACP's tool-free retry, a subagent's final report.
+    check(has(pf::system_prompt_for(io(), anthropic, pf::default_config(), {}, pf::Reach{}), note),
+          "an empty reach carries the line");
 }
 
 // <smart-mode> is sent only when the row is on, Smart Mode orchestrates and
@@ -210,10 +221,10 @@ TEST_CASE("smart-mode block and when it is sent") {
           "the last sentence follows complexity");
 }
 
-// The composed prompt names a tool only when it is in Composition::tools
+// The composed prompt names a tool only when it is in Composition::reach
 // (tool_mentions.hpp): a whole-prompt scan, so text compose() adds at run time
 // (the learned-memory intro) is covered too, not only the fixed blocks.
-TEST_CASE("compose names no tool outside Composition::tools") {
+TEST_CASE("compose names no tool outside Composition::reach") {
     const auto in = world();
     auto all = of(pf::Profile::Agentty);
     all.sections = all.sections | of(pf::Profile::Local).sections;
@@ -274,16 +285,35 @@ TEST_CASE("provider overlays name no tool") {
     }
 }
 
+// Each built-in subagent type, with the reach its runner gives it (the same
+// gate, agent_tool_allowed): it is never told about a tool it lacks, and the
+// read-only types keep the advice they use most (one unguarded `shell`
+// mention used to drop context-economy and batching for them).
 TEST_CASE("the subagent prompt follows its tools") {
-    pf::Reach read_only{pf::ToolSelection{pf::detail::kAllTools}, true};
-    for (auto n : {"edit", "write", "apply_patch", "shell", "task", "move", "remove"})
-        read_only.natives.set_tool(n, false);
-    const auto text = pf::default_system_prompt(io(), true, read_only);
-    check(!has(text, "`task`"), "a subagent is never told to fan out `task`");
-    check(!has(text, "`edit`") && !has(text, "`write`"), "read-only: no edit/write advice");
-    check(!has(text, "<file-editing>") && !has(text, "<shell>"),
-          "read-only: the blocks that need edit or shell are not sent");
-    check(has(text, "<search-strategy>"), "read-only keeps search advice");
+    const auto reach_of_type = [](std::string_view type) {
+        pf::Reach r;
+        r.any = true;
+        for (const auto& e : pf::kToolTable)
+            if (agentty::tools::subagent::agent_tool_allowed(io(), type, e.name))
+                r.natives.set_tool(e.name, true);
+        return r;
+    };
+    for (std::string_view type : {"explorer", "reviewer"}) {
+        const auto r = reach_of_type(type);
+        const auto text = pf::default_system_prompt(io(), true, r);
+        const std::string at{type};
+        check(!r.natives.enabled("shell") && !r.natives.enabled("edit"), at + " is read-only");
+        check(!has(text, "`task`") && !has(text, "`edit`") && !has(text, "`write`")
+                  && !has(text, "`shell`"),
+              at + ": names no tool it lacks");
+        check(!has(text, "<file-editing>") && !has(text, "<shell>"),
+              at + ": the blocks that need edit or shell are not sent");
+        for (auto keep : {"<search-strategy>", "<context-economy>", "<tool-batching>", "<big-codebases>"})
+            check(has(text, keep), at + ": keeps " + keep);
+    }
+    const auto coder = pf::default_system_prompt(io(), true, reach_of_type("coder"));
+    check(has(coder, "<file-editing>") && has(coder, "<shell>"), "coder keeps editing and shell advice");
+    check(!has(coder, "`task`"), "coder is never told to fan out `task`");
 }
 
 TEST_CASE("AGENTTY_PREFILL_PROFILE parsing") {

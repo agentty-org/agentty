@@ -4,6 +4,7 @@
 
 #include "agentty/prefill/compose.hpp"
 #include "agentty/prefill/blocks/identity.hpp"
+#include "agentty/prefill/sections.hpp"
 #include "agentty/prefill/tool_mentions.hpp"
 #include "agentty/tool/registry.hpp"
 #include "agentty/tool/tool_plan.hpp"
@@ -25,12 +26,13 @@ namespace {
 
 [[nodiscard]] std::size_t bytes_of(const Inputs& in, pf::Identity id, pf::SectionSet s,
                                    std::string_view custom = {}, bool no_tools = false) {
-    return compose({id, s, custom, no_tools}, in).size();
+    // Every block as written: tally() renders the tool-dependent ones itself.
+    return compose({id, s, custom, no_tools, pf::kReachEverything}, in).size();
 }
 
 // The learned-memory bytes with `tool` off: what its clauses cost when on.
 [[nodiscard]] std::size_t learned_without(const Inputs& in, std::string_view tool) {
-    Composition c{pf::Identity::None, {S::LearnedMemory}};
+    Composition c{pf::Identity::None, {S::LearnedMemory}, {}, false, pf::kReachEverything};
     c.reach.natives.set_tool(tool, false);
     return compose(c, in).size();
 }
@@ -105,9 +107,7 @@ PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
     PrefillTally t;
     // Agentty's own text names tools, so it is rendered against the config's
     // tools (a few KB of constexpr text: cheap enough for every toggle).
-    // Whether tool_search rides is the plan's call, per provider and model;
-    // the gauge assumes it does, which prices a clause at most a sentence long.
-    const pf::Reach reach{c.tools, true};
+    const pf::Reach reach = pf::assumed_reach(c);
     const auto id = c.identity == pf::Identity::Agentty
         ? mentions::render(blocks::kAgenttyIdentity, reach).size() + 1
         : c.identity == pf::Identity::Compact

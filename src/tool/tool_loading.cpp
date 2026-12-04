@@ -528,15 +528,9 @@ prefill::Reach reach_of(const std::vector<const ToolDef*>& pool, const plan::Pla
     for (const ToolDef* t : pool)
         if (t->origin == ToolOrigin::Native) r.natives.set_tool(t->name.value, true);
     r.search = plan.search;
+    r.any = !pool.empty();
     return r;
 }
 
-std::vector<const ToolDef*> pool_of(const std::vector<ToolDef>& catalog,
-                                    std::function_ref<bool(const ToolDef&)> keep) {
-    std::vector<const ToolDef*> pool;
-    for (const auto& t : catalog)
-        if (!withheld_by_policy(t) && keep(t)) pool.push_back(&t);
-    return pool;
-}
 
 } // namespace agentty::tools::tool_loading
