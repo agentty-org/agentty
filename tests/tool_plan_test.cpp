@@ -260,8 +260,10 @@ TEST_CASE("tool search: select: prefers an exact full name over another tool's b
     const auto h = tp::search(cat, "select:read", 5);
     REQUIRE(h.size() == 1);
     CHECK(h[0].tool->name.value == "read");
-    // With no exact name, the bare name still resolves.
-    const auto b = tp::search({ext("fs", "read", "x")}, "select:read", 5);
+    // With no exact name, the bare name still resolves. Named, not a
+    // temporary: a Hit points into the catalog.
+    const std::vector<ToolDef> only_fs{ext("fs", "read", "x")};
+    const auto b = tp::search(only_fs, "select:read", 5);
     REQUIRE(b.size() == 1);
     CHECK(b[0].tool->name.value == "mcp__fs__read");
 }
