@@ -141,10 +141,11 @@ TEST_CASE("wire matrix: the prompt names only tools the request can reach") {
                                      + std::string{tp::to_string(mode)};
 
                 // On the wire and callable now; Anthropic's deferred entries
-                // are on demand (defer_loading) and count as such.
+                // are on demand (defer_loading) and count as such. Read from
+                // the encoded specs: plan_into nulls Plan::wire's pointers.
                 std::vector<std::string> wire, deferred;
-                for (const auto& pl : b.plan.wire)
-                    (pl.deferred ? deferred : wire).push_back(pl.tool->name.value);
+                for (const auto& s : b.specs)
+                    (s.defer_loading ? deferred : wire).push_back(s.name);
                 const bool search = contains(wire, tp::kSearchToolName);
                 const auto& od = b.plan.scope.on_demand;
                 for (const auto& n : deferred)
