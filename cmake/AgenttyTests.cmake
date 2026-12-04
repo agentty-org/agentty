@@ -1090,7 +1090,9 @@ agentty_finalize_tests()
 # the tools: the prompt-vs-wire matrix, the planner, tool_search, the
 # encoders, schemas, and every built-in tool end to end. Doctest suites in
 # agentty_tests run by source file, one ctest each; folded tests are labelled
-# in place. Each test still runs in the full suite as before.
+# in place. The per-file entries repeat cases the full suite already runs
+# one by one, so they also carry `rerun`: a full run passes `-LE rerun` and
+# reports each failure once.
 set(_TOOLCHAIN_SUITES
     prefill_wire_matrix_test toolchain_quality_test prefill_compose_test prefill_budget_test
     prefill_config_test
@@ -1098,7 +1100,7 @@ set(_TOOLCHAIN_SUITES
     tool_definition_pin_test wire_tool_order_test schema_safety_test tool_card_truth_test
     tool_call_identity_test empty_tool_args_test)
 foreach(_s ${_TOOLCHAIN_SUITES})
-    agentty_add_ctest(toolchain.${_s} TIMEOUT 120 LABELS toolchain
+    agentty_add_ctest(toolchain.${_s} TIMEOUT 120 LABELS "toolchain;rerun"
         COMMAND agentty_tests --source-file=*${_s}.cpp)
 endforeach()
 foreach(_f toolset_e2e_test tool_budget_env_test plugin_disabled_tools_test subagent_report_test)

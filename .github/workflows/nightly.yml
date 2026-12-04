@@ -249,15 +249,16 @@ jobs:
 
       - name: Test
         # -LE perf skips the perf-labelled ctest entries (e.g. long_session_bench)
-        # that tests_gating deliberately didn't build.
-        run: ctest --test-dir build --output-on-failure -j"$(nproc)" -LE perf
+        # that tests_gating deliberately didn't build; rerun skips the
+        # toolchain gate's per-file entries, which the next step runs.
+        run: ctest --test-dir build --output-on-failure -j"$(nproc)" -LE "perf|rerun"
 
       - name: Toolchain gate
         # The wire tools as one named gate: the prompt-vs-wire matrix, the
         # planner, tool_search, encoders, schemas and every built-in tool end
         # to end (`ctest -L toolchain`, cmake/AgenttyTests.cmake). The suite
-        # above already ran these; this step reports them on their own so a
-        # tool-chain break reads as one.
+        # above ran their cases one by one; this step reports them on their
+        # own so a tool-chain break reads as one.
         run: ctest --test-dir build --output-on-failure -j"$(nproc)" -L toolchain
 
       - name: Perf regression gate
@@ -346,7 +347,7 @@ jobs:
         run: cmake --build build -j"$(sysctl -n hw.ncpu)" --target all tests_gating
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j"$(sysctl -n hw.ncpu)" -LE perf
+        run: ctest --test-dir build --output-on-failure -j"$(sysctl -n hw.ncpu)" -LE "perf|rerun"
 
   # Rust-grade memory-safety gate. Builds agentty's OWN-logic test set under
   # -fsanitize=address,undefined and runs it: proves those paths are free of
