@@ -97,7 +97,8 @@ namespace detail {
     return (spanned || name.find('_') != std::string_view::npos) && known(name);
 }
 
-[[nodiscard]] constexpr std::string near(std::string_view t, std::size_t i) {
+// Not `near`: <windows.h> defines near (and far) as empty macros.
+[[nodiscard]] constexpr std::string quote_around(std::string_view t, std::size_t i) {
     const std::size_t from = i > 30 ? i - 30 : 0;
     return " near \"" + std::string{t.substr(from, 60)} + "\"";
 }
@@ -143,7 +144,7 @@ constexpr void add_once(std::vector<std::string_view>& v, std::string_view n) {
         if (end > lit) m.parts.push_back(Part{t.substr(lit, end - lit), false, g, fb});
     };
     const auto fail = [&](std::string why, std::size_t i) {
-        m.fault = "prefill block: " + why + detail::near(t, i);
+        m.fault = "prefill block: " + why + detail::quote_around(t, i);
         return m;
     };
     std::size_t i = 0;
