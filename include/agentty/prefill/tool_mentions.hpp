@@ -38,14 +38,6 @@
 
 #include "agentty/domain/prefill_config.hpp"
 
-// static_assert with a computed message (P2741: GCC 14, Clang 17) where the
-// compiler takes one, so a markup fault names the block and the text near
-// it; a plain static_assert elsewhere (MSVC), which still fails the build.
-#if defined(__cpp_static_assert) && __cpp_static_assert >= 202306L
-#define AGENTTY_STATIC_ASSERT_MSG(cond, msg) static_assert(cond, msg)
-#else
-#define AGENTTY_STATIC_ASSERT_MSG(cond, msg) static_assert(cond)
-#endif
 
 namespace agentty::prefill::mentions {
 

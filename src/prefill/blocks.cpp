@@ -7,6 +7,7 @@
 // build is clang. A law over all blocks at once does not fit.
 
 #include "agentty/domain/prefill_config.hpp"
+#include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/prefill/blocks/identity.hpp"
 #include "agentty/prefill/blocks/no_tools.hpp"
 #include "agentty/prefill/sections.hpp"
@@ -393,6 +394,10 @@ static_assert(mn::render("a{?tool_search} b `@tool_search`{/}.", with({"read"}))
 static_assert(mn::render("a{?tool_search} b `@tool_search`{/}.", with({"tool_search"}))
               == "a b `tool_search`.");
 static_assert(!mn::sendable(mn::parse("use `@tool_search`"), with({"read"})));
+// "@@" is a literal '@', so "@@@task" is '@' then the tool task, rendered bare.
+static_assert(mn::fault("@@@task\n").empty());
+static_assert(mn::render("@@@task", with({"task"})) == "@task");
+static_assert(mn::needs(mn::parse("@@@task")) == std::vector<std::string_view>{"task"});
 
 // The pane notes, per preset; the local profile's tool-rules loses its
 // tool_search line when no plan sends it.

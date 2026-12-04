@@ -60,6 +60,13 @@ namespace agentty::prefill {
     std::terminate();
 }
 
+// Sections whose whole subject is calling tools: not sent to a request that
+// carries none, even when no tool name in them is marked (tool-batching's
+// "emit ALL their tool calls in ONE message" means nothing without tools).
+[[nodiscard]] constexpr bool about_tools(Section s) noexcept {
+    return s == Section::ToolBatching || s == Section::ToolRules;
+}
+
 // Whether a section built per turn is sent with the tools in `on`. The skills
 // catalog tells the model to load a skill with `skill` and `read` its files.
 [[nodiscard]] constexpr bool sends_dynamic(Section s, const Reach& on) noexcept {
@@ -72,6 +79,14 @@ namespace agentty::prefill {
                                                               const Reach& on) {
     if (!mentions::sendable(m, on)) return std::nullopt;
     return mentions::render(m, on);
+}
+
+// fixed_text for section `s`: also nothing when `s` is about calling tools
+// and the request carries none.
+[[nodiscard]] constexpr std::optional<std::string> fixed_text(Section s, const mentions::Marked& m,
+                                                              const Reach& on) {
+    if (about_tools(s) && !on.any) return std::nullopt;
+    return fixed_text(m, on);
 }
 
 // What the pane says about a fixed block under `on`: "" when it is sent as
@@ -93,6 +108,7 @@ namespace agentty::prefill {
 // ── Request paths: each block parsed once per process (compose.cpp) ──
 
 // The parsed block of a fixed section, or nullptr for any other section.
+// (fixed_text(Section, Reach) below is fixed_text(s, *parsed_block(s), on).)
 [[nodiscard]] const mentions::Marked* parsed_block(Section s);
 
 // fixed_text above, for a section; nothing for a section that is not fixed.

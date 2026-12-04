@@ -111,6 +111,11 @@ struct Inputs {
 // `task`, the tool it tells the model to delegate with, is on the wire.
 [[nodiscard]] bool sends_smart_mode(const prefill::Config&, bool orchestrating) noexcept;
 
+// The turn's decision: as above, and the request's plan reaches `task` (the
+// capability gate can withhold every tool the config enables).
+[[nodiscard]] bool sends_smart_mode(const prefill::Config&, bool orchestrating,
+                                    const prefill::Reach& reach) noexcept;
+
 // Per-provider prompt OVERLAY — a small delta appended to the shared base so a
 // specific (usually "pedantic") model can get extra rules or tone tweaks
 // WITHOUT forking the whole prompt. `provider_id` is the canonical provider id

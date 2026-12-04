@@ -22,6 +22,14 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   sent, and the Prefill pane says which rows are shorter. Subagents are no
   longer told to fan out `task`, and read-only ones get no edit or shell
   advice. With every tool on the prompt is unchanged, byte for byte.
+- **A request that carries no tools says so.** Compaction, ACP's tool-free
+  retry, a model that declares no tool support and a subagent's final report
+  used to get the full prompt, tool advice and Smart Mode's "delegate with
+  `task`" included. They now get the "No tools are available" line and no
+  advice about calling tools.
+- **Read-only subagents keep their working advice.** Explorers and reviewers
+  still get context economy, batching and search guidance; only the editing
+  and shell advice they cannot use is left out.
 - **A misspelled tool name in the built-in prompt is a build error.**
 - **`tool_search` finds built-in tools again.** Under the lean tool profile
   the built-ins outside the core are on demand, but the search skipped every

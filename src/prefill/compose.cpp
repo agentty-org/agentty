@@ -4,6 +4,7 @@
 
 #include <maya/core/target.hpp>
 #include "agentty/prefill/compose.hpp"
+#include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/prefill/blocks/identity.hpp"
 #include "agentty/prefill/blocks/no_tools.hpp"
 #include "agentty/prefill/sections.hpp"
@@ -435,11 +436,12 @@ const mentions::Marked* parsed_block(Section s) {
 std::optional<std::string> fixed_text(Section s, const Reach& on) {
     const auto* m = parsed_block(s);
     if (!m) return std::nullopt;
-    return fixed_text(*m, on);
+    return fixed_text(s, *m, on);
 }
 
 std::string section_note(Section s, const Reach& on) {
     if (!sends_dynamic(s, on)) return "`skill` or `read` off: not sent";
+    if (about_tools(s) && !on.any) return "no tools: not sent";
     const auto* m = parsed_block(s);
     return m ? fixed_note(*m, on) : std::string{};
 }
@@ -447,6 +449,11 @@ std::string section_note(Section s, const Reach& on) {
 bool sends_smart_mode(const prefill::Config& c, bool orchestrating) noexcept {
     return orchestrating && c.sections.has(prefill::Section::SmartMode)
         && c.tools.enabled("task");
+}
+
+bool sends_smart_mode(const prefill::Config& c, bool orchestrating,
+                      const prefill::Reach& reach) noexcept {
+    return sends_smart_mode(c, orchestrating) && reach.has("task");
 }
 
 } // namespace agentty::prefill

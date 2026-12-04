@@ -1526,7 +1526,9 @@ Cmd launch_stream(Model& m) {
         // orchestrator-workers pattern. Only on the main turn (never on the
         // text-only compaction pass).
         // Skipped when `task` is not on the wire: the block delegates with it.
-        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate))
+        // The plan's reach decides too: the capability gate can withhold
+        // every tool the config enables.
+        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate, reach))
             req.system_prompt += prefill::smart_mode_block(turn_complexity);
 
         // Suppress every event after the token is tripped — including the

@@ -41,6 +41,7 @@
 #include "agentty/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
 #include "agentty/prefill/policy.hpp"
 #include "agentty/prefill/tool_mentions.hpp"   // the subagent budget hint's marks
+#include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/selection.hpp"
 #include "agentty/provider/credentials.hpp"

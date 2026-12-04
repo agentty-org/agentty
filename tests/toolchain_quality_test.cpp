@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -62,10 +63,13 @@ std::vector<pf::PricedTool> natives() {
     return out;
 }
 
-// No user files: the ceilings measure agentty's own text, not this machine's
-// AGENTS.md or memory.
+// Nothing from this machine: no user files, no working directory, no
+// sandbox facts. The ceilings measure agentty's own text, so they hold on
+// any host (a long cwd or a sandbox with host limits used to move them).
 pf::Inputs bare() {
     pf::Inputs in = pf::gather(io(), pf::kAllSections);
+    in.cwd = {};
+    in.sandbox = std::nullopt;
     in.agents_md = {};
     in.claude_user = in.claude_project = in.claude_local = {};
     in.learned_user = in.learned_project = {};
@@ -77,7 +81,7 @@ pf::Inputs bare() {
 
 TEST_CASE("toolchain cost: each preset stays under its token ceiling") {
     struct Ceiling { pf::Profile profile; std::size_t text, tools; };
-    // Measured on this branch with no user files (text tokens: chat ~430,
+    // Measured with bare() inputs, so host-independent (text tokens: chat ~470,
     // draft ~1.3k, refine ~2.6k, build ~3.0k, local ~1.0k, agentty ~4.1k;
     // native schema tokens: draft ~4.2k, refine ~7.6k, build ~10.4k, every
     // tool ~13.8k), plus ~25%.
@@ -116,8 +120,8 @@ TEST_CASE("toolchain cost: no native schema outgrows its share") {
 
     // Lean exists to be small. Price what it encodes (compact core schemas
     // plus tool_search), not plan.schema_tokens, which the planner estimates
-    // from the full schemas. The planner's estimate was 29% of full on the
-    // first run; the encoded wire must stay under a third.
+    // from the full schemas. Measured 8% of full (1049 of 13778 tokens); the
+    // ceiling is 10%, like the others ~25% over the measurement.
     tl::Request r;
     for (const auto& t : agentty::tools::native_registry())
         if (t.advertise && !agentty::tools::withheld_by_policy(t)) r.pool.push_back(&t);
@@ -131,7 +135,7 @@ TEST_CASE("toolchain cost: no native schema outgrows its share") {
     std::printf("  lean wire: %zu tools, %zu tokens encoded (%.0f%% of full; planner estimate %zu)\n",
                 lean.size(), sent, 100.0 * static_cast<double>(sent) / static_cast<double>(total),
                 p.schema_tokens);
-    check(sent * 3 <= total, "lean's encoded wire costs at most a third of the full one");
+    check(sent * 10 <= total, "lean's encoded wire costs at most a tenth of the full one");
 }
 
 // The prompt teaches a tool by describing it; a model that reaches for the
