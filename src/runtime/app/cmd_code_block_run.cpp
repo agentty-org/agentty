@@ -91,11 +91,11 @@ namespace runner_ui {
     fin.command = command;
     const maya::RunTranscript chrome{{.styled = ui::tty(), .rows = ui::term_rows()}};
 
-    // Hand the child a CLEAN screen. maya's inline suspend leaves the last
-    // TUI frame painted above the cursor; without this the header and child
-    // output scroll up into it and overlap. clear() wipes the viewport
-    // (scrollback preserved) and homes the cursor.
-    ui::emit(chrome.clear());
+    // No clear here. maya's suspend erases exactly the frame's on-screen
+    // rows and leaves the cursor at their top, so the run starts where the
+    // frame was. A screen clear (ESC[2J ESC[H) on top of that erased shell
+    // output above a short frame, and on terminals with scroll-on-clear
+    // (tmux) pushed the screen into history.
 
     // Framed run header: a clearly-delimited banner so the user can see at
     // a glance WHERE the run started (the TUI just tore down, so a bare

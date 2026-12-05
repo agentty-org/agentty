@@ -14,6 +14,14 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   the prompt's own words for a tool find it through `tool_search`.
 
 ### Fixed
+- **Opening the prompt in your editor (^E) or running a code block (^G) no
+  longer duplicates your scrollback.** After the editor or command exited,
+  agentty printed its whole live area again, including every row that had
+  already scrolled into the terminal's history, with a stale input box
+  between the two copies: on a long turn, a few screens of transcript
+  appeared twice. The rows already in history now stay where they are, and
+  the live area is erased before the child starts, so nothing of it is left
+  above the child's output.
 - **The prompt names only tools the request can carry.** Profiles that turn
   on a section but not the tools it named told the model to use tools it did
   not have: Draft named `find_definition`, Refine `remember`, `web_fetch` and
