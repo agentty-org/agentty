@@ -569,6 +569,9 @@ int main() {
         check(!has(e, "unknown tool"), "str_replace resolves to edit");
         auto rd2 = run("Read", {{"file_path", f}});
         check(has(rd2, "alpha gamma"), "the edit landed (old_string/new_string)");
+        if (!has(rd2, "alpha gamma"))   // fails on the macOS nightly only: say why
+            std::printf("      edit said: %.400s\n      read said: %.200s\n",
+                        text_of(e).c_str(), text_of(rd2).c_str());
         auto x = run("execute_command", {{"command", "echo e2e-exec-ok"}, {"cd", root.string()}});
         check(has(x, "e2e-exec-ok"), "execute_command (Cline) resolves to shell");
     }

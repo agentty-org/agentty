@@ -275,7 +275,10 @@ set_target_properties(tool_gallery PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 # diffed against tests/fixtures/ui_snapshots. Catches a change that alters
 # how something looks. Accept an intended change with
 #     tests/ui_snapshots.sh build/tool_gallery --update
-if(MAYA_TARGET_POSIX)
+# Linux only: the Sandbox pane in the fixtures is Linux's report (namespaces,
+# landlock, seccomp, pinned in tool_gallery); macOS reports seatbelt walls, a
+# different pane, so the same fixture can't hold for both.
+if(MAYA_TARGET_LINUX)
     add_test(NAME ui_snapshots
              COMMAND sh ${CMAKE_SOURCE_DIR}/tests/ui_snapshots.sh
                      $<TARGET_FILE:tool_gallery>)
