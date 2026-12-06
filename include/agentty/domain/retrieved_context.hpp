@@ -360,4 +360,111 @@ namespace detail {
     return kept;
 }
 
+// Reading a stored block for display
+//
+// The transcript card and the Ctrl+O viewer read every proactive message
+// through read_any. Stored history is never rewritten, so bracket-header (v1)
+// blocks keep their old reading, defects included, and only blocks that start
+// with kOpen are parsed as v2.
+
+// One passage as the card sees it. `body` is the passage text, untrimmed;
+// absent when a v1 header line has no newline after it.
+struct CardPassage {
+    std::string                kind;
+    std::string                path;
+    std::string                line;   // "" when the passage has no line
+    std::optional<std::string> body;
+    friend constexpr bool operator==(const CardPassage&, const CardPassage&) = default;
+};
+
+struct Reading {
+    int                      headers = 0;     // the card's passage count
+    std::vector<CardPassage> passages;        // headers that could be read
+    std::string              viewer_body;     // the Ctrl+O body
+    std::size_t              viewer_passages = 0;
+    friend constexpr bool operator==(const Reading&, const Reading&) = default;
+};
+
+namespace detail {
+
+[[nodiscard]] constexpr bool all_digits(std::string_view s) noexcept {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+[[nodiscard]] constexpr std::string trim_trailing_space(std::string s) {
+    while (!s.empty() && (s.back() == '\n' || s.back() == ' ' || s.back() == '\t' || s.back() == '\r'))
+        s.pop_back();
+    return s;
+}
+
+} // namespace detail
+
+// The pre-v2 reading, kept as it was: a header is any "\n[" with a later ']',
+// a body runs to the next "\n[", and the viewer strips only the opening tag
+// line and the last closing tag.
+[[nodiscard]] constexpr Reading read_v1(std::string_view text) {
+    Reading r;
+    for (std::size_t p = text.find("\n["); p != std::string_view::npos; p = text.find("\n[", p + 1)) {
+        ++r.headers;
+        const std::size_t open = p + 2;
+        const std::size_t close = text.find(']', open);
+        if (close == std::string_view::npos) continue;
+        const std::string_view tag = text.substr(open, close - open);
+        const std::size_t colon = tag.find(':');
+        CardPassage cp;
+        cp.kind = colon == std::string_view::npos ? std::string{"docs"} : std::string{tag.substr(0, colon)};
+        cp.path = std::string{colon == std::string_view::npos ? tag : tag.substr(colon + 1)};
+        if (const std::size_t lc = cp.path.rfind(':'); lc != std::string::npos
+            && detail::all_digits(std::string_view{cp.path}.substr(lc + 1))) {
+            cp.line = cp.path.substr(lc + 1);
+            cp.path.resize(lc);
+        }
+        if (std::size_t body = text.find('\n', close); body != std::string_view::npos) {
+            ++body;
+            const std::size_t next = text.find("\n[", body);
+            const std::size_t stop = next == std::string_view::npos ? text.size() : next;
+            cp.body = std::string{text.substr(body, stop - body)};
+        }
+        r.passages.push_back(std::move(cp));
+    }
+
+    std::string_view body = text;
+    if (const std::size_t gt = body.find('>'); gt != std::string_view::npos
+        && body.starts_with("<retrieved-context")) {
+        std::size_t start = body.find('\n', gt);
+        start = start == std::string_view::npos ? gt + 1 : start + 1;
+        std::size_t end = body.rfind(kClose);
+        if (end == std::string_view::npos || end < start) end = body.size();
+        body = body.substr(start, end - start);
+    }
+    r.viewer_body = detail::trim_trailing_space(std::string{body});
+    for (std::size_t i = 0; i < r.viewer_body.size(); ++i)
+        if (r.viewer_body[i] == '[' && (i == 0 || r.viewer_body[i - 1] == '\n')) ++r.viewer_passages;
+    return r;
+}
+
+// v2 blocks read through the strict parser; one that fails to parse shows no
+// sources rather than a guess, and the viewer falls back to the raw text.
+[[nodiscard]] constexpr Reading read_any(std::string_view text) {
+    if (!text.starts_with(kOpen)) return read_v1(text);
+    Reading r;
+    const auto block = parse(text);
+    if (!block) {
+        r.viewer_body = detail::trim_trailing_space(std::string{text});
+        return r;
+    }
+    for (const Passage& p : block->passages) {
+        CardPassage cp{std::string{equiv::source_to_string(p.source)}, p.path,
+                       p.line > 0 ? detail::to_decimal(p.line) : std::string{}, p.text};
+        if (!r.viewer_body.empty()) r.viewer_body += "\n\n";
+        r.viewer_body += "-- " + cp.kind + " . " + cp.path + (cp.line.empty() ? "" : ":" + cp.line) + "\n";
+        r.viewer_body += p.text;
+        r.passages.push_back(std::move(cp));
+    }
+    r.viewer_body = detail::trim_trailing_space(std::move(r.viewer_body));
+    r.headers = static_cast<int>(r.passages.size());
+    r.viewer_passages = r.passages.size();
+    return r;
+}
+
 } // namespace agentty::retrieved_context

@@ -31,6 +31,7 @@
 
 #include "agentty/domain/catalog.hpp"
 #include "agentty/domain/model_name.hpp"
+#include "agentty/domain/retrieved_context.hpp"
 #include "agentty/runtime/composer_attachment.hpp"
 #include "agentty/runtime/view/thread/turn/agent_timeline/agent_timeline.hpp"
 #include "agentty/runtime/view/thread/turn/agent_timeline/tool_args.hpp"
@@ -2066,14 +2067,11 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
     // own muted identity (a book glyph, "Retrieved context" label) marks
     // it as auto-injected reference, not the user's words.
     if (const auto& pc = msg.proactive) {
-        // Parse the [source:path:line] headers out of the block so the
-        // card can show the user WHAT grounded the answer — not just how
-        // many passages. Each header is a line of the form
-        //   [docs:path/to/file.md:12]  /  [skill:git:0]  /  [memory:...]
-        // We collect the DISTINCT "source path" pairs (dropping the line
-        // number and any duplicate chunks of the same file) so a file
-        // that contributed three passages shows once. Cheap: one linear
-        // scan of a bounded block.
+        // Read the passages' provenance out of the block so the card can
+        // show the user WHAT grounded the answer, not just how many
+        // passages. We collect the DISTINCT "source path" pairs (dropping
+        // the line number and any duplicate chunks of the same file) so a
+        // file that contributed three passages shows once.
         int n = 0;
         // Per-distinct-source provenance, in first-seen order. We capture
         // everything the block can tell us so the card reads like a real
@@ -2096,46 +2094,19 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
             for (auto& kv : kinds) if (kv.first == k) { ++kv.second; return; }
             kinds.emplace_back(k, 1);
         };
-        for (std::size_t p = msg.text.find("\n["); p != std::string::npos;
-             p = msg.text.find("\n[", p + 1)) {
-            ++n;
-            std::size_t open = p + 2;                       // past "\n["
-            std::size_t close = msg.text.find(']', open);
-            if (close == std::string::npos) continue;
-            std::string tag = msg.text.substr(open, close - open);
-            // Split "source:path:line" → "source" + "path" (peel a trailing
-            // ":line" if the last colon-field is all digits).
-            std::size_t colon = tag.find(':');
-            std::string src  = colon == std::string::npos
-                                 ? std::string{"docs"} : tag.substr(0, colon);
-            std::string path = colon == std::string::npos
-                                 ? tag : tag.substr(colon + 1);
+        // Every format is read by the domain; v1 history keeps its old reading.
+        const auto reading = retrieved_context::read_any(msg.text);
+        n = reading.headers;
+        for (const auto& cp : reading.passages) {
+            std::string src = cp.kind, path = cp.path, lineno = cp.line;
             bump_kind(src);
-            std::string lineno;
-            if (std::size_t lc = path.rfind(':'); lc != std::string::npos) {
-                std::string_view tail{path.data() + lc + 1,
-                                      path.size() - lc - 1};
-                if (!tail.empty()
-                    && std::all_of(tail.begin(), tail.end(),
-                                   [](unsigned char c){ return std::isdigit(c); })) {
-                    lineno = std::string{tail};
-                    path.resize(lc);
-                }
-            }
 
             // Pull the first non-empty line of THIS passage's body as a
-            // preview, and the FULL body (to the next "\n[" header or the
-            // end) for the expanded view. Body starts just after the
-            // header's closing "]\n".
+            // preview, and the FULL body for the expanded view.
             std::string snippet, full;
-            std::size_t body = msg.text.find('\n', close);
-            if (body != std::string::npos) {
-                ++body;                                     // past the newline
-                // Full passage runs to the next header ("\n[") or block end.
-                std::size_t next = msg.text.find("\n[", body);
-                std::size_t stop = next == std::string::npos
-                                     ? msg.text.size() : next;
-                full = msg.text.substr(body, stop - body);
+            if (cp.body) {
+                const std::string& text = *cp.body;
+                full = text;
                 // Trim trailing blank lines / whitespace.
                 while (!full.empty()
                        && (full.back() == '\n' || full.back() == ' '
@@ -2148,10 +2119,8 @@ maya::Turn::Config turn_config(const Message& msg, std::size_t msg_idx,
                     full += ui::mark::ellipsis;                 // …
                 }
 
-                std::size_t eol = msg.text.find('\n', body);
-                std::string line = eol == std::string::npos
-                    ? msg.text.substr(body)
-                    : msg.text.substr(body, eol - body);
+                std::size_t eol = text.find('\n');
+                std::string line = eol == std::string::npos ? text : text.substr(0, eol);
                 std::size_t a = line.find_first_not_of(" \t");
                 if (a != std::string::npos) {
                     line.erase(0, a);

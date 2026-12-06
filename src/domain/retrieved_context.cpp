@@ -174,5 +174,35 @@ constexpr bool fit_laws() {
 }
 static_assert(fit_laws());
 
+// evidence: witnesses - v1 history keeps its old reading, v2 is read through
+// the strict parser, and a malformed v2 block shows no sources.
+constexpr std::string_view kV1 =
+    "<retrieved-context>\nPreamble.\n\n[docs:a/b.md:12]\nfirst line\nmore\n\n[memory:ab12]\nfact\n\n</retrieved-context>";
+constexpr bool v1_reading() {
+    const Reading r = read_any(kV1);
+    return r.headers == 2 && r.passages.size() == 2
+        && r.passages[0] == CardPassage{"docs", "a/b.md", "12", std::string{"first line\nmore\n"}}
+        && r.passages[1] == CardPassage{"memory", "ab12", "", std::string{"fact\n\n</retrieved-context>"}}
+        && r.viewer_body == "Preamble.\n\n[docs:a/b.md:12]\nfirst line\nmore\n\n[memory:ab12]\nfact"
+        && r.viewer_passages == 2 && read_v1(kV1) == r;
+}
+static_assert(v1_reading());
+static_assert(read_any("\n[unterminated").headers == 1 && read_any("\n[unterminated").passages.empty());
+static_assert(read_any("\n[docs:x]").passages[0].body == std::nullopt);
+static_assert(read_any("\n[a:b:c:7]").passages[0] == CardPassage{"a", "b:c", "7", std::nullopt});
+static_assert(read_any("\n[plain]").passages[0].kind == "docs");
+
+constexpr bool v2_reading() {
+    const std::vector<Passage> ps{{Source::docs, "a/b.md", 12, "x\n[link](y)"}, {Source::memory, "ab12", 0, "fact"}};
+    const Reading r = read_any(render(ps));
+    return r.headers == 2 && r.viewer_passages == 2
+        && r.passages[0] == CardPassage{"docs", "a/b.md", "12", std::string{"x\n[link](y)"}}
+        && r.passages[1] == CardPassage{"memory", "ab12", "", std::string{"fact"}}
+        && r.viewer_body == "-- docs . a/b.md:12\nx\n[link](y)\n\n-- memory . ab12\nfact";
+}
+static_assert(v2_reading());
+static_assert(read_any(std::string{kOpen} + "broken").passages.empty()
+              && read_any(std::string{kOpen} + "broken").headers == 0);
+
 } // namespace
 } // namespace agentty::retrieved_context
