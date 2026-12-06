@@ -262,13 +262,11 @@ inline constexpr std::size_t kToolResultFullBudget  = 64u * 1024u;
 inline constexpr std::size_t kToolResultFadedBudget = 2u  * 1024u;
 inline constexpr int         kFullResultWindow      = 8;
 
-// Cache note: the fade cliff (rank >= kFullResultWindow) advances by one every
-// turn, but this is NOT a per-turn cache churn. Once a result crosses the
-// cliff it is capped to a DETERMINISTIC 2 KiB head+tail that depends only on
-// its raw bytes — so its wire form is byte-IDENTICAL at rank 8, 9, 10… The
-// only mutation is the single turn a given result first crosses 8→faded,
-// which re-caches that one block once. Everything before it (already faded)
-// and after it (still full) is unchanged, so the anchor's cached prefix holds.
+// Cache note: a faded result's wire form depends only on its raw bytes, so it
+// stays identical once faded. But a provider caches a prefix, and the result
+// that crosses the cliff sits near the end of the history: everything after it
+// is re-sent uncached. The cliff moves with each new result, so in agentty's
+// own thread store this broke the cache on about 38% of requests (2026-11 on).
 
 // ── UTF-8 validation & scrubbing ────────────────────────────────────────────
 //
