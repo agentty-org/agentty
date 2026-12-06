@@ -27,6 +27,7 @@
 #include "agentty/prefill/policy.hpp"   // effective_prefill: the reminder agrees with the prompt
 #include "agentty/store/store.hpp"
 #include "agentty/domain/question.hpp"   // the question tool's picker
+#include "agentty/domain/retrieved_context.hpp"
 #include "agentty/runtime/composer_attachment.hpp"   // a typed answer's chips
 #include "agentty/tool/hooks.hpp"   // PreToolDecision::Permission
 #include "agentty/tool/spec.hpp"
@@ -278,20 +279,10 @@ Cmd release_git_review(Model& m) {
         // constructed ToolUse `call` has no structured kind, so the body
         // stage falls through to the raw-text branch automatically.
         if (mit->is_proactive_context() && !mit->text.empty()) {
-            // Strip the <retrieved-context> … </retrieved-context> fence and
-            // the lead-in preamble so the body is just the passages.
-            std::string body = mit->text;
-            if (auto open = body.find('>'); open != std::string::npos
-                && body.compare(0, 18, "<retrieved-context") == 0) {
-                std::size_t start = body.find('\n', open);
-                start = (start == std::string::npos) ? open + 1 : start + 1;
-                std::size_t end = body.rfind("</retrieved-context>");
-                if (end == std::string::npos || end < start) end = body.size();
-                body = body.substr(start, end - start);
-            }
-            while (!body.empty() && (body.back() == '\n' || body.back() == ' '
-                                  || body.back() == '\t' || body.back() == '\r'))
-                body.pop_back();
+            // The domain strips the fence (v1) or lays the passages out
+            // one per header (v2); v1 history keeps its old reading.
+            auto reading = retrieved_context::read_any(mit->text);
+            std::string body = std::move(reading.viewer_body);
             if (!body.empty() && out.size() < tool_output::kMaxEntries
                 && body.size() <= budget) {
                 budget -= body.size();
@@ -301,10 +292,7 @@ Cmd release_git_review(Model& m) {
                 e.source = mit->id;
                 e.output = std::move(body);
                 e.failed = false;
-                // Detail: passage count (each source block starts with "[").
-                std::size_t passages = 0;
-                for (std::size_t p = 0; (p = e.output.find("[", p)) != std::string::npos; ++p)
-                    if (p == 0 || e.output[p - 1] == '\n') ++passages;
+                const std::size_t passages = reading.viewer_passages;
                 e.detail = passages == 0 ? std::string{}
                     : std::to_string(passages)
                         + (passages == 1 ? " passage" : " passages");
