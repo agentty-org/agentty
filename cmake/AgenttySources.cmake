@@ -52,6 +52,7 @@ set(AGENTTY_IO_SOURCES
     src/domain/complexity.cpp
     src/domain/sandbox_provenance.cpp
     src/domain/prefill_config.cpp
+    src/domain/retrieved_context.cpp
     src/domain/web_search_config.cpp
     src/domain/question.cpp
     src/i18n/i18n.cpp
