@@ -211,6 +211,7 @@ Grep for the tag, not for the message text.
 | `http.connect_failed` / `http.local_failed` | Which host:port refused, and why |
 | `thread.save` / `settings.save` | Did your conversation or settings save? |
 | `rag.retrieve` | How many passages came back, and through which pipeline |
+| `proactive.funnel` | Each proactive retrieval that reached the dedup step: passages retrieved, held back as already sent (`key@rank`), and sent (`~` when cut by the cap). Needs `rag=info` |
 | `*.request.body` / `wire.chunk` | Raw bytes (needs `wire=trace`) |
 
 Reading `stream.end`:
