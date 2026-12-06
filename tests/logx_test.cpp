@@ -12,11 +12,14 @@
 #include "agentty/util/logx.hpp"
 #include "agentty/util/dbglog.hpp"
 
+#include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -28,6 +31,11 @@ static int g_fail = 0;
     } while (0)
 
 using namespace agentty;
+
+// The internal rotation threshold (src/util/logx.cpp); rotate=off raises it.
+namespace agentty::logx::detail {
+extern std::atomic<std::int64_t> g_rotate_bytes;
+}
 
 static std::string slurp(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
@@ -46,7 +54,7 @@ int main() {
     // rag silenced. File in a temp path.
     const std::string log_path = tmp_file("agentty-logx-test.log");
     std::remove(log_path.c_str());
-    setenv("AGENTTY_LOG", "warn,wire=trace,rag=off", 1);
+    setenv("AGENTTY_LOG", "warn,wire=trace,rag=off,rotate=off", 1);
     // AGENTTY_LOG_FILE is gone — the destination is set through the same
     // seam `--log-file` uses. Must happen before the first log call, which
     // is exactly the contract set_log_path() documents.
@@ -64,6 +72,10 @@ int main() {
     CHECK(logx::recorded(logx::Channel::Rag, logx::Level::Error),
           "recorded: Warn+ always reaches the flight ring, even when the "
           "file filter silences the channel");
+    CHECK(logx::detail::g_rotate_bytes.load() == std::numeric_limits<std::int64_t>::max(),
+          "filter: rotate=off disables rotation");
+    CHECK(!logx::enabled(logx::Channel::General, logx::Level::Info),
+          "filter: rotate=off is not a level (default stays warn)");
 
     // ── File sink + format ────────────────────────────────────────────
     AGT_LOG(Wire, Trace, "test.site", "hello {} {}", 42, "world");

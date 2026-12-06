@@ -128,6 +128,8 @@ released binary for a full trace.
 - At 32 MB, at startup or mid-run, the file is renamed to `agentty.log.old`
   (replacing the previous `.old`) and a new one starts. You keep at most about
   64 MB.
+- `rotate=off` in the filter turns rotation off, for a long capture you want
+  whole: `AGENTTY_LOG=trace,rotate=off`. The file then grows without limit.
 - You can truncate it while agentty runs: `: > ~/.agentty/logs/agentty.log`.
 - Running several instances? Give each its own file:
   `./build/agentty --log-file /tmp/agentty-$$.log`.
