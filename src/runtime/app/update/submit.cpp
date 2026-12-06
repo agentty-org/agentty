@@ -516,11 +516,6 @@ Cmd submit_message(Model& m) {
                 [](const Message& mm) {
                     return mm.role == Role::Assistant && !mm.text.empty();
                 });
-            // Absent = inherit the global mode; engaged = this thread's own.
-            // A total switch over the enum, so adding a RagMode is a compile
-            // error here rather than a silent fall into "inherit" — which is
-            // what the old chain of int comparisons did with any value it
-            // didn't recognise.
             // Enabled for the thread (shared with the retrieval notice), then
             // narrowed to the first turn when that is the mode in force.
             proactive_on = proactive_enabled_for_thread(m);

@@ -24,6 +24,9 @@ namespace pn = agentty::ui::panel;
 namespace agentty::app::detail {
 
 bool proactive_enabled_for_thread(const Model& m) {
+    // Absent = inherit the global mode; engaged = this thread's own. A total
+    // switch over the enum, so adding a RagMode is a compile error here
+    // rather than a silent fall into "inherit".
     if (const auto ov = m.d.current.rag_mode_override) {
         switch (*ov) {
             case store::RagMode::Off:           return false;

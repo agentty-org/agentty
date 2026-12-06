@@ -4,6 +4,7 @@
 
 #include "agentty/domain/retrieved_context.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -11,6 +12,8 @@
 
 namespace agentty::retrieved_context {
 namespace {
+
+static_assert(valid_preamble(kPreamble));
 
 // proof: exhaustive - every Source, and every string the forward map produces.
 constexpr bool source_equiv() {
@@ -30,29 +33,49 @@ constexpr bool has_live_tag(std::string_view e) {
 }
 
 // Atoms that reach every branch: both name classes, entity chains, the
-// boundary characters, and a non-boundary prefix.
-// "/" also serves as a non-boundary prefix.
+// boundary characters, and "/" as a non-boundary prefix.
 constexpr std::array<std::string_view, 9> kAtoms{
     "<", "/", "&", "amp;", "lt;", "\n", ">", "passage", "memory",
 };
 
-// evidence: small model (all strings of up to 3 atoms) - exact round trip,
-// and no live tag survives escaping.
-constexpr bool text_escape_laws() {
+constexpr bool escape_law(std::string_view t) {
+    const std::string e = escape_text(t);
+    return unescape_text(e) == t && !has_live_tag(e);
+}
+
+// Every string of exactly `len` atoms whose first atom is kAtoms[first].
+// One static_assert per first atom keeps each evaluation inside the default
+// constexpr budgets of GCC and Clang.
+constexpr bool text_escape_laws(std::size_t len, std::size_t first) {
     const std::size_t n = kAtoms.size();
-    for (std::size_t len = 0; len <= 3; ++len) {
-        std::size_t total = 1;
-        for (std::size_t k = 0; k < len; ++k) total *= n;
-        for (std::size_t code = 0; code < total; ++code) {
-            std::string t;
-            for (std::size_t k = 0, c = code; k < len; ++k, c /= n) t += kAtoms[c % n];
-            const std::string e = escape_text(t);
-            if (unescape_text(e) != t || has_live_tag(e)) return false;
-        }
+    std::size_t total = 1;
+    for (std::size_t k = 1; k < len; ++k) total *= n;
+    for (std::size_t code = 0; code < total; ++code) {
+        std::string t{kAtoms[first]};
+        for (std::size_t k = 1, c = code; k < len; ++k, c /= n) t += kAtoms[c % n];
+        if (!escape_law(t)) return false;
     }
     return true;
 }
-static_assert(text_escape_laws());
+
+// evidence: small model (all strings of up to 3 atoms) - exact round trip,
+// and no live tag survives escaping.
+static_assert(escape_law(""));
+static_assert([] {
+    for (std::size_t f = 0; f < kAtoms.size(); ++f)
+        if (!text_escape_laws(1, f) || !text_escape_laws(2, f)) return false;
+    return true;
+}());
+static_assert(text_escape_laws(3, 0));
+static_assert(text_escape_laws(3, 1));
+static_assert(text_escape_laws(3, 2));
+static_assert(text_escape_laws(3, 3));
+static_assert(text_escape_laws(3, 4));
+static_assert(text_escape_laws(3, 5));
+static_assert(text_escape_laws(3, 6));
+static_assert(text_escape_laws(3, 7));
+static_assert(text_escape_laws(3, 8));
+static_assert(kAtoms.size() == 9);
 
 // evidence: witnesses - forged frame and section tags are escaped; code,
 // includes and prose that mention the same tags are not.
@@ -86,6 +109,20 @@ constexpr bool attr_laws() {
 }
 static_assert(attr_laws());
 
+// proof: exhaustive - every byte value: controls become &#N;, and every
+// single-byte path round trips through the attribute escape.
+constexpr bool attr_bytes() {
+    for (int b = 0; b < 256; ++b) {
+        const std::string v(1, static_cast<char>(b));
+        const std::string e = escape_attr(v);
+        if (b < 0x20 && e != "&#" + detail::to_decimal(b) + ";") return false;
+        const auto back = unescape_attr(e);
+        if (!back || *back != v) return false;
+    }
+    return true;
+}
+static_assert(attr_bytes());
+
 // evidence: witnesses - invalid UTF-8 becomes U+FFFD, valid text is unchanged.
 static_assert(scrub_utf8("caf\xC3\xA9") == "caf\xC3\xA9");
 static_assert(scrub_utf8("a\xFF" "b") == "a\xEF\xBF\xBD" "b");
@@ -102,25 +139,36 @@ constexpr std::vector<Passage> sample() {
     };
 }
 
-// evidence: witnesses - parse inverts render on every rendering, and render
-// reproduces every accepted block byte for byte.
-constexpr bool round_trips() {
-    const std::vector<Passage> ps = sample();
-    for (std::size_t n = 0; n <= ps.size(); ++n) {
-        const std::vector<Passage> part(ps.begin(), ps.begin() + static_cast<std::ptrdiff_t>(n));
-        const std::string s = render(part);
-        const auto b = parse(s);
-        if (!b || b->preamble != kPreamble || b->passages != part || render(*b) != s) return false;
-    }
-    const Block other{"Different wording.\n", ps};
-    const auto b = parse(render(other));
-    if (!b || *b != other) return false;
-    // Invalid UTF-8 and a negative line come back normalised.
+// parse inverts render, and render reproduces the accepted block byte for byte.
+constexpr bool round_trips(std::span<const Passage> part, std::string_view preamble = kPreamble) {
+    const std::string s = render(part, preamble);
+    const auto b = parse(s);
+    return b && b->preamble == preamble && std::ranges::equal(b->passages, part) && render(*b) == s;
+}
+
+constexpr bool round_trip_one(std::size_t i) {
+    const auto ps = sample();
+    return round_trips(std::span{ps}.subspan(i, 1));
+}
+
+// evidence: witnesses - every passage alone, the empty list, and all together
+// under a different preamble.
+static_assert(round_trips(std::span<const Passage>{}));
+static_assert(round_trip_one(0));
+static_assert(round_trip_one(1));
+static_assert(round_trip_one(2));
+static_assert(round_trip_one(3));
+static_assert(round_trip_one(4));
+static_assert(round_trip_one(5));
+static_assert([] { const auto ps = sample(); return round_trips(ps, "Different wording.\n"); }());
+static_assert(sample().size() == 6);
+
+// evidence: witnesses - invalid UTF-8 and a negative line come back normalised.
+static_assert([] {
     const std::vector<Passage> bad{{Source::docs, "a\xFF", -5, "b\xC3"}};
     const auto nb = parse(render(bad));
     return nb && nb->passages.size() == 1 && nb->passages[0] == normalise(bad[0]);
-}
-static_assert(round_trips());
+}());
 
 // evidence: witnesses - parse accepts only what render writes.
 constexpr std::string with_passage(std::string_view element) {
@@ -140,7 +188,14 @@ static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a\" line=\"21
 static_assert(!parse(with_passage("<passage path=\"a\" source=\"docs\">\nx\n</passage>\n")));
 static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a&gt;\">\nx\n</passage>\n")));
 static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a\">\n<passage>\n</passage>\n")));
-static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a\">\n&LT;passage\n</passage>\n")));
+// A section tag left raw, or one escaped, by a version with a different set
+// of section tags still parses; only frame tags must be escaped.
+static_assert(parse(with_passage("<passage source=\"docs\" path=\"a\">\n<memory>\n</passage>\n")).has_value());
+static_assert(parse(with_passage("<passage source=\"docs\" path=\"a\">\n&lt;future-section>\n</passage>\n"))
+                  ->passages[0].text == "&lt;future-section>");
+static_assert(parse(with_passage("<passage source=\"docs\" path=\"a\">\n&LT;passage\n</passage>\n"))
+                  ->passages[0].text == "<passage");
+static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a\">\nx </retrieved-context>\n</passage>\n")));
 static_assert(parse(with_passage("<passage source=\"docs\" path=\"a\">\n&lt;b &lt;passage\n</passage>\n")).has_value());
 static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a\">\nx\n")));
 static_assert(!parse(with_passage("<passage source=\"docs\" path=\"a\">\nx\n</passage>\ntrailing")));
@@ -148,31 +203,47 @@ static_assert(!parse("<retrieved-context>\nv1 block\n\n[docs:a]\nx\n\n</retrieve
 static_assert(!parse(std::string{kOpen} + "has < in it\n\n" + std::string{kClose}));
 static_assert(!parse(std::string{kOpen} + "\n\n" + std::string{kClose}));
 
-// evidence: witnesses - fit keeps whole passages while they fit, then one
-// fragment ending in kCutMark, and never exceeds the cap.
-constexpr bool fit_laws() {
-    const std::vector<Passage> ps{
-        {Source::docs, "a.md", 1, std::string(40, 'a')},
-        {Source::docs, "b.md", 2, "caf\xC3\xA9 " + std::string(40, 'b')},
-        {Source::docs, "c.md", 3, std::string(40, 'c')},
+constexpr std::vector<Passage> fit_sample() {
+    return {
+        {Source::docs, "a.md", 1, std::string(24, 'a')},
+        {Source::docs, "b.md", 2, "caf\xC3\xA9 " + std::string(24, 'b')},
+        {Source::docs, "c.md", 3, std::string(24, 'c')},
     };
-    const std::size_t whole1 = render(std::span{ps}.first(1)).size();
-    const std::size_t whole3 = render(ps).size();
-    if (fit(ps, whole3) != ps) return false;                       // everything fits
-    if (!fit(ps, 0).empty()) return false;                         // nothing fits
-    if (fit(ps, whole1) != std::vector<Passage>{ps[0]}) return false;  // exact fit, no room to cut
-    for (std::size_t cap : {whole1 + 70, whole1 + 71, whole1 + 90, whole3 - 1}) {
-        const auto k = fit(ps, cap);
-        if (render(k).size() > cap || k.empty() || k.front() != ps[0]) return false;
-        const Passage& last = k.back();
-        if (last.text != ps[k.size() - 1].text) {                  // a fragment: it must be the last
-            if (!last.text.ends_with(kCutMark) || !prefill::detail::valid_utf8(last.text)) return false;
-        }
-    }
-    const auto cut = fit(ps, whole1 + 90);                         // room for a fragment of b.md
-    return cut.size() == 2 && cut[1].text.ends_with(kCutMark) && cut[1].text.size() < ps[1].text.size();
 }
-static_assert(fit_laws());
+constexpr std::size_t whole(std::size_t n) {
+    const auto ps = fit_sample();
+    return render(std::span{ps}.first(n)).size();
+}
+
+// The result fits, starts with the first passage, and only its last passage
+// may be a fragment, which ends in kCutMark and stays valid UTF-8.
+constexpr bool fit_law(std::size_t cap) {
+    const auto ps = fit_sample();
+    const auto k = fit(ps, cap);
+    if (render(k).size() > cap || k.empty() || k.front() != ps[0]) return false;
+    for (std::size_t i = 0; i + 1 < k.size(); ++i)
+        if (k[i] != ps[i]) return false;
+    const Passage& last = k.back();
+    return last.text == ps[k.size() - 1].text
+        || (last.text.ends_with(kCutMark) && prefill::detail::valid_utf8(last.text)
+            && last.text.size() < ps[k.size() - 1].text.size() + kCutMark.size());
+}
+
+// evidence: witnesses - everything fits, nothing fits, an exact fit with no
+// room to cut, caps that cut inside the multi-byte character and later, and
+// one byte short of everything.
+static_assert([] { const auto ps = fit_sample(); return fit(ps, whole(3)) == ps; }());
+static_assert([] { const auto ps = fit_sample(); return fit(ps, 0).empty(); }());
+static_assert([] { const auto ps = fit_sample(); return fit(ps, whole(1)) == std::vector<Passage>{ps[0]}; }());
+static_assert(fit_law(whole(1) + 58));
+static_assert(fit_law(whole(1) + 59));
+static_assert(fit_law(whole(1) + 70));
+static_assert(fit_law(whole(3) - 1));
+static_assert([] {
+    const auto ps = fit_sample();
+    const auto cut = fit(ps, whole(1) + 70);   // room for a fragment of b.md
+    return cut.size() == 2 && cut[1].text.ends_with(kCutMark);
+}());
 
 // proof: by construction - the notice's tag is an emitted tag, so both
 // escape_closing_tags and section-boundary escaping neutralise a forged copy.

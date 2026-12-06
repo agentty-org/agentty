@@ -155,7 +155,7 @@ Configure with cmake -B build.
 </retrieved-context>
 ```
 
-So nothing inside a document can end the block, invent another passage, or add a source to the card. The two block tags are escaped wherever they appear in passage text. agentty's own prompt-section tags (such as `<learned-memory>`) are escaped only at the start of a line, where they could pose as a section; the same tag inside code reaches the model exactly as written, because models copy escapes into the code they write. When the size cap cuts a passage, it ends with `…` so the model knows something is missing. Threads with proactive retrieval on also carry one short system-prompt section telling the model that tags inside the block are document text. Blocks saved by earlier versions keep rendering as before.
+So nothing inside a document can end the block, invent another passage, or add a source to the card. The two block tags are escaped wherever they appear in passage text. agentty's own prompt-section tags (such as `<learned-memory>`) are escaped only at the start of a line or right after another tag, where they could pose as a section; the same tag inside code reaches the model exactly as written, because models copy escapes into the code they write. When the size cap cuts a passage, it ends with `…` so the model knows something is missing. Threads with proactive retrieval on also carry one short system-prompt section telling the model that tags inside the block are document text. Blocks saved by earlier versions keep rendering as before.
 
 ## Optional stages
 

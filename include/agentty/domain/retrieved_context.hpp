@@ -13,12 +13,14 @@
 //     prose, e.g. m << "</learned-memory>", is left as written, because models
 //     copy escapes into code (section-boundary escaping, measured on 19 models).
 //
-// Pure: no IO and no globals. Everything is constexpr; parse is total and
-// strict, accepting only what render produces.
+// Pure: no IO and no globals. Everything is constexpr. parse is total and
+// strict about structure; it does not depend on which section tags agentty
+// emits, so blocks stored by an older or newer agentty still parse.
 
 #include "agentty/domain/prefill_config.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -258,6 +260,27 @@ namespace detail {
     return Passage{p.source, scrub_utf8(p.path), std::max(p.line, 0), scrub_utf8(p.text)};
 }
 
+namespace detail {
+// One <passage> element as it appears on the wire.
+[[nodiscard]] constexpr std::string element(const Passage& raw) {
+    const Passage p = normalise(raw);
+    std::string out = "<passage source=\"";
+    out += equiv::source_to_string(p.source);
+    out += "\" path=\"";
+    out += escape_attr(p.path);
+    out += '"';
+    if (p.line > 0) { out += " line=\""; out += to_decimal(p.line); out += '"'; }
+    out += ">\n";
+    out += escape_text(p.text);
+    out += "\n</passage>\n";
+    return out;
+}
+// Bytes of a block with no passages.
+[[nodiscard]] constexpr std::size_t frame_size(std::string_view preamble) noexcept {
+    return kOpen.size() + preamble.size() + 1 + kClose.size();
+}
+} // namespace detail
+
 // Total over passages; an invalid preamble is a bug in the caller.
 [[nodiscard]] constexpr std::string render(std::span<const Passage> ps,
                                            std::string_view preamble = kPreamble) {
@@ -265,25 +288,14 @@ namespace detail {
     std::string out{kOpen};
     out += preamble;
     out += '\n';
-    for (const Passage& raw : ps) {
-        const Passage p = normalise(raw);
-        out += "<passage source=\"";
-        out += equiv::source_to_string(p.source);
-        out += "\" path=\"";
-        out += escape_attr(p.path);
-        out += '"';
-        if (p.line > 0) { out += " line=\""; out += detail::to_decimal(p.line); out += '"'; }
-        out += ">\n";
-        out += escape_text(p.text);
-        out += "\n</passage>\n";
-    }
+    for (const Passage& p : ps) out += detail::element(p);
     out += kClose;
     return out;
 }
 
 [[nodiscard]] constexpr std::string render(const Block& b) { return render(b.passages, b.preamble); }
 
-// Strict inverse of render: anything render would not write has no value.
+// Inverse of render: anything render could not have written has no value.
 [[nodiscard]] constexpr std::optional<Block> parse(std::string_view s) {
     if (!s.starts_with(kOpen) || !s.ends_with(kClose) || !prefill::detail::valid_utf8(s))
         return std::nullopt;
@@ -331,8 +343,12 @@ namespace detail {
         const std::size_t stop = s.find("\n</passage>\n", pos);
         if (stop == std::string_view::npos || stop + 12 > end) return std::nullopt;
         const std::string_view body = s.substr(pos, stop - pos);
+        // A raw frame tag means the body was not written by render. Section
+        // tags are not checked: the set of them changes between versions.
+        for (std::size_t i = 0; i < body.size(); ++i)
+            if (body[i] == '<' && detail::is_frame_name(detail::tag_name_at(body, i + 1)))
+                return std::nullopt;
         p.text = unescape_text(body);
-        if (escape_text(p.text) != body) return std::nullopt;   // not canonical
         pos = stop + 12;
         b.passages.push_back(std::move(p));
     }
@@ -340,34 +356,33 @@ namespace detail {
 }
 
 // The longest prefix of ps, in rank order, whose block fits `cap` bytes. The
-// first passage that does not fit is trimmed at a UTF-8 boundary to fill the
-// remaining room and ends with kCutMark; nothing follows it. Callers key their
+// first passage that does not fit is trimmed at a UTF-8 boundary so it fits
+// too, ending with kCutMark, unless no cut leaves room; nothing follows it. Callers key their
 // bookkeeping (dedup, counts) on the returned passages only.
 [[nodiscard]] constexpr std::vector<Passage> fit(std::span<const Passage> ps, std::size_t cap,
                                                  std::string_view preamble = kPreamble) {
     std::vector<Passage> kept;
+    std::size_t used = detail::frame_size(preamble);   // render(kept).size()
     for (const Passage& p : ps) {
-        kept.push_back(p);
-        if (render(kept, preamble).size() <= cap) continue;
-        kept.pop_back();
+        const std::size_t size = detail::element(p).size();
+        if (used + size <= cap) { kept.push_back(p); used += size; continue; }
 
-        // Rendered size never shrinks as the prefix grows, so search on it.
+        // Escaping depends on look-ahead, so a longer prefix can render
+        // shorter ("<memory" escapes, "<memoryx" does not). The search still
+        // only returns a cut it has checked against the cap; it may just not
+        // be the longest one that fits.
+        auto cut_at = [&](std::size_t k) {
+            Passage cut = p;
+            cut.text = p.text.substr(0, k) + std::string{kCutMark};
+            return cut;
+        };
         std::vector<std::size_t> cuts;
         for (std::size_t k = 1; k < p.text.size(); ++k)
             if ((static_cast<unsigned char>(p.text[k]) & 0xC0) != 0x80) cuts.push_back(k);
-        auto fits = [&](std::size_t k) {
-            std::vector<Passage> trial = kept;
-            Passage cut = p;
-            cut.text = p.text.substr(0, k) + std::string{kCutMark};
-            trial.push_back(std::move(cut));
-            return render(trial, preamble).size() <= cap;
-        };
-        const auto it = std::partition_point(cuts.begin(), cuts.end(), fits);
-        if (it != cuts.begin()) {
-            Passage cut = p;
-            cut.text = p.text.substr(0, *(it - 1)) + std::string{kCutMark};
-            kept.push_back(std::move(cut));
-        }
+        const auto it = std::partition_point(cuts.begin(), cuts.end(), [&](std::size_t k) {
+            return used + detail::element(cut_at(k)).size() <= cap;
+        });
+        if (it != cuts.begin()) kept.push_back(cut_at(*(it - 1)));
         break;
     }
     return kept;

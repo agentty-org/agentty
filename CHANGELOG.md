@@ -24,8 +24,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   containing `</retrieved-context>` no longer ends the block, a forged
   `[memory:...]` header or `<passage>` no longer shows up as a memory source,
   and Markdown links no longer add phantom sources to the card. agentty's own
-  prompt-section tags in a passage are escaped only at the start of a line,
-  so code that mentions them is sent unchanged. Stored threads keep their
+  prompt-section tags in a passage are escaped only at the start of a line
+  or right after another tag, so code that mentions them is sent unchanged. Stored threads keep their
   old blocks and render exactly as before.
 - **Passages cut by the size cap are no longer marked as already seen.**
   The cap used to cut the block at a byte offset after every passage had

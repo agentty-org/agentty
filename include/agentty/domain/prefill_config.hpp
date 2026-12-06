@@ -450,7 +450,8 @@ inline constexpr Reach kReachEverything{ToolSelection{detail::kAllTools}, true, 
     return std::nullopt;
 }
 
-// Tags agentty wraps user content in, besides the section tags above.
+// Tags agentty wraps user content in, and the retrieval notice's tag, besides
+// the section tags above.
 inline constexpr std::array<std::string_view, 7> kWrapperTags{
     "agents-md-global", "agents-md-package", "user-memory",
     "project-memory", "local-memory", "subagent", "retrieval-policy",
