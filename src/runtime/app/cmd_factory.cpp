@@ -20,6 +20,7 @@
 #include "agentty/domain/catalog.hpp"
 #include "agentty/runtime/app/deps.hpp"
 #include "agentty/runtime/app/update/internal.hpp"
+#include "agentty/domain/retrieved_context.hpp"
 #include "agentty/io/http.hpp"
 #include "agentty/util/update.hpp"
 #include "agentty/provider/chatgpt/provider.hpp"
@@ -1171,6 +1172,8 @@ Cmd launch_stream(Model& m) {
         // Captured from the model like the selection, so a settings change
         // mid-turn cannot reach a turn already launched.
         prefill::Config prefill;
+        // Proactive retrieval is on for this thread: send the retrieval notice.
+        bool retrieval_notice = false;
     };
 
     return cmd::io_task(
@@ -1520,6 +1523,9 @@ Cmd launch_stream(Model& m) {
                 else text_cfg.identity = prefill::Identity::Agentty;
             }
             req.system_prompt = prefill::system_prompt_for(io, sel_now, text_cfg, identity, reach);
+            // Whole-thread, not per-block, so the cached prompt is the same on
+            // every turn of a thread that can receive a retrieved block.
+            if (in.retrieval_notice) req.system_prompt += retrieved_context::kNotice;
         }
         // Layer 3a (orchestration): teach the Strategic model to keep the
         // thinking and DELEGATE mechanical work to subagents — the
@@ -1591,6 +1597,7 @@ Cmd launch_stream(Model& m) {
             .cancel                  = cancel,
             .selection               = m.d.selection,
             .prefill                 = prefill::effective_prefill(m.d.persisted.prefill),
+            .retrieval_notice        = detail::proactive_enabled_for_thread(m),
         });
 }
 

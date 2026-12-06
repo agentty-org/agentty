@@ -176,6 +176,10 @@ void           reset_composer_draft(ComposerState& c);
 // (provider::active()), so a reducer asking "which provider" got whatever
 // the global said — which, mid-switch, could be the provider being left.
 std::string    active_provider_id(const Model& m);
+// Whether proactive retrieval is enabled for the current thread: its own mode
+// when the fork picker set one, else the launch env override, else the saved
+// mode. First-turn-only counts as enabled; submit narrows it per turn.
+[[nodiscard]] bool proactive_enabled_for_thread(const Model& m);
 
 // ── Entitlement (ACCOUNT-scoped facts) ──────────────────────────────────
 //

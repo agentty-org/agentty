@@ -23,6 +23,20 @@ namespace pn = agentty::ui::panel;
 
 namespace agentty::app::detail {
 
+bool proactive_enabled_for_thread(const Model& m) {
+    if (const auto ov = m.d.current.rag_mode_override) {
+        switch (*ov) {
+            case store::RagMode::Off:           return false;
+            case store::RagMode::On:            return true;
+            case store::RagMode::FirstTurnOnly: return true;
+        }
+        return false;
+    }
+    const auto& rag = m.d.persisted.rag;
+    return m.env.rag_proactive_override.value_or(
+        rag.configured && rag.proactive && rag.mode != store::RagMode::Off);
+}
+
 namespace rs = agentty::rag_settings;
 namespace eb = agentty::rag::embed;
 using maya::overload;

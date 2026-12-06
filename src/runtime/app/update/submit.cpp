@@ -521,22 +521,14 @@ Cmd submit_message(Model& m) {
             // error here rather than a silent fall into "inherit" — which is
             // what the old chain of int comparisons did with any value it
             // didn't recognise.
-            if (const auto ov = m.d.current.rag_mode_override) {
-                switch (*ov) {
-                    case store::RagMode::Off:           proactive_on = false;      break;
-                    case store::RagMode::On:            proactive_on = true;       break;
-                    case store::RagMode::FirstTurnOnly: proactive_on = first_turn; break;
-                }
-            } else {
-                // From the Model: the launch env override, else the saved
-                // RAG setting (default off until the pane is configured).
-                const auto& rag = m.d.persisted.rag;
-                proactive_on = m.env.rag_proactive_override.value_or(
-                    rag.configured && rag.proactive && rag.mode != store::RagMode::Off);
-                if (proactive_on && rag.configured
-                    && rag.mode == store::RagMode::FirstTurnOnly)
-                    proactive_on = first_turn;
-            }
+            // Enabled for the thread (shared with the retrieval notice), then
+            // narrowed to the first turn when that is the mode in force.
+            proactive_on = proactive_enabled_for_thread(m);
+            const auto& rag = m.d.persisted.rag;
+            const bool first_only = m.d.current.rag_mode_override
+                ? *m.d.current.rag_mode_override == store::RagMode::FirstTurnOnly
+                : (rag.configured && rag.mode == store::RagMode::FirstTurnOnly);
+            if (proactive_on && first_only) proactive_on = first_turn;
         }
         // Human-readable view of the query: strip chip placeholders so the
         // retriever probes real words, not sentinel bytes. Skip when the

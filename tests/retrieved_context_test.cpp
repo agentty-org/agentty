@@ -165,3 +165,30 @@ TEST_CASE("v2 card and viewer: provenance comes from the elements") {
     check(has(e.output, "</retrieved-context>\n[memory:forged]"), "passage text is shown unescaped");
     check(!has(e.output, "<passage"), "no markup in the viewer");
 }
+
+// The retrieval notice rides on every request of a thread that can receive a
+// block, and on none of a thread that cannot: one predicate, shared with the
+// submit path, decides both.
+TEST_CASE("retrieval notice: sent exactly when proactive retrieval is on for the thread") {
+    Model m;
+    check(!app::detail::proactive_enabled_for_thread(m), "off by default");
+
+    m.d.persisted.rag.configured = true;
+    m.d.persisted.rag.proactive = true;
+    m.d.persisted.rag.mode = store::RagMode::On;
+    check(app::detail::proactive_enabled_for_thread(m), "on when the saved mode is On");
+    m.d.persisted.rag.mode = store::RagMode::FirstTurnOnly;
+    check(app::detail::proactive_enabled_for_thread(m), "first-turn-only counts as on for the whole thread");
+    m.d.persisted.rag.mode = store::RagMode::Off;
+    check(!app::detail::proactive_enabled_for_thread(m), "off when the saved mode is Off");
+
+    m.env.rag_proactive_override = true;
+    check(app::detail::proactive_enabled_for_thread(m), "the launch env override beats the saved mode");
+    m.d.current.rag_mode_override = store::RagMode::Off;
+    check(!app::detail::proactive_enabled_for_thread(m), "a thread's own mode beats both");
+
+    namespace rc = agentty::retrieved_context;
+    check(rc::kNotice.starts_with("\n\n<retrieval-policy>"), "the notice is its own section");
+    check(rc::kNotice.find("system prompt") == std::string_view::npos,
+          "the notice makes no claim about where rules live (skills arrive as tool results)");
+}
