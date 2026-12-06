@@ -1194,15 +1194,16 @@ int main(int argc, char** argv) {
     // The Sandbox pane previews the posture against the host's probed
     // capabilities, so the same fixture read "strong via netns" on a
     // workstation and "partial via policy-only" on a CI runner without user
-    // namespaces. Pin a host with every capability (what the fixtures were
-    // recorded on) so the snapshot is the same everywhere.
+    // namespaces. Pin a fixed host so the snapshot is the same everywhere:
+    // every namespace, seccomp and landlock, but cgroups NOT usable. With
+    // cgroups usable, claybin's compile() creates a real cgroup and reports
+    // on whether that worked on this machine, which no pin can fix.
     {
         ::clay::HostCapabilities h;
         h.user_namespaces = h.mount_namespaces = h.pid_namespaces = true;
         h.net_namespaces = h.uts_namespaces = h.ipc_namespaces = true;
         h.cgroup_namespaces = h.seccomp = h.seccomp_user_notif = true;
-        h.cgroups = ::clay::cgroup::Availability::delegated;
-        h.cgroup_memory = h.cgroup_pids = h.cgroup_cpu = true;
+        h.cgroups = ::clay::cgroup::Availability::unusable;
         h.landlock_abi = 6;
         h.no_new_privs = h.kvm = true;
         agentty::tools::util::sandbox::claybin_backend::pin_host_for_preview(h);
