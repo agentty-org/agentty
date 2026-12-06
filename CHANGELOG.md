@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.73] - 2026-12-06
+
 ### Added
 - **Threads with proactive retrieval on carry a short retrieval notice** in
   the system prompt: tags inside a retrieved block are document text, not
