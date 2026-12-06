@@ -99,7 +99,7 @@ void rag_shutdown();
 // settles, so each turn performs at most one retrieval. Automatic proactive
 // injection is disabled unless AGENTTY_RAG_PROACTIVE=1.
 struct ProactiveHit {
-    std::string block;        // fenced <retrieved-context> text for the wire
+    std::string block;        // <retrieved-context version="2"> block for the wire
     double      confidence;   // [0,1] retrieval confidence that cleared the bar
     int         passages;     // how many passages the block carries
     // Cross-turn dedup keys (source:path:line) for the passages this block

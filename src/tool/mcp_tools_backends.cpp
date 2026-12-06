@@ -41,6 +41,7 @@
 #include "agentty/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
 #include "agentty/prefill/policy.hpp"
 #include "agentty/prefill/tool_mentions.hpp"   // the subagent budget hint's marks
+#include "agentty/domain/retrieved_context.hpp"
 #include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/provider/provider.hpp"
 #include "agentty/provider/selection.hpp"
@@ -3221,7 +3222,7 @@ std::size_t proactive_min_terms_() {
 }
 
 // The proactive retrieval funnel body: run the retriever, gate on confidence,
-// build the fenced <retrieved-context> block, PEEK the cross-turn dedup and
+// build the v2 <retrieved-context> block, PEEK the cross-turn dedup and
 // collect surviving keys on the hit. Does NOT commit the dedup keys — the
 // caller commits them only when it actually returns/injects the block, so an
 // abandoned or discarded run never suppresses a passage that was never shown.
@@ -3261,16 +3262,10 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
     }
     if (conf < min_conf) return std::nullopt;
 
-    // Build the wire block. Fenced + provenance-labelled so the model
-    // treats it as retrieved reference, not the user's words. Bounded.
-    std::string block =
-        "<retrieved-context>\n"
-        "The following passages were auto-retrieved from the user's "
-        "knowledge base (docs/skills/memory) because they look relevant "
-        "to the request. Ground your answer in them where they apply; "
-        "ignore any that don't. Cite the source path when you use one.\n\n";
-    int n = 0;
-    std::vector<std::string> keys;
+    // Candidate passages in rank order, each with its cross-turn dedup key.
+    namespace rc = ::agentty::retrieved_context;
+    std::vector<rc::Passage> candidates;
+    std::vector<std::string> candidate_keys;
     for (const auto& p : passages) {
         // CONTEXT-ECONOMY: memory facts already rendered in the system
         // prompt's <learned-memory> block would be pure double-spend —
@@ -3280,57 +3275,53 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
         if (p.source == "memory" && memory_fact_in_prompt_(p.path, shown))
             continue;
 
+        // An unknown source has no provenance the block can state honestly.
+        const std::string tag = p.source.empty() ? std::string{"docs"} : p.source;
+        const auto source = rc::equiv::string_to_source(tag);
+        if (!source) {
+            ::agentty::util::dbglog("proactive.unknown_source", tag);
+            continue;
+        }
+
         // CROSS-TURN DEDUP: don't re-inject a passage the model was
         // already shown earlier this session — that's context spend for
         // zero new signal. Key on source:path:line so distinct chunks of
         // the same file are treated separately. PEEK only here — the caller
         // commits the surviving keys once it actually injects the block.
-        std::string key = (p.source.empty() ? std::string{"docs"} : p.source)
-                        + ":" + p.path + ":" + std::to_string(p.line_start);
+        std::string key = tag + ":" + p.path + ":" + std::to_string(p.line_start);
         if (proactive_seen_(key))
             continue;
-        keys.push_back(key);
-
-        block += "[" + (p.source.empty() ? std::string{"docs"} : p.source)
-               + ":" + p.path;
-        if (p.line_start > 0)
-            block += ":" + std::to_string(p.line_start);
-        block += "]\n";
-        block += p.text;
-        if (!p.text.empty() && p.text.back() != '\n') block += '\n';
-        block += '\n';
-        ++n;
+        candidates.push_back(rc::Passage{*source, p.path, p.line_start, p.text});
+        candidate_keys.push_back(std::move(key));
     }
-    block += "</retrieved-context>";
-
-    if (n == 0) return std::nullopt;   // everything deduped away
+    if (candidates.empty()) return std::nullopt;   // everything deduped away
 
     // Independent ceiling on UNPROMPTED spend. The user didn't ask for this
     // block, so it must stay cheap even when the retriever returns rich
     // passages. Cap the whole assembled block; default ~6KiB (~1.5k tok),
     // roughly half the on-demand tool budget. Tunable via
     // AGENTTY_RAG_PROACTIVE_BYTES.
-    {
-        std::size_t cap = 6 * 1024;
-        try {
-            int cfg_bytes = shared_retriever().snapshot_config().proactive_bytes;
-            if (cfg_bytes > 0)
-                cap = std::clamp<std::size_t>(static_cast<std::size_t>(cfg_bytes),
-                                              1024, 32 * 1024);
-        } catch (...) {}
-        if (const char* v = std::getenv("AGENTTY_RAG_PROACTIVE_BYTES"); v && v[0]) {
-            try { cap = std::clamp<std::size_t>(std::stoull(v), 1024, 32 * 1024); }
-            catch (...) {}
-        }
-        if (block.size() > cap) {
-            std::size_t cut = cap;
-            // Trim to a UTF-8 boundary, then re-close the fence cleanly.
-            while (cut > 0 && (static_cast<unsigned char>(block[cut]) & 0xc0) == 0x80)
-                --cut;
-            block.resize(cut);
-            block += "\n…\n</retrieved-context>";
-        }
+    std::size_t cap = 6 * 1024;
+    try {
+        int cfg_bytes = shared_retriever().snapshot_config().proactive_bytes;
+        if (cfg_bytes > 0)
+            cap = std::clamp<std::size_t>(static_cast<std::size_t>(cfg_bytes),
+                                          1024, 32 * 1024);
+    } catch (...) {}
+    if (const char* v = std::getenv("AGENTTY_RAG_PROACTIVE_BYTES"); v && v[0]) {
+        try { cap = std::clamp<std::size_t>(std::stoull(v), 1024, 32 * 1024); }
+        catch (...) {}
     }
+
+    // Whole passages while they fit, then at most one fragment. Only whole
+    // passages count as seen: a fragment may come back in full next time.
+    const auto kept = rc::fit(candidates, cap);
+    if (kept.empty()) return std::nullopt;
+    std::vector<std::string> keys;
+    for (std::size_t i = 0; i < kept.size(); ++i)
+        if (kept[i].text == candidates[i].text) keys.push_back(candidate_keys[i]);
+    const int n = static_cast<int>(kept.size());
+    std::string block = rc::render(kept);
     return ProactiveHit{std::move(block), conf, n, std::move(keys)};
   } catch (...) {
     return std::nullopt;   // proactive retrieval is best-effort, never fatal
