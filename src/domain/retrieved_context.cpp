@@ -296,6 +296,19 @@ static_assert(read_any(render(v2_sample())).passages[0]
               == CardPassage{"docs", "a/b.md", "12", std::string{"x\n[link](y)"}});
 static_assert(read_any(render(v2_sample())).viewer_body
               == "-- docs . a/b.md:12\nx\n[link](y)\n\n-- memory . ab12\nfact");
+constexpr CardPassage v2_cp0() { return read_any(render(v2_sample())).passages[0]; }
+static_assert(v2_cp0().kind == "docs");
+static_assert(v2_cp0().path == "a/b.md");
+static_assert(v2_cp0().line == "12");
+static_assert(v2_cp0().body.has_value());
+static_assert(*v2_cp0().body == "x\n[link](y)");
+static_assert(detail::to_decimal(12) == "12");
+static_assert(std::string{"a"} + std::string{"b"} == "ab");
+static_assert((std::string{"-- "} + std::string{"docs"}) == "-- docs");
+static_assert(read_any(render(v2_sample())).viewer_body.starts_with("-- docs . a/b.md"));
+static_assert(read_any(render(v2_sample())).viewer_body.starts_with("-- docs . a/b.md:12\n"));
+static_assert(read_any(render(v2_sample())).viewer_body.ends_with("fact"));
+static_assert(read_any(render(v2_sample())).viewer_body.size() == 54);
 static_assert(v2_reading());
 static_assert(read_any(std::string{kOpen} + "broken").passages.empty()
               && read_any(std::string{kOpen} + "broken").headers == 0);
