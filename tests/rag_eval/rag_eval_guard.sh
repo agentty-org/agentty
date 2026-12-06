@@ -9,6 +9,10 @@ A="$1"; ROOT="$2"
 S=$(mktemp -d "${TMPDIR:-/tmp}/agentty_rag_eval_XXXXXX")
 trap 'rm -rf "$S"' EXIT
 export AGENTTY_HOME="$S/home" AGENTTY_EMBED_BACKEND=disabled AGENTTY_DOCS_DIR="$ROOT/docs"
+# Indexes in the test's own directory. Without it they lived in the checkout's
+# .agentty/cache, shared with any agentty session running there: the guard read
+# whatever index that session last wrote, and wrote its own over it.
+export AGENTTY_RAG_DIR="$S/rag"
 # Docs only: memory facts and skills would make results depend on the box.
 export AGENTTY_RAG_MEMORY=0 AGENTTY_RAG_SKILLS=0 AGENTTY_RAG_MCP=0
 mkdir -p "$AGENTTY_HOME"
