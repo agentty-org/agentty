@@ -278,6 +278,24 @@ constexpr bool v2_reading() {
         && r.passages[1] == CardPassage{"memory", "ab12", "", std::string{"fact"}}
         && r.viewer_body == "-- docs . a/b.md:12\nx\n[link](y)\n\n-- memory . ab12\nfact";
 }
+// One step per assertion, so a compiler that gets v2_reading wrong (MSVC
+// did) names the step in its error line.
+constexpr std::vector<Passage> v2_sample() {
+    return {{Source::docs, "a/b.md", 12, "x\n[link](y)"}, {Source::memory, "ab12", 0, "fact"}};
+}
+static_assert(render(v2_sample()).starts_with(kOpen));
+static_assert(prefill::detail::valid_utf8(render(v2_sample())));
+static_assert(parse(render(v2_sample())).has_value());
+static_assert(parse(render(v2_sample()))->passages.size() == 2);
+static_assert(parse(render(v2_sample()))->passages[0].line == 12);
+static_assert(parse(render(v2_sample()))->passages[0].path == "a/b.md");
+static_assert(parse(render(v2_sample()))->passages[0].text == "x\n[link](y)");
+static_assert(parse(render(v2_sample()))->passages[1].source == Source::memory);
+static_assert(read_any(render(v2_sample())).headers == 2);
+static_assert(read_any(render(v2_sample())).passages[0]
+              == CardPassage{"docs", "a/b.md", "12", std::string{"x\n[link](y)"}});
+static_assert(read_any(render(v2_sample())).viewer_body
+              == "-- docs . a/b.md:12\nx\n[link](y)\n\n-- memory . ab12\nfact");
 static_assert(v2_reading());
 static_assert(read_any(std::string{kOpen} + "broken").passages.empty()
               && read_any(std::string{kOpen} + "broken").headers == 0);
