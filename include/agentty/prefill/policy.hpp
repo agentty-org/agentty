@@ -5,6 +5,7 @@
 // entry point (TUI, ACP server, tests) calls this function so a provider switch
 // cannot silently change tool/RAG behavior through a duplicated if/else tree.
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,5 +69,14 @@ struct PrefillPin {
 // The compact prompt for a selection uses_local_prompt() accepts: the `local`
 // prefill profile, the same text on every endpoint. `reach` as above.
 [[nodiscard]] std::string local_system_prompt(Io, const prefill::Reach& reach);
+
+// A subagent's system prompt: the prompt the main turn would get on this
+// selection (local or lean), then a <subagent> section with the agent type's
+// `role`, the rules (blocks/subagent.hpp), its budget and, for a read-only
+// type, that it can't change anything. Tools are named only within `reach`.
+[[nodiscard]] std::string subagent_prompt(Io, const provider::Selection& selection,
+                                          std::string_view role, bool read_only,
+                                          int max_turns, std::chrono::seconds wall,
+                                          const prefill::Reach& reach);
 
 } // namespace agentty::prefill

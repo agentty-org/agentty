@@ -3356,7 +3356,7 @@ bool AgentServer::run_tools(const Cap& cap, const std::string& session_id, bool&
         tools::CallContext call_ctx;
         call_ctx.active_skills = std::move(active_skills);
         call_ctx.conversation  = ctx.thread_id;
-        if (tc.name.value == tools::plan::kSearchToolName) call_ctx.search_scope = ctx.search_scope;
+        if (tools::plan::reads_scope(tc.name.value)) call_ctx.search_scope = ctx.search_scope;
         // The session's cancel reaches the running tool itself (a shell is
         // stopped), not only this wait.
         if (ctx.cancel) call_ctx.cancel.push_back(ctx.cancel->token());

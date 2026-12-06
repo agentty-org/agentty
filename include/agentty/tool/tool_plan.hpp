@@ -179,6 +179,11 @@ struct Hit {
 // The name and the marker tool_search writes into its result, so loaded_in
 // can read hits back out. One line per hit: "<marker><name>".
 inline constexpr std::string_view kSearchToolName = "tool_search";
+// Calls that read the request's plan (SearchScope): tool_search searches its
+// on-demand set, and the shell names only reachable tools in its tips.
+[[nodiscard]] constexpr bool reads_scope(std::string_view tool) noexcept {
+    return tool == kSearchToolName || tool == "shell";
+}
 inline constexpr std::string_view kLoadedMarker = "loaded: ";
 
 } // namespace agentty::tools::plan

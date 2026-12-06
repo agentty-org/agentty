@@ -40,7 +40,6 @@
 #include "agentty/provider/parallel_fanout.hpp"
 #include "agentty/prefill/gather.hpp"   // default_system_prompt, learned_ids_in_prompt
 #include "agentty/prefill/policy.hpp"
-#include "agentty/prefill/tool_mentions.hpp"   // the subagent budget hint's marks
 #include "agentty/domain/retrieved_context.hpp"
 #include "agentty/domain/static_assert_msg.hpp"
 #include "agentty/provider/provider.hpp"
@@ -1052,58 +1051,8 @@ ResolvedAgent resolve_agent_type(std::string_view t) {
 std::string subagent_system_prompt(Io io, const AgentType& type, int max_turns,
                                    std::chrono::seconds wall,
                                    const prefill::Reach& reach) {
-    // A local model gets the same compact prompt (with its "do the work,
-    // never refuse a big task" rules) the main turn gives it. The lean hosted
-    // prompt left `agentty run` and every subagent on a small local model
-    // without them, which is the refusal in #91.
-    const auto sel = provider::active();
-    std::string base = prefill::uses_local_prompt(sel)
-        ? prefill::local_system_prompt(io, reach)
-        : prefill::default_system_prompt(io, /*lean=*/true, reach);
-    base += "\n\n<subagent>\n";
-    base += std::string{type.role};
-    base +=
-        "\n\nYou are a SUBAGENT spawned to complete ONE delegated task in "
-        "isolation. You do NOT see the parent conversation and cannot ask it "
-        "questions \xe2\x80\x94 work fully autonomously from the task prompt alone. "
-        "Use your tools to investigate and act, then STOP calling tools and "
-        "write your final report as plain text.\n\n"
-        "DECIDE, DON'T STALL: if a detail is ambiguous, make the most "
-        "reasonable assumption, proceed, and NOTE the assumption in your report "
-        "\xe2\x80\x94 do not abort a whole delegation over a minor gap. Only stop early if "
-        "the task is genuinely impossible or self-contradictory.\n\n"
-        "Your final message is the ONLY thing the parent receives \xe2\x80\x94 not your "
-        "transcript, not your tool output. So the report must stand alone and be "
-        "TIGHT \xe2\x80\x94 the parent is paying context for every line. No preamble, no "
-        "recap of what you were asked, no narration of your steps. Structure it "
-        "as:\n"
-        "  \xe2\x80\xa2 A one-line OUTCOME (what you found / did).\n"
-        "  \xe2\x80\xa2 Only the details the parent needs to ACT, with exact file:line "
-        "references where relevant \xe2\x80\x94 evidence, not prose.\n"
-        "  \xe2\x80\xa2 Any assumption you made, and anything you could NOT determine, "
-        "stated plainly.\n"
-        "Cite evidence (paths, line numbers, command output); never invent a "
-        "path or line you didn't see. Do not pad or hedge. If the task is "
-        "impossible or underspecified beyond a reasonable assumption, say so and "
-        "explain exactly what's missing rather than guessing.";
-    // The budget, stated. A run that doesn't know it has 32 turns plans like
-    // it has 200 and is cut off mid-investigation. Marked text: the tools it
-    // names are only named when this subagent can call them.
-    static constexpr std::string_view kBudgetHint =
-        " Batch independent reads and searches into ONE turn (several separate "
-        "tool calls in one message run together).{?grep,read} Prefer @grep"
-        "{?find_definition} / @find_definition{/} / `@read` with a symbol or line "
-        "range over reading whole files.{/}";
-    AGENTTY_STATIC_ASSERT_MSG(prefill::mentions::fault(kBudgetHint).empty(),
-                              prefill::mentions::fault(kBudgetHint));
-    base += "\n\nBUDGET: at most " + std::to_string(max_turns) + " turns and "
-          + std::to_string(wall.count() / 60) + " minutes."
-          + prefill::mentions::render(kBudgetHint, reach);
-    if (type.read_only)
-        base += "\n\nYou are READ-ONLY: you have no tools that modify files, "
-                "run commands, or reach the network. Investigate and report only.";
-    base += "\n</subagent>";
-    return base;
+    return prefill::subagent_prompt(io, provider::active(), type.role, type.read_only,
+                                    max_turns, wall, reach);
 }
 
 std::string summarize_call(const ToolUse& tc) {
@@ -2384,7 +2333,7 @@ public:
                             CallContext tool_ctx = child;
                             tool_ctx.progress = {};   // the feed is written by the serial pass
                             tool_ctx.active_skills = skills_now;
-                            if (tc.name.value == tools::plan::kSearchToolName)
+                            if (tools::plan::reads_scope(tc.name.value))
                                 tool_ctx.search_scope = round_scope;
                             const auto run = [&](const maya::unlocked& cap) {
                                 const auto t0 = std::chrono::steady_clock::now();
@@ -2479,7 +2428,7 @@ public:
                     // deadline, the parent's card for live output (as before).
                     CallContext tool_ctx = child;
                     tool_ctx.active_skills = skills::active_in(::agentty::visible_text(thread));
-                    if (tc.name.value == tools::plan::kSearchToolName)
+                    if (tools::plan::reads_scope(tc.name.value))
                         tool_ctx.search_scope = round_scope;
                     // Attribution names the model that wrote this turn.
                     if (!tool_ctx.commit_trailers.empty() && !thread.messages.empty())

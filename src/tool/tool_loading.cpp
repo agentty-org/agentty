@@ -15,7 +15,7 @@
 #include "agentty/domain/catalog.hpp"
 #include "agentty/io/persistence.hpp"
 #include "agentty/mcp/client.hpp"
-#include "agentty/prefill/policy.hpp"
+#include "agentty/domain/prefill_config.hpp"   // Reach, kSearchTool
 #include "agentty/provider/selection.hpp"
 #include "agentty/tool/subagent.hpp"
 #include "agentty/util/snapshot.hpp"
@@ -269,8 +269,8 @@ bool auto_lean(const provider::Selection& sel, std::size_t context_window,
     // A server you run (llama.cpp, Ollama, vLLM, LM Studio on this box or
     // the LAN). The model there is almost always small, the prefill is paid
     // on your own GPU, and the compact system prompt already applies to
-    // exactly this set (prefill::uses_local_prompt).
-    if (sel.kind == provider::Kind::OpenAI && prefill::uses_local_prompt(sel)) return true;
+    // exactly this set (provider::runs_locally).
+    if (provider::runs_locally(sel)) return true;
     // Known size, small: <= 32B total parameters.
     if (!model.empty()) {
         const int b = ModelCapabilities::from_id(model).params_b;
@@ -386,12 +386,16 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out) {
         // instructions, so the model knows WHEN to search instead of saying a
         // capability is missing. Sorted and stable, so the bytes only change
         // when the servers do.
+        //
+        // Nothing here depends on what is loaded right now. Listing only the
+        // still-unloaded tools rewrote this description every time tool_search
+        // loaded one, and every tool after it in the list missed the prompt
+        // cache (#144's leftover). The counts and names are of what the
+        // servers and the lean profile OFFER; selecting one already loaded
+        // costs nothing.
         std::map<std::string, std::size_t> by_server;
-        std::unordered_set<const ToolDef*> loaded_now;
-        for (const auto& w : p.wire)
-            if (w.tool && !w.deferred) loaded_now.insert(w.tool);
         for (const auto& t : flat)
-            if (t.advertise && !loaded_now.contains(&t)) ++by_server[t.origin_id];
+            if (t.advertise) ++by_server[t.origin_id];
         std::map<std::string, std::string> notes;
         for (auto& [srv, text] : r.server_instructions) notes[srv] = text;
         std::string list;
@@ -402,13 +406,14 @@ plan::Plan plan_into(const Request& r, std::vector<provider::ToolSpec>& out) {
         }
         if (!list.empty())
             search.description += "\n\nServers with tools to find:" + list;
-        // Lean: name the built-in tools left off the wire, so a small model
+        // Lean: name the built-in tools outside the core, so a small model
         // knows `test`, `git_diff` or `web_fetch` exist and can load one with
         // select:<name> instead of concluding the capability is missing.
         if (r.limits.lean) {
             std::string natives;
             for (const auto& t : flat)
-                if (t.origin == ToolOrigin::Native && t.advertise && !loaded_now.contains(&t)
+                if (t.origin == ToolOrigin::Native && t.advertise
+                    && !plan::is_lean_core(t.name.value)
                     && t.name.value != plan::kSearchToolName) {
                     if (!natives.empty()) natives += ", ";
                     natives += t.name.value;

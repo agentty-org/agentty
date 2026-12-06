@@ -283,9 +283,9 @@ TEST_CASE("toolchain cache: the encoded tool list is stable and append-only") {
         check(a == b, std::string{lim.lean ? "lean" : "openai"} + ": two turns, identical tool bytes");
     }
     // Lean: loading an on-demand native adds that one spec and leaves every
-    // other tool's spec unchanged and in order. tool_search is the exception
-    // and is reported, not asserted: its description lists what is still
-    // unloaded (tool_loading.cpp plan_into), so every load rewrites it.
+    // other tool's spec -- tool_search's included -- unchanged and in order.
+    // tool_search used to list the still-unloaded tools, so every load
+    // rewrote it and everything after it missed the cache.
     const auto before = plan({}, lean);
     const auto after = plan({"git_diff"}, lean);
     const auto is_search = [](const std::string& spec) {
@@ -306,9 +306,10 @@ TEST_CASE("toolchain cache: the encoded tool list is stable and append-only") {
     for (const auto& s : a_rest) if (j < b_rest.size() && s == b_rest[j]) ++j;
     check(j == b_rest.size() && a_rest.size() == b_rest.size() + 1,
           "lean: a load adds one tool and keeps every other tool's spec unchanged and in order");
+    check(!b_search.empty() && a_search == b_search,
+          "lean: loading a tool leaves tool_search's own spec byte-identical");
     std::size_t prefix = 0;
     while (prefix < before.size() && prefix < after.size() && before[prefix] == after[prefix]) ++prefix;
-    std::printf("toolchain cache: loading git_diff on lean keeps %zu of %zu specs as the cached prefix; "
-                "tool_search's own spec %s\n", prefix, before.size(),
-                a_search == b_search ? "is unchanged" : "changes (it lists the unloaded tools)");
+    std::printf("toolchain cache: loading git_diff on lean keeps %zu of %zu specs as the cached prefix\n",
+                prefix, before.size());
 }

@@ -753,6 +753,14 @@ std::vector<ToolDef> build_mcp_tool_defs() {
             req.progress = ctx.progress;
             req.reader   = ctx.reader;
             req.commit_trailers = ctx.commit_trailers;
+            // What this request can reach, so the shell's tips never send the
+            // model to a tool its plan left out. No plan: say nothing (all).
+            if (ctx.search_scope) {
+                std::vector<std::string> reach = ctx.search_scope->loaded;
+                reach.insert(reach.end(), ctx.search_scope->on_demand.begin(),
+                             ctx.search_scope->on_demand.end());
+                req.reachable_tools = std::move(reach);
+            }
             req.host     = &host;
             req.scope_workspace   = ctx.workspace;
             req.scope_extra_roots = ctx.extra_roots;

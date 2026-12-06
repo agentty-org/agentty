@@ -179,6 +179,12 @@ void select(Io, Selection s);
 // no preset row. Used by the status bar provider badge.
 [[nodiscard]] std::string provider_display_name(const Selection& s);
 
+// A server you run: an OpenAI-compatible endpoint on loopback or the LAN over
+// plain HTTP, or Ollama's native API. A fact about where the model runs, so
+// every layer asks it here: prefill picks the compact prompt on it, the tool
+// planner goes lean on it.
+[[nodiscard]] bool runs_locally(const Selection& s);
+
 // The host to warm before the first turn, fully derived from a Selection.
 // `host` empty ⇒ nothing to warm (local backend / ACP subprocess / port-0
 // sentinel). `override_host`/`override_port` carry the AGENTTY_API_HOST dial

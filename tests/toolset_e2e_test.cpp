@@ -530,6 +530,19 @@ int main() {
                               {"cd", root.string()}});
         check(has(r, "`read` with `start_line: 1, end_line: 2`"),
               "shell tip: `sed -n 1,2p` → read with the exact range");
+        // The tip follows the request's plan: a tool the plan left out is
+        // never suggested (PR #144's leftover), one it carries still is.
+        {
+            const auto td = tools::find("shell");
+            const json args{{"command", "sed -n '1,2p' code.cpp"}, {"cd", root.string()}};
+            agentty::tools::CallContext ctx;
+            ctx.search_scope = agentty::SearchScope{{}, {"shell", "grep", "glob"}};
+            auto no_read = tool::DynamicDispatch::execute_with(agtest::cap(), td, "shell", args, ctx);
+            check(!has(no_read, "`read`"), "shell tip: a plan without read never suggests read");
+            ctx.search_scope = agentty::SearchScope{{"read"}, {"shell"}};
+            auto on_demand = tool::DynamicDispatch::execute_with(agtest::cap(), td, "shell", args, ctx);
+            check(has(on_demand, "`read` with"), "shell tip: an on-demand read is still reachable");
+        }
         auto g = run("shell", {{"command", "grep -rn answer . | head -5"},
                               {"cd", root.string()}});
         check(has(g, "`grep`") && has(g, "`limit:5`"),

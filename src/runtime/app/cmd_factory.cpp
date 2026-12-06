@@ -1615,7 +1615,7 @@ std::vector<std::string> commit_trailers_for(const Model& m, const Message& turn
 }
 
 std::optional<SearchScope> search_scope_for(const Model& m, const ToolName& tool) {
-    if (tool.value != tools::plan::kSearchToolName) return std::nullopt;
+    if (!tools::plan::reads_scope(tool.value)) return std::nullopt;
     if (const auto* a = active_ctx(m.s.phase)) return a->search_scope;
     return std::nullopt;
 }

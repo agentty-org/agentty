@@ -1333,6 +1333,12 @@ add_test(NAME util_layering
                  -P ${CMAKE_SOURCE_DIR}/tests/lint/util_layering.cmake)
 set_tests_properties(util_layering PROPERTIES LABELS "static")
 
+# prefill_layering: tool/ never includes prefill/ (prefill reads through tool).
+add_test(NAME prefill_layering
+         COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}
+                 -P ${CMAKE_SOURCE_DIR}/tests/lint/prefill_layering.cmake)
+set_tests_properties(prefill_layering PROPERTIES LABELS "static;toolchain")
+
 # prefill_purity: prefill/compose turns values into text and reads nothing.
 add_test(NAME prefill_purity
          COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}

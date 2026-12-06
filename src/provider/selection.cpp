@@ -13,6 +13,7 @@
 #include "agentty/provider/registry.hpp"
 #include "agentty/provider/auth_state.hpp"   // auth_source
 #include "agentty/domain/bundled_catalog.hpp"
+#include "agentty/provider/openai/transport.hpp"   // is_local_endpoint
 #include "agentty/provider/acp_agents.hpp"
 #include "agentty/provider/dispatch.hpp"      // acp_agent_hooks
 #include "agentty/provider/anthropic/transport.hpp"
@@ -245,6 +246,13 @@ std::string Selection::catalog_id() const {
     if (kind == Kind::OpenAI)      return openai_endpoint.label;
     if (kind == Kind::ExternalAcp) return acp_agent_id;
     return std::string{default_provider_id()};
+}
+
+bool runs_locally(const Selection& s) {
+    if (s.kind != Kind::OpenAI || s.is_oauth_native()) return false;
+    const auto& ep = s.openai_endpoint;
+    if (ep.native_api) return true;   // Ollama's native API is always yours
+    return !ep.use_tls && openai::detail::is_local_endpoint(ep);
 }
 
 std::string provider_display_name(const Selection& s) {

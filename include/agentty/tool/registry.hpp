@@ -172,7 +172,8 @@ struct CallContext {
     // What tool_search may return: the plan of the request that issued this
     // call. Empty optional: no plan behind the call (mcp-serve, or a call run
     // with no turn in flight), search the catalog. A subagent sets its own per
-    // round. Only tool_search reads it, so only its calls carry it.
+    // round. tool_search and shell read it (plan::reads_scope), so only their
+    // calls carry it.
     std::optional<SearchScope> search_scope;
     // Nesting: how many subagents enclose this call, and the earliest
     // deadline any of them set (a nested run can only shorten it).
