@@ -59,6 +59,10 @@
 #include <maya/widget/agentty/activity_indicator.hpp>
 #include <format>
 #include <maya/runtime.hpp>
+#include <maya/core/target.hpp>
+#if MAYA_OS_LINUX
+#include "agentty/tool/util/sandbox_claybin.hpp"   // pin_host_for_preview
+#endif
 #include <maya/core/anim_clock.hpp>
 #include <maya/render/canvas.hpp>
 #include <maya/render/renderer.hpp>
@@ -1186,6 +1190,24 @@ int main(int argc, char** argv) {
     // ACTIVITY=<name> picks the thinking animation. Unset pins the tape:
     // the default is random, and fixtures must not depend on a pick.
     maya::look::set_thinking(std::getenv("ACTIVITY") ? std::getenv("ACTIVITY") : "tape");
+#if MAYA_OS_LINUX
+    // The Sandbox pane previews the posture against the host's probed
+    // capabilities, so the same fixture read "strong via netns" on a
+    // workstation and "partial via policy-only" on a CI runner without user
+    // namespaces. Pin a host with every capability (what the fixtures were
+    // recorded on) so the snapshot is the same everywhere.
+    {
+        ::clay::HostCapabilities h;
+        h.user_namespaces = h.mount_namespaces = h.pid_namespaces = true;
+        h.net_namespaces = h.uts_namespaces = h.ipc_namespaces = true;
+        h.cgroup_namespaces = h.seccomp = h.seccomp_user_notif = true;
+        h.cgroups = ::clay::cgroup::Availability::delegated;
+        h.cgroup_memory = h.cgroup_pids = h.cgroup_cpu = true;
+        h.landlock_abi = 6;
+        h.no_new_privs = h.kvm = true;
+        agentty::tools::util::sandbox::claybin_backend::pin_host_for_preview(h);
+    }
+#endif
     // TERM_BG / TERM_FG=RRGGBB stand in for what a real terminal answers to
     // the startup colour probe, so native can be checked without one.
     auto hex = [](const char* s, maya::LitColor& out) {

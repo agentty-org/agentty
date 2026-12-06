@@ -44,7 +44,7 @@ claybin_backend::SpawnResult spawn_in_sandbox(const std::vector<std::string>&, s
 #if MAYA_OS_APPLE
 std::expected<std::vector<std::string>, std::string>
 wrap_argv_for_exec(const std::vector<std::string>& argv, std::string_view,
-                   const std::vector<std::string>&) {
+                   const std::vector<std::string>&, std::string_view) {
     return argv;   // unreachable: is_active() is false above
 }
 #endif

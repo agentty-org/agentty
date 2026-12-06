@@ -1070,7 +1070,7 @@ Preview preview_sandbox(const sandbox_cfg::Config& cfg) {
 #else
     // The cached probe: this runs on every key in the pane, and probing forks.
     auto compiled = compile(std::move(d).seal(),
-                            tools::util::sandbox::claybin_backend::host());
+                            tools::util::sandbox::claybin_backend::preview_host());
 #endif
     if (!compiled) {
         out.compiled = false;

@@ -237,6 +237,12 @@ namespace agentty::tools::util::sandbox::claybin_backend {
 #include "claybin/plan/compile.hpp"
 namespace agentty::tools::util::sandbox::claybin_backend {
 [[nodiscard]] const ::clay::HostCapabilities& host();
+// What the Sandbox pane's preview compiles against: host(), unless a fixed
+// host was pinned. The UI snapshots pin one so the pane renders the same on
+// a CI runner without user namespaces as on a workstation; the spawn path
+// never reads this.
+[[nodiscard]] ::clay::HostCapabilities preview_host();
+void pin_host_for_preview(const ::clay::HostCapabilities& caps);
 }
 #endif
 

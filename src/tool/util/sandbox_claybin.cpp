@@ -735,6 +735,20 @@ const ::clay::HostCapabilities& host() {
 std::uint32_t landlock_abi() { return host().landlock_abi; }
 
 namespace {
+maya::snapshot<std::optional<::clay::HostCapabilities>>& preview_pin() {
+    static maya::snapshot<std::optional<::clay::HostCapabilities>> pin;
+    return pin;
+}
+}  // namespace
+::clay::HostCapabilities preview_host() {
+    if (auto p = preview_pin().load(); *p) return **p;
+    return host();
+}
+void pin_host_for_preview(const ::clay::HostCapabilities& caps) {
+    preview_pin().store(std::optional<::clay::HostCapabilities>{caps});
+}
+
+namespace {
 maya::snapshot<std::uint64_t>& host_probes() {
     static maya::snapshot<std::uint64_t> n;
     return n;
