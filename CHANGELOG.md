@@ -4,6 +4,11 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **The Prefill pane's total counts the retrieval notice.** Threads with
+  proactive retrieval on send it on every request, but the total left it
+  out, so it read about 60 tokens low.
+
 ## [0.9.73] - 2026-12-06
 
 ### Added

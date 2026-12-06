@@ -54,6 +54,10 @@ struct PrefillBudget {
     // orchestrates now; the block is sent only then (sends_smart_mode).
     std::size_t smart_mode_bytes = 0;
     bool orchestrating = false;
+    // The retrieval notice, and whether this thread's requests carry it. It is
+    // not a section, so it has no row: it only adds to the total.
+    std::size_t retrieval_notice_bytes = 0;
+    bool retrieval_notice = false;
 
     // Schema tokens per listed native tool, the unlisted natives together,
     // and every MCP / passthrough tool together. Withheld tools cost 0.
@@ -80,7 +84,8 @@ struct PrefillTally {
 // IDENTITY.md text, or empty.
 [[nodiscard]] PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
                                     std::string_view custom_identity = {},
-                                    bool orchestrating = false);
+                                    bool orchestrating = false,
+                                    bool retrieval_notice = false);
 
 [[nodiscard]] PrefillTally tally(const PrefillBudget&, const prefill::Config&);
 

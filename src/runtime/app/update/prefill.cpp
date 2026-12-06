@@ -420,7 +420,7 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
 [[nodiscard]] Cmd measure(const Model& m, pn::Prefill& o) {
     return cmd::io_task_isolated(
         [](Io io, const maya::unlocked&, maya::Sink<Msg> out, std::stop_token,
-           std::uint64_t gen, bool orchestrating) {
+           std::uint64_t gen, bool orchestrating, bool retrieval_notice) {
             PrefillMeasured r;
             r.gen = gen;
             const auto id = pf::load_identity(io);
@@ -438,10 +438,10 @@ void rebuild(const Model& m, pn::Prefill& o, std::string_view prefer = {}) {
                 }
             }
             r.budget = pf::measure(pf::gather(io, pf::kAllSections), pf::priced_catalog(), id ? std::string_view{*id} : std::string_view{},
-                                   orchestrating);
+                                   orchestrating, retrieval_notice);
             out.send(Msg{std::move(r)});
         },
-        ++o.gen, m.d.smart.orchestration());
+        ++o.gen, m.d.smart.orchestration(), proactive_enabled_for_thread(m));
 }
 
 // Apply one settled row to the stored config. Returns false for a row that
