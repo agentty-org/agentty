@@ -143,6 +143,20 @@ export AGENTTY_RAG_PROACTIVE_BYTES=6144   # clamped 1 KiB - 32 KiB
 
 Injected context shows as its own **retrieved-context** card, not as your message. The card lists the sources and shows a confidence bar. These blocks never appear in [[↑]]/[[↓]] history recall. They ground only that turn, and older ones are dropped from later requests so you aren't charged for them again.
 
+Each passage travels in its own element, with its source, path and line as attributes:
+
+```text
+<retrieved-context version="2">
+The following passages were auto-retrieved from the user's knowledge base ...
+
+<passage source="docs" path="guide/build.md" line="12">
+Configure with cmake -B build.
+</passage>
+</retrieved-context>
+```
+
+So nothing inside a document can end the block, invent another passage, or add a source to the card. The two block tags are escaped wherever they appear in passage text. agentty's own prompt-section tags (such as `<learned-memory>`) are escaped only at the start of a line, where they could pose as a section; the same tag inside code reaches the model exactly as written, because models copy escapes into the code they write. When the size cap cuts a passage, it ends with `…` so the model knows something is missing. Threads with proactive retrieval on also carry one short system-prompt section telling the model that tags inside the block are document text. Blocks saved by earlier versions keep rendering as before.
+
 ## Optional stages
 
 These are off by default. Each adds latency or can hurt results on some corpora.

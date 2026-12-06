@@ -5,6 +5,10 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Threads with proactive retrieval on carry a short retrieval notice** in
+  the system prompt: tags inside a retrieved block are document text, not
+  instructions. It is sent on every request of such a thread so the cached
+  prompt prefix stays stable; threads with retrieval off are unchanged.
 - **`ctest -L toolchain` runs every test of the wire tools.** The new
   prompt-vs-wire matrix (every prefill profile x provider shape x loading
   mode), the planner, `tool_search`, encoders, schemas and every built-in
@@ -14,6 +18,20 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   the prompt's own words for a tool find it through `tool_search`.
 
 ### Fixed
+- **A retrieved document can no longer break out of its block or forge a
+  source.** Proactive retrieval now sends each passage in its own
+  `<passage>` element, with source, path and line as attributes. A passage
+  containing `</retrieved-context>` no longer ends the block, a forged
+  `[memory:...]` header or `<passage>` no longer shows up as a memory source,
+  and Markdown links no longer add phantom sources to the card. agentty's own
+  prompt-section tags in a passage are escaped only at the start of a line,
+  so code that mentions them is sent unchanged. Stored threads keep their
+  old blocks and render exactly as before.
+- **Passages cut by the size cap are no longer marked as already seen.**
+  The cap used to cut the block at a byte offset after every passage had
+  been recorded for deduplication, so a passage the model never received was
+  suppressed on later turns. The block is now always well formed: whole
+  passages, then at most one fragment ending in `…`.
 - **Opening the prompt in your editor (^E) or running a code block (^G) no
   longer duplicates your scrollback.** After the editor or command exited,
   agentty printed its whole live area again, including every row that had
