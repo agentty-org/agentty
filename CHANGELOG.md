@@ -18,6 +18,13 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
   the prompt's own words for a tool find it through `tool_search`.
 
 ### Fixed
+- **The shell's tips only suggest tools the model has.** A tip like "use
+  `git_diff`" appeared even under profiles without git tools; it now names a
+  tool only when the request carries it or can load it.
+- **Loading a tool on the lean profile keeps the prompt cache.**
+  `tool_search` listed the tools still to load, so each load rewrote it and
+  everything after it was re-billed; its description is now the same every
+  turn.
 - **A retrieved document can no longer break out of its block or forge a
   source.** Proactive retrieval now sends each passage in its own
   `<passage>` element, with source, path and line as attributes. A passage
