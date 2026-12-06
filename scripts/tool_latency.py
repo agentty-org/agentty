@@ -64,6 +64,17 @@ cases = [
 EDIT = os.path.join(ROOT, ".agentty_bench_edit.txt")
 open(EDIT, "w").write("".join(f"line {i} of a typical source file\n" for i in range(2000)))
 
+# A fresh checkout (CI's) leaves every index entry "racily clean": its mtime is
+# not older than the index, so every `git status` re-hashes the file, and plain
+# status never writes the result back. On the nightly runner that made `git
+# status --short` cost ~260 ms on EVERY call -- git's state, not agentty's.
+# Refresh the indexes once (submodules too: status visits each) so the case
+# times the tool on a working copy like a user's.
+for cmd in (["git", "update-index", "-q", "--refresh"],
+            ["git", "submodule", "foreach", "--quiet", "--recursive",
+             "git update-index -q --refresh || true"]):
+    subprocess.run(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 print(f"{'case':26s} {'p50 ms':>8s} {'p90 ms':>8s} {'min':>7s}")
 for label, tool, args in cases:
     if tool not in tools:
