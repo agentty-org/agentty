@@ -482,10 +482,23 @@ namespace detail {
         return r;
     }
     for (const Passage& p : block->passages) {
+        // Plain statements, not `?:` inside the braced init: MSVC's constant
+        // evaluator produced a wrong `line` from that form (v2_reading's
+        // static_assert failed on MSVC only), while to_decimal alone was right.
+        std::string line;
+        if (p.line > 0) line = detail::to_decimal(p.line);
         CardPassage cp{std::string{equiv::source_to_string(p.source)}, p.path,
-                       p.line > 0 ? detail::to_decimal(p.line) : std::string{}, p.text};
+                       std::move(line), p.text};
         if (!r.viewer_body.empty()) r.viewer_body += "\n\n";
-        r.viewer_body += "-- " + cp.kind + " . " + cp.path + (cp.line.empty() ? "" : ":" + cp.line) + "\n";
+        r.viewer_body += "-- ";
+        r.viewer_body += cp.kind;
+        r.viewer_body += " . ";
+        r.viewer_body += cp.path;
+        if (!cp.line.empty()) {
+            r.viewer_body += ':';
+            r.viewer_body += cp.line;
+        }
+        r.viewer_body += '\n';
         r.viewer_body += p.text;
         r.passages.push_back(std::move(cp));
     }
