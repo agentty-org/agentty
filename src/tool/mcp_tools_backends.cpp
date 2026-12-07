@@ -3215,14 +3215,20 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
     namespace rc = ::agentty::retrieved_context;
     std::vector<rc::Passage> candidates;
     std::vector<std::string> candidate_keys;
+    // F7 measurement: what the cross-turn dedup holds back (key@rank).
+    std::string held;
+    int held_n = 0, mem_skip = 0, rank = -1;
     for (const auto& p : passages) {
+        ++rank;
         // CONTEXT-ECONOMY: memory facts already rendered in the system
         // prompt's <learned-memory> block would be pure double-spend —
         // the model can see them. Drop a memory passage only when the
         // prompt this turn is sent with shows its record. (Docs/skills/MCP
         // passages are never in the system prompt — always kept.)
-        if (p.source == "memory" && memory_fact_in_prompt_(p.path, shown))
+        if (p.source == "memory" && memory_fact_in_prompt_(p.path, shown)) {
+            ++mem_skip;
             continue;
+        }
 
         // An unknown source has no provenance the block can state honestly.
         const std::string tag = p.source.empty() ? std::string{"docs"} : p.source;
@@ -3238,12 +3244,37 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
         // the same file are treated separately. PEEK only here — the caller
         // commits the surviving keys once it actually injects the block.
         std::string key = tag + ":" + p.path + ":" + std::to_string(p.line_start);
-        if (proactive_seen_(key))
+        if (proactive_seen_(key)) {
+            held += (held_n++ ? "," : "") + key + "@" + std::to_string(rank);
             continue;
+        }
         candidates.push_back(rc::Passage{*source, p.path, p.line_start, p.text});
         candidate_keys.push_back(std::move(key));
     }
-    if (candidates.empty()) return std::nullopt;   // everything deduped away
+    // One line per retrieval that reaches the dedup, whether or not a block
+    // is sent. q is FNV-1a of the probe, to join the line to its thread
+    // offline; '~' marks a passage cut by the cap.
+    const auto log_funnel = [&](std::span<const rc::Passage> kept, std::size_t cap,
+                                std::size_t bytes) {
+        std::uint64_t h = 14695981039346656037ULL;
+        for (const char c : query) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ULL;
+        std::string sent;
+        int cut = 0;
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            const bool whole = kept[i].text == candidates[i].text;
+            cut += whole ? 0 : 1;
+            sent += (i ? "," : "") + candidate_keys[i] + (whole ? "" : "~");
+        }
+        AGT_LOG(Rag, Info, "proactive.funnel",
+                "q={:016x} conf={:.2f} cap={} retrieved={} mem_skip={} held_n={} cand={} sent_n={} cut={} "
+                "bytes={} held=[{}] sent=[{}]",
+                h, conf, cap, passages.size(), mem_skip, held_n, candidates.size(), kept.size(), cut,
+                bytes, held, sent);
+    };
+    if (candidates.empty()) {   // everything deduped away
+        log_funnel({}, 0, 0);
+        return std::nullopt;
+    }
 
     // Independent ceiling on UNPROMPTED spend. The user didn't ask for this
     // block, so it must stay cheap even when the retriever returns rich
@@ -3265,12 +3296,16 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
     // Whole passages while they fit, then at most one fragment. Only whole
     // passages count as seen: a fragment may come back in full next time.
     const auto kept = rc::fit(candidates, cap);
-    if (kept.empty()) return std::nullopt;
+    if (kept.empty()) {
+        log_funnel({}, cap, 0);
+        return std::nullopt;
+    }
     std::vector<std::string> keys;
     for (std::size_t i = 0; i < kept.size(); ++i)
         if (kept[i].text == candidates[i].text) keys.push_back(candidate_keys[i]);
     const int n = static_cast<int>(kept.size());
     std::string block = rc::render(kept);
+    log_funnel(kept, cap, block.size());
     return ProactiveHit{std::move(block), conf, n, std::move(keys)};
   } catch (...) {
     return std::nullopt;   // proactive retrieval is best-effort, never fatal

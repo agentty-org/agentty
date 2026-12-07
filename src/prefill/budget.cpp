@@ -2,6 +2,7 @@
 
 #include "agentty/prefill/budget.hpp"
 
+#include "agentty/domain/retrieved_context.hpp"
 #include "agentty/prefill/compose.hpp"
 #include "agentty/prefill/blocks/identity.hpp"
 #include "agentty/prefill/sections.hpp"
@@ -61,9 +62,12 @@ std::vector<PricedTool> priced_catalog() {
 }
 
 PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
-                      std::string_view custom_identity, bool orchestrating) {
+                      std::string_view custom_identity, bool orchestrating,
+                      bool retrieval_notice) {
     PrefillBudget b;
     b.orchestrating = orchestrating;
+    b.retrieval_notice = retrieval_notice;
+    b.retrieval_notice_bytes = retrieved_context::kNotice.size();
     b.smart_mode_bytes = smart_mode_block(smart::Complexity::Standard).size();
     for (pf::Identity id : pf::kIdentities)
         b.identity_bytes[std::to_underlying(id)] = bytes_of(in, id, {}, custom_identity);
@@ -138,6 +142,7 @@ PrefillTally tally(const PrefillBudget& b, const pf::Config& c) {
         if (c.sections.has(S::OutputRules)) t.text_bytes += b.no_tools_compact_bytes;
     }
     if (sends_smart_mode(c, b.orchestrating)) t.text_bytes += b.smart_mode_bytes;
+    if (b.retrieval_notice) t.text_bytes += b.retrieval_notice_bytes;
 
     for (std::size_t i = 0; i < b.tool_tokens.size(); ++i)
         if (c.tools.on[i]) t.tool_tokens += b.tool_tokens[i];

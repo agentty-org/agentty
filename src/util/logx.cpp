@@ -14,6 +14,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -372,6 +373,8 @@ int channel_index(std::string_view s) noexcept {
 // A bare level sets the default for every channel; chan=level overrides.
 // Unknown channels/levels are skipped (never fatal — this parses user
 // input at startup, a typo must not take the log system down).
+// `rotate=off` is not a channel: it keeps the whole log in one file, for a
+// long capture that rotation would otherwise cut to the last ~64 MB.
 void parse_filter(std::string_view spec) noexcept {
     Level def = Level::Off;
     std::array<Level, kChannels> per{};
@@ -381,6 +384,7 @@ void parse_filter(std::string_view spec) noexcept {
 
     std::size_t pos = 0;
     bool any_atom = false;
+    bool rotate_only = false;   // rotate=off and nothing else: levels untouched
     while (pos <= spec.size()) {
         auto comma = spec.find(',', pos);
         if (comma == std::string_view::npos) comma = spec.size();
@@ -390,6 +394,13 @@ void parse_filter(std::string_view spec) noexcept {
         while (!atom.empty() && atom.front() == ' ') atom.remove_prefix(1);
         while (!atom.empty() && atom.back() == ' ')  atom.remove_suffix(1);
         if (atom.empty()) continue;
+        if (atom == "rotate=off") {
+            detail::g_rotate_bytes.store(std::numeric_limits<std::int64_t>::max(),
+                                         std::memory_order_relaxed);
+            rotate_only = true;
+            if (comma == spec.size()) break;
+            continue;
+        }
         any_atom = true;
         if (auto eq = atom.find('='); eq != std::string_view::npos) {
             const int ci = channel_index(atom.substr(0, eq));
@@ -405,6 +416,7 @@ void parse_filter(std::string_view spec) noexcept {
     }
     // A spec of only chan=level atoms leaves the default Off (silence the
     // rest); an empty spec means logging stays off entirely.
+    if (!any_atom && rotate_only) return;
     if (!any_atom) def = Level::Off;
     for (std::size_t i = 0; i < kChannels; ++i)
         detail::g_min_level[i].store(

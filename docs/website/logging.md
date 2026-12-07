@@ -128,6 +128,8 @@ released binary for a full trace.
 - At 32 MB, at startup or mid-run, the file is renamed to `agentty.log.old`
   (replacing the previous `.old`) and a new one starts. You keep at most about
   64 MB.
+- `rotate=off` in the filter turns rotation off, for a long capture you want
+  whole: `AGENTTY_LOG=trace,rotate=off`. The file then grows without limit.
 - You can truncate it while agentty runs: `: > ~/.agentty/logs/agentty.log`.
 - Running several instances? Give each its own file:
   `./build/agentty --log-file /tmp/agentty-$$.log`.
@@ -211,6 +213,7 @@ Grep for the tag, not for the message text.
 | `http.connect_failed` / `http.local_failed` | Which host:port refused, and why |
 | `thread.save` / `settings.save` | Did your conversation or settings save? |
 | `rag.retrieve` | How many passages came back, and through which pipeline |
+| `proactive.funnel` | Each proactive retrieval that reached the dedup step: passages retrieved, held back as already sent (`key@rank`), and sent (`~` when cut by the cap). Needs `rag=info` |
 | `*.request.body` / `wire.chunk` | Raw bytes (needs `wire=trace`) |
 
 Reading `stream.end`:
