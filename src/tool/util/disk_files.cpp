@@ -71,6 +71,7 @@ namespace {
 }
 #else
 [[nodiscard]] bool rename_orders_data(const fs::path&) { return false; }
+
 #endif
 
 // Translate the most common filesystem errno values to a sentence the

@@ -54,17 +54,13 @@ namespace {
 
 // Resolve the user's home directory portably: $HOME on POSIX, %USERPROFILE%
 // (or %HOMEDRIVE%%HOMEPATH%) on Windows. Empty when none is set.
+#if !MAYA_OS_WINDOWS
 std::string home_dir() {
     if (const char* h = std::getenv("HOME"); h && *h) return h;
-#if MAYA_OS_WINDOWS
-    if (const char* up = std::getenv("USERPROFILE"); up && *up) return up;
-    const char* hd = std::getenv("HOMEDRIVE");
-    const char* hp = std::getenv("HOMEPATH");
-    if (hd && *hd && hp && *hp) return std::string{hd} + hp;
-#endif
+
     return {};
 }
-
+#endif
 void print_usage() {
     std::fprintf(stderr,
         "usage: agentty airgap [--setup] [--clipboard-relay] [--remote-agentty PATH] <user@host>\n"

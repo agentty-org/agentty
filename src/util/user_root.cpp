@@ -161,6 +161,7 @@ fs::path resolve_subdir(const char* env, const char* leaf, bool owner_only) {
 
 fs::path subdir_under(const fs::path& root, const char* env, const char* leaf,
                       bool owner_only) {
+    (void)owner_only;
     if (root.empty()) return root;
 
     fs::path p;
