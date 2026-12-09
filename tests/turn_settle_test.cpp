@@ -28,6 +28,7 @@
 #include "agtest.hpp"
 
 #include "agentty/runtime/app/update/internal.hpp"
+#include "agentty/runtime/app/update.hpp"
 #include "agentty/runtime/model.hpp"
 #include "agentty/runtime/app/deps.hpp"
 
@@ -174,6 +175,32 @@ void reaches_settled_shape() {
     std::println("PASS\n");
 }
 
+void cancel_drains_queued_prompt() {
+    std::println("--- cancel_drains_queued_prompt ---");
+    install_stub_deps();
+    Model m = make_model_midstream("partial ", "answer", " bytes");
+    m.d.model_id = ModelId{"claude-opus-4-5"};
+    m.s.phase = phase::Streaming{phase::Active{}};
+    m.ui.composer.queued.push_back({"next after cancel", {}});
+    m.ui.composer.queued.push_back({"after that", {}});
+
+    auto [next, cmd] = app::update(
+        std::move(m), Msg{msg::StreamMsg{CancelStream{}}});
+    (void)cmd; // Check reducer state without running the new stream.
+
+    check(next.ui.composer.queued.size() == 1,
+          "cancel immediately consumes exactly the queue head");
+    check(next.ui.composer.queued.front().text == "after that",
+          "later queued prompts stay in order");
+    bool submitted = false;
+    for (const auto& message : next.d.current.messages)
+        if (message.role == Role::User && message.text == "next after cancel")
+            submitted = true;
+    check(submitted, "the queued prompt is appended to the transcript now");
+    check(!next.s.is_idle(), "the queued prompt starts a new turn immediately");
+    std::println("PASS\n");
+}
+
 } // namespace
 
 TEST_CASE("turn settle") {
@@ -183,4 +210,5 @@ TEST_CASE("turn settle") {
     conservation(/*glide=*/false);
     empty_pending_is_safe();
     reaches_settled_shape();
+    cancel_drains_queued_prompt();
 }

@@ -3291,18 +3291,8 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
             if (auto* a = active_ctx(m.s.phase); a && a->cancel) a->cancel->cancel();
 
             // Compaction-cancel: nothing was ever appended to the
-            // transcript, so we just discard the off-transcript buffer
-            // and clear the in-flight flag. The user sees their full
-            // pre-compaction transcript stay intact.
-            //
-            // Workflow protection: a message queued behind the
-            // cancelled compaction would otherwise sit dormant until
-            // the user manually re-submits something. Drain it here
-            // so cancellation feels like "keep going without compacting"
-            // rather than "freeze my whole session." launch_stream's
-            // soft-trim will fit the wire payload even though we
-            // skipped the summarisation.
-            const bool was_compacting = m.s.compacting;
+            // transcript, so discard the off-transcript buffer and keep the
+            // pre-compaction transcript intact.
             if (m.s.compacting) {
                 m.s.compacting              = false;
                 m.s.compaction_target_index = 0;
@@ -3372,17 +3362,12 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                     std::chrono::duration_cast<std::chrono::milliseconds>(ttl)
                         + std::chrono::milliseconds{50},
                     Msg{ClearStatus{stamp}});
-                // If the user cancelled a COMPACTION (not a normal
-                // turn) and had queued work behind it, fire that
-                // queued message immediately. Cancelling a normal
-                // turn leaves the queue alone because the user just
-                // killed their own in-flight request — they probably
-                // want to type something different next, not have the
-                // queue automatically drain. Compaction was a side
-                // operation the user didn't ask for in the first
-                // place; killing it shouldn't penalise their actual
-                // request.
-                if (was_compacting && !m.ui.composer.queued.empty()) {
+                // A queued prompt means "send this next." Cancellation is
+                // a terminal outcome too, so dispatch the queue head now
+                // instead of leaving it stranded until a later successful
+                // turn. After cancelled compaction, launch_stream's soft-trim
+                // handles the unsummarised transcript as usual.
+                if (!m.ui.composer.queued.empty()) {
                     auto& head = m.ui.composer.queued.front();
                     m.ui.composer.text        = std::move(head.text);
                     m.ui.composer.attachments = std::move(head.attachments);
