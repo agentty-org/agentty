@@ -4,6 +4,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.74] - 2026-12-10
+
 ### Added
 - **`AGENTTY_LOG=...,rotate=off` keeps the whole log.** The file normally
   rotates at 32 MB and keeps one older copy, so a long capture lost all but
