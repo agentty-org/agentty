@@ -13,6 +13,8 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 - **The Prefill pane's total counts the retrieval notice.** Threads with
   proactive retrieval on send it on every request, but the total left it
   out, so it read about 60 tokens low.
+- **Queued prompts run immediately after a turn is cancelled.** The next
+  queued prompt no longer waits for a later successful turn to finish.
 
 ## [0.9.73] - 2026-12-06
 
