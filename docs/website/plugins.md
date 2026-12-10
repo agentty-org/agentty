@@ -121,6 +121,29 @@ The top-level key is `mcpServers` (the `servers` spelling is also read). Each en
 
 Use `"type": "sse"` for a Server-Sent-Events endpoint. HTTP/SSE servers spawn no local command, so they're never trust-gated. If the server needs OAuth rather than a static header, omit `headers` and authorize once with `agentty mcp-login acme` (see [Authorizing an OAuth-gated server](/docs/mcp#authorizing-an-oauth-gated-server)).
 
+### Example: Floo (hosted apps over remote MCP)
+
+[Floo](https://getfloo.com/docs/guides/mcp) lets agentty build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage, managed through its remote MCP server (Streamable HTTP, 40 tools). Add it and authorize once with OAuth:
+
+```bash
+agentty plugin add floo --http https://api.getfloo.com/mcp
+agentty mcp-login floo
+```
+
+Or write the `mcp.json` entry by hand. To use a Floo API key instead of OAuth, add it as a static bearer header (replace `your-floo-api-key` with your key, often kept in a `FLOO_KEY` environment variable elsewhere):
+
+```json
+{
+  "mcpServers": {
+    "floo": {
+      "type": "http",
+      "url": "https://api.getfloo.com/mcp",
+      "headers": { "Authorization": "Bearer your-floo-api-key" }
+    }
+  }
+}
+```
+
 ### Every field
 
 | Field | Applies to | Effect |
