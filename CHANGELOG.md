@@ -4,19 +4,18 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.9.74] - 2026-12-10
+## [0.9.75] - 2026-12-12
 
-### Added
-- **`AGENTTY_LOG=...,rotate=off` keeps the whole log.** The file normally
-  rotates at 32 MB and keeps one older copy, so a long capture lost all but
-  its last ~64 MB. With `rotate=off` it is never rotated.
+### Changed
+- **Esc hands queued prompts back to the composer.** 0.9.74 sent the next
+  queued prompt right after a cancel; but a queued prompt was written before
+  the cancel, so now nothing is sent: review it and press Enter.
+- **Global hooks keep running in projects that have hooks (#149).** Both
+  `~/.agentty/hooks.json` and `.agentty/hooks.json` run, global first, each
+  gated on its own approval. A project can opt out with
+  `"global_hooks": false`; `agentty hooks list|approve` covers both files.
 
 ### Fixed
-- **The Prefill pane's total counts the retrieval notice.** Threads with
-  proactive retrieval on send it on every request, but the total left it
-  out, so it read about 60 tokens low.
-- **Esc hands queued prompts back to the composer.** They were written
-  before the cancel, so nothing is sent; review them and press Enter.
 - **Smart Mode no longer breaks the prompt cache.** The system prompt's
   `<smart-mode>` block is the same on every turn; each turn's size rides on
   its own message as a `<turn-size>` note, so a change in turn size no
@@ -28,10 +27,23 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 - **Tools loaded before a compaction stay loaded.**
 - **The retrieval gate reads past "please" / "can you"** and counts
   CJK questions as words.
-- **Global hooks keep running in projects that have hooks (#149).** Both
-  `~/.agentty/hooks.json` and `.agentty/hooks.json` run, global first, each
-  gated on its own approval. A project can opt out with
-  `"global_hooks": false`; `agentty hooks list|approve` covers both files.
+- **Docs search ranks the same on every machine.** Files were indexed in
+  the filesystem's walk order, which differs between systems; they are now
+  indexed in sorted order.
+
+## [0.9.74] - 2026-12-10
+
+### Added
+- **`AGENTTY_LOG=...,rotate=off` keeps the whole log.** The file normally
+  rotates at 32 MB and keeps one older copy, so a long capture lost all but
+  its last ~64 MB. With `rotate=off` it is never rotated.
+
+### Fixed
+- **The Prefill pane's total counts the retrieval notice.** Threads with
+  proactive retrieval on send it on every request, but the total left it
+  out, so it read about 60 tokens low.
+- **Queued prompts run immediately after a turn is cancelled.** The next
+  queued prompt no longer waits for a later successful turn to finish.
 
 ## [0.9.73] - 2026-12-06
 
