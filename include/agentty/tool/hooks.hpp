@@ -41,7 +41,9 @@
 // blocks, with stdout as the reason.
 //
 // Hooks of one event run in file order, each seeing the input as the
-// previous one left it. Decision precedence is deny > ask > allow.
+// previous one left it. Decision precedence is deny > ask > allow. With both
+// ~/.agentty/hooks.json and .agentty/hooks.json present, the global file's
+// hooks run first, then the project's; each file needs its own approval.
 //
 // The payload is also written to AGENTTY_HOOK_PAYLOAD_FILE for older
 // hooks, and these env vars are set:
@@ -146,8 +148,21 @@ run_post_tool(std::string_view tool, const nlohmann::json& args,
 // one-line TUI notice). Cheap: stat + memoised hash.
 [[nodiscard]] bool pending_approval(Io);
 
-// Path of the active hooks file (project first, then user), empty if none.
+// Path of the project hooks file if there is one, else the global one;
+// empty if none.
 [[nodiscard]] std::string active_file(Io);
+
+// Both hooks files that exist, global first. Their hooks are MERGED: the
+// approved global file's run first, then the approved project file's (#149).
+// Each file is approved on its own. An approved project file can turn the
+// global hooks off for itself with `"global_hooks": false`.
+struct FileState {
+    std::string path;
+    bool global   = false;   // ~/.agentty/hooks.json, else .agentty/hooks.json
+    bool approved = false;
+    bool disabled = false;   // global, switched off by the project's file
+};
+[[nodiscard]] std::vector<FileState> files(Io);
 
 // The `agentty hooks` subcommand: `list` shows configured hooks + approval
 // state; `approve` prints the file and interactively approves it. Returns

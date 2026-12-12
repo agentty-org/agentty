@@ -86,10 +86,21 @@ struct HooksFile {
     std::vector<HookEntry> post_tool;
     std::vector<HookEntry> post_tool_failure;
     bool                   ok = false;
+    // A project file's `"global_hooks": false`: the user's global hooks do
+    // not run in this project. Honoured only once this file is approved, so
+    // an unapproved repo cannot switch off a user's guard hooks.
+    bool                   no_global = false;
     // Set when a hooks file EXISTS but is past the size cap, so nothing
     // could be loaded from it. Distinct from "no file": a user whose
     // blocking hook is silently inert deserves to be told which it is.
     std::string            too_big;   // the oversized path, else empty
+};
+
+// Both hooks files. Each is gated on its own approval; the hooks that run are
+// the approved global ones first, then the approved project ones (#149).
+struct HooksSet {
+    HooksFile global;
+    HooksFile project;
 };
 
 [[nodiscard]] bool hooks_disabled() {
@@ -102,24 +113,19 @@ struct HooksFile {
 // "" meant missing AND too big, so `agentty hooks` printed "no hooks file"
 // with the user's file right there and a blocking hook silently inert.
 
-// Locate + parse the active hooks file. NOT cached across calls on
-// purpose: hooks fire once per tool call (seconds apart), a stat+parse is
-// noise there, and skipping the cache removes a whole class of staleness
-// bugs (edit hooks.json → next tool call sees it, gated on approval).
-[[nodiscard]] HooksFile load_hooks_file() {
+// Parse one hooks file. NOT cached across calls on purpose: hooks fire once
+// per tool call (seconds apart), a stat+parse is noise there, and skipping
+// the cache removes a whole class of staleness bugs (edit hooks.json → next
+// tool call sees it, gated on approval).
+[[nodiscard]] HooksFile load_one(const fs::path& c) {
     HooksFile out;
-    const fs::path candidates[] = {
-        fs::path{".agentty"} / "hooks.json",
-        ::agentty::util::user_root().empty() ? fs::path{}
-                                  : ::agentty::util::user_root() / "hooks.json",
-    };
-    for (const auto& c : candidates) {
-        if (c.empty()) continue;
+    if (c.empty()) return out;
+    {
         const auto got = ::agentty::util::capped_read(c, kMaxHooksFileBytes);
-        if (::agentty::util::oversize_bytes(got) > 0 && out.too_big.empty())
+        if (::agentty::util::oversize_bytes(got) > 0)
             out.too_big = c.string();
         const std::string& raw = ::agentty::util::bytes_or_empty(got);
-        if (raw.empty()) continue;
+        if (raw.empty()) return out;
         std::error_code ec;
         auto abs = fs::weakly_canonical(c, ec);
         out.path = (ec ? fs::absolute(c, ec) : abs).string();
@@ -168,10 +174,24 @@ struct HooksFile {
         read_cc("PreToolUse",         out.pre_tool);
         read_cc("PostToolUse",        out.post_tool);
         read_cc("PostToolUseFailure", out.post_tool_failure);
+        if (auto g = j.find("global_hooks"); g != j.end() && g->is_boolean())
+            out.no_global = !g->get<bool>();
         out.ok = true;
         return out;
     }
-    return out;   // no file
+}
+
+[[nodiscard]] HooksSet load_hooks() {
+    HooksSet s;
+    const auto root = ::agentty::util::user_root();
+    const fs::path global = root.empty() ? fs::path{} : root / "hooks.json";
+    const fs::path project = fs::path{".agentty"} / "hooks.json";
+    s.global = load_one(global);
+    // Working in the home directory: the project file IS the global one.
+    std::error_code ec;
+    if (!global.empty() && fs::equivalent(project, global, ec)) return s;
+    s.project = load_one(project);
+    return s;
 }
 
 // The pre-scope {path: hash} store, if one is still around. scope owns the
@@ -229,6 +249,29 @@ void store_approval(Io io, const maya::unlocked& cap, const HooksFile& hf) {
     scope::Approvals a = load_hook_approvals();   // includes any migrated legacy hashes
     a.approve(hf.hash);
     (void)scope::save_approvals(io, cap, kHooksApprovalsLeaf, a);   // rewrites as the array form
+}
+
+// The hooks that run, in order: the approved global file's, then the approved
+// project file's (#149). A project used to REPLACE the global file, so a
+// user's guard hook silently stopped in every repo that had its own hooks.
+// An approved project file may opt out with "global_hooks": false.
+struct Active {
+    std::vector<HookEntry> pre_tool, post_tool, post_tool_failure;
+};
+[[nodiscard]] Active active_hooks(const HooksSet& s) {
+    Active a;
+    const bool project = s.project.ok && is_approved(s.project);
+    const bool global  = s.global.ok && is_approved(s.global)
+                      && !(project && s.project.no_global);
+    auto add = [&](const HooksFile& f) {
+        a.pre_tool.insert(a.pre_tool.end(), f.pre_tool.begin(), f.pre_tool.end());
+        a.post_tool.insert(a.post_tool.end(), f.post_tool.begin(), f.post_tool.end());
+        a.post_tool_failure.insert(a.post_tool_failure.end(),
+                                   f.post_tool_failure.begin(), f.post_tool_failure.end());
+    };
+    if (global)  add(s.global);
+    if (project) add(s.project);
+    return a;
 }
 
 // ── matching ────────────────────────────────────────────────────────────
@@ -552,8 +595,7 @@ bool pre_tool_matches(const std::vector<std::string>& matchers, std::string_view
 
 std::vector<std::string> pre_tool_matchers(Io) {
     if (hooks_disabled()) return {};
-    HooksFile hf = load_hooks_file();
-    if (!hf.ok || !is_approved(hf)) return {};
+    const Active hf = active_hooks(load_hooks());
     std::vector<std::string> out;
     for (const auto& h : hf.pre_tool)
         out.push_back(h.cc ? (h.match.empty() ? std::string{"*"} : h.match) : "ere:" + h.match);
@@ -565,9 +607,8 @@ PreToolDecision run_pre_tool(std::string_view tool, const json& args,
     using P = PreToolDecision::Permission;
     PreToolDecision d;
     if (hooks_disabled()) return d;
-    HooksFile hf = load_hooks_file();
-    if (!hf.ok || hf.pre_tool.empty()) return d;
-    if (!is_approved(hf)) return d;   // unapproved file NEVER runs
+    const Active hf = active_hooks(load_hooks());   // unapproved files NEVER run
+    if (hf.pre_tool.empty()) return d;
 
     json current = args;   // each hook sees what the one before it left
     auto rank = [](P p) { return p == P::Deny ? 3 : p == P::Ask ? 2 : p == P::Allow ? 1 : 0; };
@@ -642,8 +683,7 @@ PostToolDecision run_post_tool(std::string_view tool, const json& args,
                                std::int64_t duration_ms) {
     PostToolDecision d;
     if (hooks_disabled()) return d;
-    HooksFile hf = load_hooks_file();
-    if (!hf.ok || !is_approved(hf)) return d;
+    const Active hf = active_hooks(load_hooks());
     // agentty's own post_tool hooks fire on every result; Claude Code's
     // PostToolUse only on success, PostToolUseFailure only on failure.
     std::vector<const HookEntry*> todo;
@@ -722,101 +762,149 @@ PostToolDecision run_post_tool(std::string_view tool, const json& args,
 
 bool pending_approval(Io) {
     if (hooks_disabled()) return false;
-    HooksFile hf = load_hooks_file();
-    return hf.ok && !is_approved(hf);
+    const HooksSet s = load_hooks();
+    return (s.global.ok && !is_approved(s.global))
+        || (s.project.ok && !is_approved(s.project));
 }
 
 std::string active_file(Io) {
-    return load_hooks_file().path;
+    const HooksSet s = load_hooks();
+    return !s.project.path.empty() ? s.project.path : s.global.path;
+}
+
+std::vector<FileState> files(Io) {
+    const HooksSet s = load_hooks();
+    std::vector<FileState> out;
+    const bool project_on = s.project.ok && is_approved(s.project);
+    for (const HooksFile* f : {&s.global, &s.project}) {
+        if (f->path.empty()) continue;
+        FileState st;
+        st.path     = f->path;
+        st.global   = f == &s.global;
+        st.approved = f->ok && is_approved(*f);
+        st.disabled = st.global && project_on && s.project.no_global;
+        out.push_back(std::move(st));
+    }
+    return out;
 }
 
 int cli(Io io, const maya::unlocked& cap, const std::string& verb) {
-    HooksFile hf = load_hooks_file();
+    const HooksSet set = load_hooks();
     if (verb == "list" || verb.empty()) {
-        if (hf.path.empty()) {
+        if (set.global.path.empty() && set.project.path.empty()) {
             // "No file" and "a file too big to load" are different answers,
             // and printing the first for the second is how a blocking hook
             // stays silently inert while the user believes it is armed.
-            if (!hf.too_big.empty()) {
-                std::printf("%s is over the %zu KB limit — NOT loaded,"
-                            " so no hooks are running\n",
-                            hf.too_big.c_str(), kMaxHooksFileBytes / 1024);
-                return 1;
-            }
+            for (const HooksFile* f : {&set.global, &set.project})
+                if (!f->too_big.empty()) {
+                    std::printf("%s is over the %zu KB limit — NOT loaded,"
+                                " so no hooks are running\n",
+                                f->too_big.c_str(), kMaxHooksFileBytes / 1024);
+                    return 1;
+                }
             std::printf("no hooks file (.agentty/hooks.json or "
                         "~/.agentty/hooks.json)\n");
             return 0;
         }
-        std::printf("hooks file: %s\n", hf.path.c_str());
-        if (!hf.ok) {
-            std::printf("  PARSE ERROR — file is not valid JSON\n");
-            return 1;
-        }
-        std::printf("  approval:  %s\n",
-                    is_approved(hf) ? "APPROVED"
-                                    : "NOT APPROVED (hooks will not run — "
-                                      "`agentty hooks approve`)");
+        int rc = 0;
         maya::report::Table t;
-        auto show = [&t](const char* ev, const char* cc_ev, const std::vector<HookEntry>& v) {
-            for (const auto& h : v)
-                t.rows.push_back({{h.cc ? cc_ev : ev},
-                                  {"match=" + (h.match.empty() ? std::string{"(all)"} : h.match)},
-                                  {"run=" + h.run}});
-        };
-        show("pre_tool",  "PreToolUse",  hf.pre_tool);
-        show("post_tool", "PostToolUse", hf.post_tool);
-        show("post_tool", "PostToolUseFailure", hf.post_tool_failure);
+        const bool project_on = set.project.ok && is_approved(set.project);
+        for (const HooksFile* fp : {&set.global, &set.project}) {
+            const HooksFile& hf = *fp;
+            const bool is_global = fp == &set.global;
+            if (hf.path.empty()) {
+                if (!hf.too_big.empty()) {
+                    std::printf("%s is over the %zu KB limit — NOT loaded\n",
+                                hf.too_big.c_str(), kMaxHooksFileBytes / 1024);
+                    rc = 1;
+                }
+                continue;
+            }
+            std::printf("%s hooks file: %s\n", is_global ? "global" : "project",
+                        hf.path.c_str());
+            if (!hf.ok) {
+                std::printf("  PARSE ERROR — file is not valid JSON\n");
+                rc = 1;
+                continue;
+            }
+            std::printf("  approval:  %s\n",
+                        is_approved(hf) ? "APPROVED"
+                                        : "NOT APPROVED (hooks will not run — "
+                                          "`agentty hooks approve`)");
+            if (is_global && project_on && set.project.no_global)
+                std::printf("  off here:  the project's hooks.json sets "
+                            "\"global_hooks\": false\n");
+            auto show = [&t](const char* ev, const char* cc_ev, const std::vector<HookEntry>& v) {
+                for (const auto& h : v)
+                    t.rows.push_back({{h.cc ? cc_ev : ev},
+                                      {"match=" + (h.match.empty() ? std::string{"(all)"} : h.match)},
+                                      {"run=" + h.run}});
+            };
+            show("pre_tool",  "PreToolUse",  hf.pre_tool);
+            show("post_tool", "PostToolUse", hf.post_tool);
+            show("post_tool", "PostToolUseFailure", hf.post_tool_failure);
+        }
         std::fflush(stdout);
         maya::report::print(t);
-        return 0;
+        return rc;
     }
     if (verb == "approve") {
-        if (hf.path.empty()) {
-            if (!hf.too_big.empty()) {
-                std::fprintf(stderr, "agentty hooks approve: %s is over the "
-                                     "%zu KB limit — nothing to approve\n",
-                             hf.too_big.c_str(), kMaxHooksFileBytes / 1024);
+        int approved = 0, pending = 0;
+        for (const HooksFile* fp : {&set.global, &set.project}) {
+            const HooksFile& hf = *fp;
+            if (hf.path.empty()) {
+                if (!hf.too_big.empty()) {
+                    std::fprintf(stderr, "%s is over the %zu KB limit — "
+                                 "shrink it before approving\n",
+                                 hf.too_big.c_str(), kMaxHooksFileBytes / 1024);
+                    return 1;
+                }
+                continue;
+            }
+            if (!hf.ok) {
+                std::fprintf(stderr, "%s is not valid JSON — fix it first\n",
+                             hf.path.c_str());
                 return 1;
             }
-            std::fprintf(stderr, "agentty hooks approve: no hooks file found\n");
+            if (is_approved(hf)) continue;
+            ++pending;
+            // Show the exact file being approved, then require explicit y.
+            {
+                // The frame is maya's; the file goes out byte-for-byte between
+                // its rules -- this is a security prompt, nothing may wrap it.
+                const std::string body{::agentty::util::bytes_or_empty(
+                    ::agentty::util::capped_read(hf.path, kMaxHooksFileBytes))};
+                std::fflush(stdout);
+                maya::report::print(maya::report::framed_open(hf.path));
+                std::fwrite(body.data(), 1, body.size(), stdout);
+                if (!body.empty() && body.back() != '\n') std::fputc('\n', stdout);
+                std::fflush(stdout);
+                maya::report::print(maya::report::framed_close());
+            }
+            std::printf("These hooks run ARBITRARY SHELL automatically on "
+                        "matching tool calls\n(sandboxed like the bash tool, "
+                        "but still able to act inside your workspace).\n"
+                        "Approve this exact file content? [y/N] ");
+            std::fflush(stdout);
+            std::string line;
+            std::getline(std::cin, line);
+            if (line != "y" && line != "Y" && line != "yes") {
+                std::printf("not approved\n");
+                continue;
+            }
+            store_approval(io, cap, hf);
+            ++approved;
+            std::printf("approved (any byte change re-gates)\n");
+        }
+        if (set.global.path.empty() && set.project.path.empty()) {
+            std::fprintf(stderr, "no hooks file to approve\n");
             return 1;
         }
-        if (!hf.ok) {
-            std::fprintf(stderr, "agentty hooks approve: %s is not valid "
-                                 "JSON — fix it first\n", hf.path.c_str());
-            return 1;
-        }
-        if (is_approved(hf)) {
-            std::printf("already approved: %s\n", hf.path.c_str());
+        if (pending == 0) {
+            std::printf("already approved\n");
             return 0;
         }
-        // Show the exact bytes being approved, then require explicit y.
-        {
-            // The frame is maya's; the file goes out byte-for-byte between
-            // its rules -- this is a security prompt, nothing may wrap it.
-            const std::string body{::agentty::util::bytes_or_empty(
-                ::agentty::util::capped_read(hf.path, kMaxHooksFileBytes))};
-            std::fflush(stdout);
-            maya::report::print(maya::report::framed_open(hf.path));
-            std::fwrite(body.data(), 1, body.size(), stdout);
-            std::fputc('\n', stdout);
-            std::fflush(stdout);
-            maya::report::print(maya::report::framed_close());
-        }
-        std::printf("These hooks run ARBITRARY SHELL automatically on "
-                    "matching tool calls\n(sandboxed like the bash tool, "
-                    "but still able to act inside your workspace).\n"
-                    "Approve this exact file content? [y/N] ");
-        std::fflush(stdout);
-        std::string line;
-        std::getline(std::cin, line);
-        if (line != "y" && line != "Y" && line != "yes") {
-            std::printf("not approved\n");
-            return 1;
-        }
-        store_approval(io, cap, hf);
-        std::printf("approved (any byte change re-gates)\n");
-        return 0;
+        return approved == pending ? 0 : 1;
     }
     std::fprintf(stderr, "usage: agentty hooks [list|approve]\n");
     return 2;

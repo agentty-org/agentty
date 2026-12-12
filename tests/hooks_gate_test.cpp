@@ -201,6 +201,68 @@ void oversized_file_is_reported(const fs::path& sandbox) {
     std::println("PASS\n");
 }
 
+// Approve exactly these files' current bytes (legacy {path: hash} store).
+void approve_files(std::initializer_list<fs::path> files, const fs::path& home) {
+    nlohmann::json j = nlohmann::json::object();
+    for (const auto& f : files) j[f.string()] = agentty::auth::sha256_hex(read_all(f));
+    write_file(home / ".agentty" / "hooks_approved.json", j.dump(2));
+}
+
+// #149: a project hooks file used to REPLACE the global one, so a user's
+// global hooks stopped in every project that had hooks of its own.
+void global_and_project_merge(const fs::path& sandbox, const fs::path& home) {
+    std::println("--- global_and_project_merge ---");
+    const fs::path order = sandbox / "order.log";
+    const fs::path global = home / ".agentty" / "hooks.json";
+    const fs::path project = sandbox / ".agentty" / "hooks.json";
+    auto appender = [&](const char* tag) {
+        return nlohmann::json{{"pre_tool", {{{"match", ""},
+                                            {"run", std::string{"echo "} + tag + ">> \""
+                                                        + order.string() + "\""}}}}};
+    };
+    auto ran = [&] {
+        std::error_code ec;
+        fs::remove(order, ec);
+        (void)hooks::run_pre_tool("shell", nlohmann::json{{"command", "ls"}});
+        return read_all(order);
+    };
+
+    write_file(global, appender("global").dump());
+    write_file(project, appender("project").dump());
+    approve_files({global, project}, home);
+    auto log = ran();
+    check(log.find("global") != std::string::npos && log.find("project") != std::string::npos,
+          "both the global and the project hooks run");
+    check(log.find("global") < log.find("project"), "global hooks run first");
+    check(hooks::files(::agentty::IoAccess::grant()).size() == 2, "both files are listed");
+
+    // Each file is gated on its own approval: an unapproved project file
+    // does not run, and does not stop the approved global one.
+    write_file(project, appender("project2").dump());
+    log = ran();
+    check(log.find("global") != std::string::npos && log.find("project") == std::string::npos,
+          "unapproved project file never runs; the global one still does");
+    check(hooks::pending_approval(::agentty::IoAccess::grant()), "the project file is pending");
+
+    // Opt-out, honoured only once the project file is approved.
+    auto off = appender("project");
+    off["global_hooks"] = false;
+    write_file(project, off.dump());
+    log = ran();
+    check(log.find("global") != std::string::npos,
+          "an unapproved project file cannot switch the global hooks off");
+    approve_files({global, project}, home);
+    log = ran();
+    check(log.find("global") == std::string::npos && log.find("project") != std::string::npos,
+          "approved \"global_hooks\": false runs only the project's hooks");
+
+    std::error_code ec;
+    fs::remove(global, ec);
+    fs::remove(project, ec);
+    fs::remove(order, ec);
+    std::println("PASS\n");
+}
+
 } // namespace
 
 #ifndef _WIN32
@@ -353,6 +415,7 @@ TEST_CASE("hooks_gate") {
     byte_change_regates(sandbox);
     kill_switch(sandbox, home);
     oversized_file_is_reported(sandbox);
+    global_and_project_merge(sandbox, home);
 #ifndef _WIN32
     claude_code_protocol(sandbox, home);
 #endif

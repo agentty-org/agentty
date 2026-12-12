@@ -544,8 +544,7 @@ std::vector<Item> agents(const Library& lib) {
 
 std::vector<Item> hooks(const Library& lib) {
     std::vector<Item> out;
-    const std::string& file = lib.hooks_file;
-    if (file.empty()) {
+    if (lib.hooks_files.empty()) {
         Item i;
         i.primary   = "(no hooks file)";
         i.secondary = "author one: .agentty/hooks.json "
@@ -554,19 +553,26 @@ std::vector<Item> hooks(const Library& lib) {
         out.push_back(std::move(i));
         return out;
     }
-    Item i;
-    i.primary = file;
-    if (lib.hooks_pending) {
-        i.secondary = "NOT APPROVED — hooks will not run";
-        i.hint      = "Enter: review & approve";
-        i.action    = Action::ApproveHooks;
-        i.status    = Item::Status::Bad;
-    } else {
-        i.secondary = "approved — active";
-        i.hint      = "";
-        i.status    = Item::Status::Ok;
+    // One row per file: the global file's hooks run first, then the project's.
+    for (const auto& f : lib.hooks_files) {
+        Item i;
+        i.primary = f.path;
+        const std::string scope = f.global ? "global · " : "project · ";
+        if (!f.approved) {
+            i.secondary = scope + "NOT APPROVED — hooks will not run";
+            i.hint      = "Enter: review & approve";
+            i.action    = Action::ApproveHooks;
+            i.status    = Item::Status::Bad;
+        } else if (f.disabled) {
+            i.secondary = scope + "off in this project (\"global_hooks\": false)";
+            i.hint      = "";
+        } else {
+            i.secondary = scope + "approved — active";
+            i.hint      = "";
+            i.status    = Item::Status::Ok;
+        }
+        out.push_back(std::move(i));
     }
-    out.push_back(std::move(i));
     return out;
 }
 

@@ -11,6 +11,7 @@
 
 #include "agentty/scope/scope.hpp"
 #include "agentty/tool/commands.hpp"
+#include "agentty/tool/hooks.hpp"
 #include "agentty/tool/skills.hpp"
 #include "agentty/util/io.hpp"
 
@@ -28,6 +29,8 @@ struct Library {
     std::vector<tools::commands::Command> commands;
     std::string                           hooks_file;      // "" when none
     bool                                  hooks_pending = false;
+    // Every hooks file (global, project) with its approval state.
+    std::vector<tools::hooks::FileState>  hooks_files;
     // Matchers of the approved PreToolUse hooks, so kick_pending_tools can
     // tell which calls need the hook stage without reading the disk.
     std::vector<std::string>              hooks_pre_tool;

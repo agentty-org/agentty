@@ -28,6 +28,10 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 - **Tools loaded before a compaction stay loaded.**
 - **The retrieval gate reads past "please" / "can you"** and counts
   CJK questions as words.
+- **Global hooks keep running in projects that have hooks (#149).** Both
+  `~/.agentty/hooks.json` and `.agentty/hooks.json` run, global first, each
+  gated on its own approval. A project can opt out with
+  `"global_hooks": false`; `agentty hooks list|approve` covers both files.
 
 ## [0.9.73] - 2026-12-06
 

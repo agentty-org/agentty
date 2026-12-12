@@ -83,10 +83,12 @@ exit 0
 
 ## The file
 
-agentty uses the first file that exists:
+agentty reads two files, and runs the hooks of both:
 
-1. `.agentty/hooks.json` (this project)
-2. `~/.agentty/hooks.json` (all projects)
+1. `~/.agentty/hooks.json` (all projects) runs first
+2. `.agentty/hooks.json` (this project) runs after it
+
+Each file needs its own approval, and an unapproved file never runs, so a cloned repo's hooks can't stop your global ones. To turn your global hooks off in one project, set `"global_hooks": false` at the top of that project's `hooks.json`. It takes effect once you approve that file.
 
 Files over 64 KiB are ignored.
 
@@ -204,7 +206,7 @@ agentty hooks           # or: agentty hooks list — show hooks and approval sta
 agentty hooks approve   # prints the file, asks y/N, stores the hash
 ```
 
-In the app, [[Ctrl+K]] → **Hooks** shows the file and whether it is approved. Pressing Enter there does **not** approve it; it points you to `agentty hooks approve`. Approval happens in a terminal on purpose, so you can't dismiss the y/N prompt by reflex.
+In the app, [[Ctrl+K]] → **Hooks** shows each file and whether it is approved. Pressing Enter there does **not** approve it; it points you to `agentty hooks approve`. Approval happens in a terminal on purpose, so you can't dismiss the y/N prompt by reflex.
 
 :::warn
 A hook runs any code it names, with your permissions, inside the workspace sandbox. Only approve a `hooks.json` whose commands you have read. The approval step means a synced dotfile or a cloned repo can't run code before you see it.
