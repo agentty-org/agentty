@@ -794,7 +794,7 @@ std::optional<Message> build_smart_routing_card(const Model& m) {
     // Message.id auto-inits via new_message_id().
     // User role → renders as a STANDALONE single-message turn (like the
     // proactive card), not grouped into the assistant run. It is wire-inert
-    // (stripped in drop_stale_proactive) and skipped by every loop/wire walk
+    // (stripped in strip_view_only) and skipped by every loop/wire walk
     // via the smart_routing flag, so the role is a pure rendering choice.
     card.role          = Role::User;
     card.smart_routing = true;
@@ -1076,6 +1076,24 @@ Cmd launch_stream(Model& m) {
     // Stash for the cascade feedback at finalize_turn.
     if (orchestrate) m.s.smart_turn_complexity = turn_complexity;
 
+    // The turn's size rides its own user message (<turn-size>), stamped once
+    // when the turn first launches: an agent-loop continuation re-classifies
+    // the same text, and a stamp that moved would rewrite history on the wire.
+    // Stamped in both the live thread (persisted) and the snapshot the worker
+    // builds this request from.
+    if (!compacting && prefill::sends_smart_mode(
+            prefill::effective_prefill(m.d.persisted.prefill), orchestrate)) {
+        auto stamp = [&](std::vector<Message>& msgs) {
+            for (auto it = msgs.rbegin(); it != msgs.rend(); ++it)
+                if (it->typed_by_user()) {
+                    if (!it->turn_tier) it->turn_tier = turn_complexity;
+                    return;
+                }
+        };
+        stamp(m.d.current.messages);
+        stamp(thread_snapshot.messages);
+    }
+
     // Record what this turn will ACTUALLY be dispatched on, so the assistant
     // header can name its true author instead of the picker selection (which
     // the user is free to change mid-thread).
@@ -1145,7 +1163,6 @@ Cmd launch_stream(Model& m) {
         int                 retry_count;
         bool                orchestrate;
         smart::RoleProfile  turn_profile;
-        smart::Complexity   turn_complexity;
         std::string         session_key;
         std::string         model_id;
         std::string         compaction_model;
@@ -1174,6 +1191,8 @@ Cmd launch_stream(Model& m) {
         prefill::Config prefill;
         // Proactive retrieval is on for this thread: send the retrieval notice.
         bool retrieval_notice = false;
+        // Tools the whole thread has loaded, compacted prefix included.
+        tools::plan::Loaded loaded_tools;
     };
 
     return cmd::io_task(
@@ -1186,7 +1205,6 @@ Cmd launch_stream(Model& m) {
         const auto retry_count        = in.retry_count;
         const auto orchestrate        = in.orchestrate;
         auto& turn_profile            = in.turn_profile;
-        const auto turn_complexity    = in.turn_complexity;
         auto& session_key             = in.session_key;
         auto& model_id                = in.model_id;
         auto& compaction_model        = in.compaction_model;
@@ -1339,33 +1357,20 @@ Cmd launch_stream(Model& m) {
         //                  reply with text — a tool_use during compaction
         //                  would have nowhere to land (we don't surface
         //                  the synthetic turn in the UI).
-        // Proactive context is useful for the turn it grounds, not a permanent
-        // user message to replay on every later request. Keep only context
-        // attached after the newest real user message.
-        auto drop_stale_proactive = [](std::vector<Message>& messages) {
-            // Also strip Smart Mode routing cards — they are view-only
+        // Retrieved context stays where it was inserted, like every other
+        // message: history on the wire is append-only. Dropping an older block
+        // rewrote the transcript right after the previous question, so the
+        // next turn missed the cache for that whole earlier turn (its tool
+        // loop included), a cost far above re-reading a capped block from the
+        // cache. Repeats are prevented at retrieval instead: the funnel skips
+        // any passage a block still on the wire carries (proactive_seen_keys).
+        auto strip_view_only = [](std::vector<Message>& messages) {
+            // Strip Smart Mode routing cards — they are view-only
             // telemetry (no wire content), never sent to the model.
             messages.erase(
                 std::remove_if(messages.begin(), messages.end(),
                     [](const Message& mm){ return mm.smart_routing; }),
                 messages.end());
-            std::size_t newest_user = 0;
-            bool have_user = false;
-            for (std::size_t i = 0; i < messages.size(); ++i)
-                if (messages[i].role == Role::User && !messages[i].is_proactive_context()
-                    && !messages[i].fork_note) {
-                    newest_user = i;
-                    have_user = true;
-                }
-            if (!have_user) return;
-            for (std::size_t i = 0; i < newest_user;) {
-                if (messages[i].is_proactive_context()) {
-                    messages.erase(messages.begin() + static_cast<std::ptrdiff_t>(i));
-                    --newest_user;
-                } else {
-                    ++i;
-                }
-            }
         };
 
         tools::plan::Loaded loaded_tools;   // filled on the normal path
@@ -1385,17 +1390,19 @@ Cmd launch_stream(Model& m) {
             if (compaction_model_window > 0)
                 req.context_window = compaction_model_window;
             req.messages = wire_messages_for_compaction(thread, compaction_ctx, compaction_style, compaction_ceiling);
-            drop_stale_proactive(req.messages);
+            strip_view_only(req.messages);
             // req.tools left empty — summarisation is text-only.
         } else {
             // Worker owns `thread` — move it into the builder so the common
             // no-compaction path relocates the messages vector instead of
             // deep-copying it a second time (see wire_messages_for_impl&&).
-            // What this thread already loaded (#98), read before the move
-            // below empties `thread`.
-            loaded_tools = tools::plan::loaded_in(thread);
+            // What this thread already loaded (#98): read from the WHOLE
+            // thread on the UI thread (TurnInputs::loaded_tools), since the
+            // snapshot starts at the latest compaction and would forget every
+            // tool loaded before it, taking it off the wire mid-task.
+            loaded_tools = std::move(in.loaded_tools);
             req.messages = wire_messages_for_impl(std::move(thread));
-            drop_stale_proactive(req.messages);
+            strip_view_only(req.messages);
             // Adaptive soft-trim: if the wire view is still over the
             // window (no compactions yet, or the latest one is stale
             // and the user has run many turns since), drop oldest raw
@@ -1534,8 +1541,16 @@ Cmd launch_stream(Model& m) {
         // Skipped when `task` is not on the wire: the block delegates with it.
         // The plan's reach decides too: the capability gate can withhold
         // every tool the config enables.
-        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate, reach))
-            req.system_prompt += prefill::smart_mode_block(turn_complexity);
+        if (!compacting && prefill::sends_smart_mode(in.prefill, orchestrate, reach)) {
+            req.system_prompt += prefill::smart_mode_block();
+            // Each orchestrated turn's size note, on the user message that
+            // opened it, and only next to the block that explains it. Stored
+            // per message, so these are the same bytes on every request and
+            // the cached prefix is never rewritten.
+            for (auto& wm : req.messages)
+                if (wm.turn_tier && wm.role == Role::User)
+                    wm.text += prefill::smart_mode_turn_note(*wm.turn_tier);
+        }
 
         // Suppress every event after the token is tripped — including the
         // worker's own terminal StreamError("cancelled"). The UI thread
@@ -1577,7 +1592,6 @@ Cmd launch_stream(Model& m) {
             .retry_count             = retry_count,
             .orchestrate             = orchestrate,
             .turn_profile            = turn_profile,
-            .turn_complexity         = turn_complexity,
             .session_key             = std::move(session_key),
             .model_id                = std::move(model_id),
             .compaction_model        = std::move(compaction_model),
@@ -1598,6 +1612,8 @@ Cmd launch_stream(Model& m) {
             .selection               = m.d.selection,
             .prefill                 = prefill::effective_prefill(m.d.persisted.prefill),
             .retrieval_notice        = detail::proactive_enabled_for_thread(m),
+            .loaded_tools            = compacting ? tools::plan::Loaded{}
+                                                  : tools::plan::loaded_in(m.d.current),
         });
 }
 

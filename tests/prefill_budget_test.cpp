@@ -73,9 +73,8 @@ TEST_CASE("prefill budget: text bytes equal compose() for every preset") {
     const auto full = pf::default_config();
     const auto idle = pf::tally(b, full).text_bytes;
     const auto busy = pf::measure(world(), natives(), {}, true);
-    check(busy.smart_mode_bytes
-              == pf::smart_mode_block(agentty::smart::Complexity::Standard).size(),
-          "the standard block is measured");
+    check(busy.smart_mode_bytes == pf::smart_mode_block().size(),
+          "the block is measured");
     check(pf::tally(busy, full).text_bytes == idle + busy.smart_mode_bytes,
           "orchestrating adds the block");
     auto no_task = full;

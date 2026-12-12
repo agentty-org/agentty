@@ -500,6 +500,10 @@ json message_to_json(const Message& m) {
         j["served_effort"] = m.served_effort;
     if (m.served_role)
         j["served_role"] = std::string{smart::role_wire_name(*m.served_role)};
+    // The Smart Mode size of the turn this user message opened: its wire note
+    // must be the same bytes after a reload, or the cache breaks there.
+    if (m.turn_tier)
+        j["turn_tier"] = std::string{smart::to_string(*m.turn_tier)};
     // Per-turn telemetry. One compact object, only when measured — a user
     // turn and a pre-telemetry assistant turn gain no bytes, and absence
     // stays distinguishable from a measured zero on reload.
@@ -769,6 +773,8 @@ std::expected<Message, DeserializeError> message_from_json(const json& j) {
     // live selection, which is what those turns used to render anyway.
     m.served_model = ModelId{j.value("served_model", "")};
     m.served_effort = j.value("served_effort", "");
+    if (auto it = j.find("turn_tier"); it != j.end() && it->is_string())
+        m.turn_tier = smart::complexity_from_string(it->get<std::string>());
     // An unrecognised role reads as "no role" rather than failing the
     // load: a thread written by a build that knows a role this one
     // doesn't must still open, just without the accent tag.
@@ -2149,6 +2155,7 @@ static std::uint64_t message_fingerprint(const Message& m) {
     f.num(m.timestamp.time_since_epoch().count());
     f.str(m.served_model.value);
     f.str(m.served_effort);
+    f.num(m.turn_tier ? static_cast<int>(*m.turn_tier) + 1 : 0);
     f.num(m.served_role.has_value());
     if (m.served_role) f.num(static_cast<int>(*m.served_role));
     f.str(m.thinking);

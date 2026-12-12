@@ -16,6 +16,7 @@
 // upward.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -38,6 +39,14 @@ enum class Complexity : std::uint8_t {
         case Complexity::Complex:  return "complex";
     }
     return "standard";
+}
+
+// Inverse of to_string; nullopt for anything to_string never writes.
+[[nodiscard]] constexpr std::optional<Complexity> complexity_from_string(std::string_view s) noexcept {
+    for (Complexity c : {Complexity::Trivial, Complexity::Simple,
+                         Complexity::Standard, Complexity::Complex})
+        if (to_string(c) == s) return c;
+    return std::nullopt;
 }
 
 // Classify a user turn's text. Pure, allocation-light, case-insensitive.

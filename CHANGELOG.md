@@ -15,8 +15,19 @@ All notable changes to agentty. Versions follow [SemVer](https://semver.org/).
 - **The Prefill pane's total counts the retrieval notice.** Threads with
   proactive retrieval on send it on every request, but the total left it
   out, so it read about 60 tokens low.
-- **Queued prompts run immediately after a turn is cancelled.** The next
-  queued prompt no longer waits for a later successful turn to finish.
+- **Esc hands queued prompts back to the composer.** They were written
+  before the cancel, so nothing is sent; review them and press Enter.
+- **Smart Mode no longer breaks the prompt cache.** The system prompt's
+  `<smart-mode>` block is the same on every turn; each turn's size rides on
+  its own message as a `<turn-size>` note, so a change in turn size no
+  longer re-bills the whole cached prefix.
+- **Retrieved context is deduplicated per thread.** A passage is skipped
+  only while a block on this thread's wire carries it: new threads start
+  clean, and a compacted-away passage can come back. Blocks stay in place on
+  later requests instead of being removed, which also kept the cache intact.
+- **Tools loaded before a compaction stay loaded.**
+- **The retrieval gate reads past "please" / "can you"** and counts
+  CJK questions as words.
 
 ## [0.9.73] - 2026-12-06
 

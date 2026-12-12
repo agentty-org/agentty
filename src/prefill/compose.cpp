@@ -387,12 +387,12 @@ std::string with_overlay(std::string base, std::string_view provider_id) {
 // research system"). Encodes the rules for the documented failure modes:
 // over-delegation, blind synthesis, dependent work run in parallel, and losing
 // the economic rationale (a cheap worker's context absorbs mechanical breadth).
-std::string smart_mode_block(smart::Complexity cx) {
-    const char* budget =
-        cx == smart::Complexity::Trivial  ? "This turn is trivial \u2014 answer directly. Do NOT spawn any subagent; the delegation overhead exceeds the work."
-      : cx == smart::Complexity::Simple   ? "This turn is simple \u2014 do it yourself, or use at most ONE explorer if you must read widely first. Spawning workers for a one-step task loses time and money."
-      : cx == smart::Complexity::Complex  ? "This turn is complex \u2014 plan the decomposition first, then run SEVERAL workers in parallel for the INDEPENDENT sub-tasks (aim 3+), and synthesise their reports into one verified answer."
-      : "Delegate the clearly-separable mechanical sub-tasks; keep every decision and the synthesis yourself.";
+//
+// Byte-identical on every turn: it rides the system prompt, which is the head
+// of the cached prefix, so anything per-turn here would miss the cache for the
+// whole conversation each time the classified tier moved. The per-turn part
+// is smart_mode_turn_note, carried on the turn's own user message.
+std::string smart_mode_block() {
     return std::string{
         "\n\n<smart-mode>\n"
         "You are the STRATEGIC lead of a role-routed team. Your context "
@@ -424,8 +424,21 @@ std::string smart_mode_block(smart::Complexity cx) {
         "task(agent_type:\"explorer\"); edits + build \u2192 "
         "task(agent_type:\"coder\"); repro / diagnose \u2192 "
         "task(agent_type:\"tester\"); critical review \u2192 "
-        "task(agent_type:\"reviewer\"). Start wide, then narrow.\n"}
-        + budget + "\n</smart-mode>";
+        "task(agent_type:\"reviewer\"). Start wide, then narrow.\n"
+        "By default, delegate the clearly-separable mechanical sub-tasks and "
+        "keep every decision and the synthesis yourself. A <turn-size> note "
+        "at the end of a user message sizes THAT turn and overrides this "
+        "default for it.\n</smart-mode>"};
+}
+
+std::string smart_mode_turn_note(smart::Complexity cx) {
+    const char* size =
+        cx == smart::Complexity::Trivial ? "This turn is trivial \u2014 answer directly. Do NOT spawn any subagent; the delegation overhead exceeds the work."
+      : cx == smart::Complexity::Simple  ? "This turn is simple \u2014 do it yourself, or use at most ONE explorer if you must read widely first. Spawning workers for a one-step task loses time and money."
+      : cx == smart::Complexity::Complex ? "This turn is complex \u2014 plan the decomposition first, then run SEVERAL workers in parallel for the INDEPENDENT sub-tasks (aim 3+), and synthesise their reports into one verified answer."
+      : nullptr;
+    if (!size) return {};
+    return std::string{"\n\n<turn-size>"} + size + "</turn-size>";
 }
 
 const mentions::Marked* parsed_block(Section s) {

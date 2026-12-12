@@ -68,7 +68,7 @@ PrefillBudget measure(const Inputs& in, const std::vector<PricedTool>& catalog,
     b.orchestrating = orchestrating;
     b.retrieval_notice = retrieval_notice;
     b.retrieval_notice_bytes = retrieved_context::kNotice.size();
-    b.smart_mode_bytes = smart_mode_block(smart::Complexity::Standard).size();
+    b.smart_mode_bytes = smart_mode_block().size();
     for (pf::Identity id : pf::kIdentities)
         b.identity_bytes[std::to_underlying(id)] = bytes_of(in, id, {}, custom_identity);
     // A custom identity that is not verified falls back to the agentty line.

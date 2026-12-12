@@ -103,9 +103,15 @@ struct Inputs {
 // intro line. `intro` heads the root block. "" when global and root are empty.
 [[nodiscard]] std::string agents_md_block(std::string_view intro, const AgentsMd&);
 
-// The per-turn <smart-mode> orchestration block, appended to the system
-// prompt by the turn builder. Its last sentence scales with the turn.
-[[nodiscard]] std::string smart_mode_block(smart::Complexity);
+// The <smart-mode> orchestration block, appended to the system prompt by the
+// turn builder. Byte-identical on every turn, so the cached prefix holds.
+[[nodiscard]] std::string smart_mode_block();
+
+// The per-turn sizing note (<turn-size>) for a classified turn, appended to
+// that turn's user message on the wire; empty for Standard, which the block's
+// default covers. Stored on the message (Message::turn_tier), so the note is
+// the same bytes on every later request and never disturbs the cache.
+[[nodiscard]] std::string smart_mode_turn_note(smart::Complexity);
 
 // Whether the block is sent: the row is on, Smart Mode orchestrates, and
 // `task`, the tool it tells the model to delegate with, is on the wire.

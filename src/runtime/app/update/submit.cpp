@@ -24,6 +24,7 @@
 #include "agentty/runtime/slash.hpp"
 #include "agentty/runtime/app/update.hpp"   // re-enter update() for /actions
 #include "agentty/io/persistence.hpp"   // title_from_first_message (pure)
+#include "agentty/domain/retrieved_context.hpp"   // seen_keys: the proactive dedup
 #include "agentty/prefill/policy.hpp"   // effective_prefill: the sections this turn's prompt shows
 #include "agentty/provider/chatgpt/provider.hpp"
 #include "agentty/provider/copilot/provider.hpp"
@@ -41,20 +42,62 @@ namespace pn = agentty::ui::panel;
 namespace agentty::app::detail {
 
 bool wants_proactive_retrieval(std::string_view message) {
+    // Words: ASCII alphanumeric runs, and runs of other letters (UTF-8 bytes
+    // >= 0x80). A CJK ideograph or kana counts as a word by itself, since
+    // those scripts don't separate words with spaces: a Japanese or Chinese
+    // question used to count as zero words and never retrieve.
     int words = 0;
     bool in = false;
-    for (char c : message) {
-        const bool w = std::isalnum(static_cast<unsigned char>(c));
+    for (std::size_t i = 0; i < message.size(); ++i) {
+        const auto c = static_cast<unsigned char>(message[i]);
+        // U+2E80..U+9FFF and U+F900..U+FAFF start with E2 BA..E9 or EF A4..AB.
+        const bool cjk = i + 1 < message.size()
+            && ((c == 0xE2 && static_cast<unsigned char>(message[i + 1]) >= 0xBA)
+                || (c >= 0xE3 && c <= 0xE9)
+                || (c == 0xEF && static_cast<unsigned char>(message[i + 1]) >= 0xA4
+                              && static_cast<unsigned char>(message[i + 1]) <= 0xAB));
+        if (cjk) { ++words; in = false; i += 2; continue; }
+        const bool w = std::isalnum(c) || c >= 0x80;
         if (w && !in) ++words;
         in = w;
     }
     if (words < 3) return false;
-    std::string first;
-    for (char c : message) {
-        if (std::isalpha(static_cast<unsigned char>(c)))
-            first += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        else if (!first.empty()) break;
+
+    // The leading ASCII words, lowercased, to find the verb under a polite
+    // wrapper: "please fix the test" and "can you list the files" are the
+    // same tasks as "fix the test" and "list the files".
+    std::vector<std::string> lead;
+    bool stop = false;
+    for (std::size_t i = 0; i < message.size() && lead.size() < 4 && !stop;) {
+        while (i < message.size() && !std::isalpha(static_cast<unsigned char>(message[i]))) {
+            if (static_cast<unsigned char>(message[i]) >= 0x80) {
+                if (lead.empty()) return true;   // opens in another script: no verb list
+                stop = true;                     // "fix the naïve bug": keep "fix"
+                break;
+            }
+            ++i;
+        }
+        if (stop) break;
+        std::string w;
+        while (i < message.size() && std::isalpha(static_cast<unsigned char>(message[i])))
+            w += static_cast<char>(std::tolower(static_cast<unsigned char>(message[i++])));
+        if (!w.empty()) lead.push_back(std::move(w));
     }
+    std::size_t v = 0;
+    static constexpr std::string_view kFiller[] = {
+        "please", "pls", "plz", "hey", "ok", "okay", "so", "also", "just", "then", "and"};
+    auto filler = [](std::string_view w) {
+        for (auto f : kFiller) if (w == f) return true;
+        return false;
+    };
+    while (v < lead.size() && filler(lead[v])) ++v;
+    // "can/could/would/will you <verb>" asks for a task; "can I ..." is a question.
+    if (v + 1 < lead.size() && lead[v + 1] == "you"
+        && (lead[v] == "can" || lead[v] == "could" || lead[v] == "would" || lead[v] == "will"))
+        v += 2;
+    while (v < lead.size() && filler(lead[v])) ++v;
+    const std::string first = v < lead.size() ? lead[v] : std::string{};
+
     // Tasks for the tools. The first group changes things; the second looks
     // things up in the workspace (measured: "list the files", "show me the
     // git log" match the docs' words without the docs answering them).
@@ -62,12 +105,25 @@ bool wants_proactive_retrieval(std::string_view message) {
         "edit", "write", "fix", "run", "add", "remove", "delete", "create",
         "make", "build", "commit", "refactor", "rename", "move", "install",
         "update", "change", "implement", "test", "format", "rebase", "merge",
+        "revert", "push", "pull", "bump", "replace", "rewrite", "clean",
         "list", "find", "show", "search", "grep", "open", "read", "look",
         "count", "convert", "sort", "give", "translate", "summarise",
-        "summarize", "now"};
-    for (std::string_view v : kTaskVerbs)
-        if (first == v) return false;
+        "summarize", "check", "review", "now"};
+    for (std::string_view verb : kTaskVerbs)
+        if (first == verb) return false;
     return true;
+}
+
+std::unordered_set<std::string> proactive_seen_keys(const Thread& t) {
+    std::size_t start = 0;
+    if (!t.compactions.empty() && t.compactions.back().up_to_index <= t.messages.size())
+        start = t.compactions.back().up_to_index;
+    std::unordered_set<std::string> seen;
+    for (std::size_t i = start; i < t.messages.size(); ++i)
+        if (t.messages[i].is_proactive_context())
+            for (auto& k : retrieved_context::seen_keys(t.messages[i].text))
+                seen.insert(std::move(k));
+    return seen;
 }
 
 namespace {
@@ -655,13 +711,15 @@ Cmd submit_message(Model& m) {
         // prompt this turn is sent with already shows it.
         launch = Cmd::task_isolated(
             [](maya::Sink<Msg> out, std::stop_token, std::string probe,
-               std::uint64_t id, prefill::SectionSet shown) {
-                auto hit = tools::proactive_retrieve_blocking(probe, shown, /*k=*/3);
+               std::uint64_t id, prefill::SectionSet shown,
+               std::unordered_set<std::string> seen) {
+                auto hit = tools::proactive_retrieve_blocking(probe, shown, /*k=*/3, seen);
                 out.send(Msg{ProactiveContextReady{
                     hit ? std::move(hit->block) : std::string{},
                     hit ? hit->confidence : -1.0, id}});
             }, std::move(proactive_probe), rid,
-            prefill::effective_prefill(m.d.persisted.prefill).sections);
+            prefill::effective_prefill(m.d.persisted.prefill).sections,
+            proactive_seen_keys(m.d.current));
     } else {
         perf_stamp("pre_launch_stream");
         launch = cmd::launch_stream(m);

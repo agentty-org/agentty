@@ -904,6 +904,13 @@ struct Message {
             && !proactive.has_value() && !smart_routing;
     }
 
+    // Smart Mode's size for the turn this user message opened, stamped once
+    // when the turn first launches. The wire appends its <turn-size> note to
+    // this message (prefill::smart_mode_turn_note), so the note is the same
+    // bytes on every later request: per-turn guidance that never disturbs the
+    // cached prefix the way a per-turn system prompt did. Persisted.
+    std::optional<smart::Complexity> turn_tier;
+
     // Smart Mode routing telemetry (view-only, wire-inert, not persisted).
     // When `smart_routing` is set, this is a synthetic zero-text card that
     // renders the per-turn ROUTING DECISION as a first-class thread event

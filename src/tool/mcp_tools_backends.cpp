@@ -3066,57 +3066,13 @@ bool memory_fact_in_prompt_(const std::string& mem_path, prefill::SectionSet sho
     return in;
 }
 
-// Cross-turn de-duplication for PROACTIVE injection. Without this, a stable
-// high-confidence corpus re-injects the SAME passages into <retrieved-context>
-// on every single turn of a thread — pure context-window spend for zero new
-// information (the model already saw them last turn). We remember the keys
-// (source:path:line) of recently-injected passages in a bounded FIFO and skip
-// any we've surfaced before, so proactive injection only ever spends tokens on
-// passages the model hasn't been shown yet this session.
-//
-// Bounded (kMax) so a long thread can't grow this without limit; once a key
-// ages out of the window it MAY be re-injected, which is the correct behaviour
-// (it's relevant again and long-since scrolled out of the model's attention).
-//
-// SPLIT into peek (proactive_seen_) and commit (proactive_mark_injected_):
-// proactive_retrieve builds candidate blocks on a WORKER that the caller may
-// ABANDON when it blows the latency budget. If the funnel both checked AND
-// recorded keys, an abandoned worker would mark passages "injected" that the
-// user never saw — permanently suppressing them. So the funnel only PEEKS,
-// and the caller commits the surviving keys ONLY when it actually returns the
-// hit to the wire. Both share one mutex/FIFO.
-namespace {
-struct ProactiveDedup {
-    std::unordered_set<std::string> seen;
-    std::deque<std::string>         fifo;
-};
-// A snapshot: peeked on every candidate passage, committed a few keys a
-// turn. Lock-free, so the abandoned-worker peek can never block a commit.
-maya::snapshot<ProactiveDedup>& proactive_dedup_() {
-    static maya::snapshot<ProactiveDedup> d;
-    return d;
-}
-constexpr std::size_t kProactiveDedupMax = 256;
-}
-
-// PEEK: true if `key` was already injected this session. Does NOT record it.
-bool proactive_seen_(const std::string& key) {
-    return proactive_dedup_().load()->seen.count(key) > 0;
-}
-
-// COMMIT: record `key` as injected (bounded FIFO eviction). Idempotent.
-void proactive_mark_injected_(const std::string& key) {
-    (void)proactive_dedup_().update([](const ProactiveDedup& cur, const std::string& k) {
-        if (cur.seen.count(k)) return cur;
-        ProactiveDedup d = cur;
-        d.seen.insert(k);
-        d.fifo.push_back(k);
-        while (d.fifo.size() > kProactiveDedupMax) {
-            d.seen.erase(d.fifo.front());
-            d.fifo.pop_front();
-        }
-        return d;
-    }, key);
+// Cross-turn de-duplication for PROACTIVE injection: a passage a block in
+// THIS thread's wire view already carries is not injected again. The caller
+// derives the set from the thread (proactive_seen_keys), so it is per thread,
+// forgets what a compaction summarised away, and holds no global state: an
+// abandoned worker, a new thread or a thread switch cannot leak into it.
+bool proactive_seen_(const std::unordered_set<std::string>& seen, const std::string& key) {
+    return seen.contains(key);
 }
 
 } // namespace
@@ -3171,14 +3127,12 @@ std::size_t proactive_min_terms_() {
 }
 
 // The proactive retrieval funnel body: run the retriever, gate on confidence,
-// build the v2 <retrieved-context> block, PEEK the cross-turn dedup and
-// collect surviving keys on the hit. Does NOT commit the dedup keys — the
-// caller commits them only when it actually returns/injects the block, so an
-// abandoned or discarded run never suppresses a passage that was never shown.
+// skip passages `seen` (already on this thread's wire), build the v2
+// <retrieved-context> block. Pure in its inputs: no dedup state to commit.
 // Never throws (best-effort).
 std::optional<ProactiveHit>
 run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k,
-                      double min_conf) {
+                      double min_conf, const std::unordered_set<std::string>& seen) {
   try {
     mt::DocQuery q;
     q.query = query;
@@ -3238,17 +3192,16 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
             continue;
         }
 
-        // CROSS-TURN DEDUP: don't re-inject a passage the model was
-        // already shown earlier this session — that's context spend for
-        // zero new signal. Key on source:path:line so distinct chunks of
-        // the same file are treated separately. PEEK only here — the caller
-        // commits the surviving keys once it actually injects the block.
-        std::string key = tag + ":" + p.path + ":" + std::to_string(p.line_start);
-        if (proactive_seen_(key)) {
+        // CROSS-TURN DEDUP: don't re-inject a passage a block on this
+        // thread's wire already carries — context spend for zero new signal.
+        // Keyed exactly as seen_keys reads a stored block back.
+        rc::Passage cand{*source, p.path, p.line_start, p.text};
+        std::string key = rc::passage_key(rc::normalise(cand));
+        if (proactive_seen_(seen, key)) {
             held += (held_n++ ? "," : "") + key + "@" + std::to_string(rank);
             continue;
         }
-        candidates.push_back(rc::Passage{*source, p.path, p.line_start, p.text});
+        candidates.push_back(std::move(cand));
         candidate_keys.push_back(std::move(key));
     }
     // One line per retrieval that reaches the dedup, whether or not a block
@@ -3313,23 +3266,18 @@ run_proactive_funnel_(const std::string& query, prefill::SectionSet shown, int k
 }
 } // namespace
 
-// Compatibility entry point. Proactive retrieval is now opt-in and the submit
-// path always owns an isolated worker, so there is no reason to start a second
-// detached hedge. Execute the funnel exactly once.
+// Compatibility entry point: one funnel run.
 std::optional<ProactiveHit> proactive_retrieve(const std::string& query,
-                                               prefill::SectionSet shown, int k) {
-    return proactive_retrieve_blocking(query, shown, k);
+                                               prefill::SectionSet shown, int k,
+                                               const std::unordered_set<std::string>& seen) {
+    return proactive_retrieve_blocking(query, shown, k, seen);
 }
 
-// Full funnel for the isolated worker owned by the app. Commits dedup keys only
-// when a block is actually returned for injection.
+// Full funnel for the isolated worker owned by the app.
 std::optional<ProactiveHit>
-proactive_retrieve_blocking(const std::string& query, prefill::SectionSet shown, int k) {
-    auto hit = run_proactive_funnel_(query, shown, k, proactive_min_conf_());
-    if (hit)
-        for (const auto& key : hit->dedup_keys)
-            proactive_mark_injected_(key);
-    return hit;
+proactive_retrieve_blocking(const std::string& query, prefill::SectionSet shown, int k,
+                            const std::unordered_set<std::string>& seen) {
+    return run_proactive_funnel_(query, shown, k, proactive_min_conf_(), seen);
 }
 
 namespace subagent {

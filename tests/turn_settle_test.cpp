@@ -175,8 +175,8 @@ void reaches_settled_shape() {
     std::println("PASS\n");
 }
 
-void cancel_drains_queued_prompt() {
-    std::println("--- cancel_drains_queued_prompt ---");
+void cancel_returns_queue_to_composer() {
+    std::println("--- cancel_returns_queue_to_composer ---");
     install_stub_deps();
     Model m = make_model_midstream("partial ", "answer", " bytes");
     m.d.model_id = ModelId{"claude-opus-4-5"};
@@ -186,18 +186,19 @@ void cancel_drains_queued_prompt() {
 
     auto [next, cmd] = app::update(
         std::move(m), Msg{msg::StreamMsg{CancelStream{}}});
-    (void)cmd; // Check reducer state without running the new stream.
+    (void)cmd;
 
-    check(next.ui.composer.queued.size() == 1,
-          "cancel immediately consumes exactly the queue head");
-    check(next.ui.composer.queued.front().text == "after that",
-          "later queued prompts stay in order");
+    check(next.ui.composer.queued.empty(), "the whole queue leaves the queue");
+    check(next.ui.composer.text.find("next after cancel") != std::string::npos
+              && next.ui.composer.text.find("after that")
+                     > next.ui.composer.text.find("next after cancel"),
+          "both prompts are back in the composer, in order");
     bool submitted = false;
     for (const auto& message : next.d.current.messages)
         if (message.role == Role::User && message.text == "next after cancel")
             submitted = true;
-    check(submitted, "the queued prompt is appended to the transcript now");
-    check(!next.s.is_idle(), "the queued prompt starts a new turn immediately");
+    check(!submitted, "Esc sends nothing");
+    check(next.s.is_idle(), "Esc leaves the session idle");
     std::println("PASS\n");
 }
 
@@ -210,5 +211,5 @@ TEST_CASE("turn settle") {
     conservation(/*glide=*/false);
     empty_pending_is_safe();
     reaches_settled_shape();
-    cancel_drains_queued_prompt();
+    cancel_returns_queue_to_composer();
 }

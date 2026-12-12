@@ -946,21 +946,15 @@ int main() {
         ::unsetenv("AGENTTY_RAG_PROACTIVE_MIN");
     }
 
-    // ── single-execution proactive retrieval + dedup ────────────────
-    // The compatibility entry point and isolated-worker entry point share one
-    // funnel; there is no detached hedge and no duplicate query.
+    // ── proactive dedup is per thread, read from the blocks on its wire ──
+    // The funnel holds no global state: a passage is skipped only when the
+    // caller says a block on this thread's wire already carries it, so a new
+    // thread (empty set) gets it again.
     {
         ::setenv("AGENTTY_RAG_PROACTIVE_MIN", "0.0", 1);
-        // A dedicated doc so this passage has NEVER been injected before —
-        // the dedup FIFO is keyed on source:path:line, so reusing zebra.md
-        // (already injected above) couldn't prove the no-poison property.
         write_file(root / "docs" / "okapi.md",
                    "# Okapi range\n\nThe okapi bongo forages the Ituri "
                    "rainforest understory at dawn.\n");
-        // Force the corpus to pick up the new file (the index is warm from
-        // the search_docs calls above and only re-scans on an explicit
-        // retrieve). Assert it's retrievable so a later miss can only mean
-        // dedup poisoning, not a stale index.
         {
             auto seed = run("search_docs", {{"query", "okapi bongo rainforest"}});
             check(has(seed, "okapi"),
@@ -970,15 +964,22 @@ int main() {
         auto landed = tools::proactive_retrieve("okapi bongo rainforest", kShown, 3);
         check(landed.has_value(),
               "proactive_retrieve: single funnel yields the passage");
-        if (landed)
+        if (landed) {
             check(landed->block.find("okapi") != std::string::npos,
                   "proactive_retrieve_blocking: block carries the passage");
-
-        // Having injected, a repeat blocking call must dedup it away (the
-        // model already saw it this session) — proving commit happened.
-        auto again = tools::proactive_retrieve_blocking("okapi bongo rainforest", kShown, 3);
-        check(!again.has_value(),
-              "proactive_retrieve_blocking: commits dedup after injecting");
+            const auto keys = retrieved_context::seen_keys(landed->block);
+            check(std::unordered_set<std::string>(keys.begin(), keys.end())
+                      == std::unordered_set<std::string>(landed->dedup_keys.begin(),
+                                                         landed->dedup_keys.end()),
+                  "proactive: the keys read back from the block are the funnel's");
+            const std::unordered_set<std::string> seen(keys.begin(), keys.end());
+            auto again = tools::proactive_retrieve_blocking("okapi bongo rainforest", kShown, 3, seen);
+            check(!again || again->block.find("okapi bongo") == std::string::npos,
+                  "proactive: a passage on this thread's wire is not injected again");
+            auto fresh = tools::proactive_retrieve_blocking("okapi bongo rainforest", kShown, 3);
+            check(fresh && fresh->block.find("okapi") != std::string::npos,
+                  "proactive: another thread (nothing on its wire) still gets it");
+        }
         ::unsetenv("AGENTTY_RAG_PROACTIVE_MIN");
     }
 
@@ -1042,8 +1043,8 @@ int main() {
     }
 
     // -- proactive retrieval x the byte cap: whole passages, then one fragment
-    // that ends in an ellipsis. Only whole passages are committed to the dedup,
-    // so a cut passage can be injected in full on a later turn.
+    // that ends in an ellipsis. Only whole passages count as seen, so a cut
+    // passage can be injected in full on a later turn.
     {
         ::setenv("AGENTTY_RAG_PROACTIVE_MIN", "0.0", 1);
         ::setenv("AGENTTY_RAG_PROACTIVE_BYTES", "1024", 1);
@@ -1063,6 +1064,8 @@ int main() {
                 const bool cut = parsed->passages.back().text.ends_with(retrieved_context::kCutMark);
                 check(capped->dedup_keys.size() == parsed->passages.size() - (cut ? 1 : 0),
                       "proactive_retrieve: a cut passage is not marked seen");
+                check(retrieved_context::seen_keys(capped->block).size() == capped->dedup_keys.size(),
+                      "proactive: reading the block back skips the cut passage too");
             }
         }
         ::unsetenv("AGENTTY_RAG_PROACTIVE_BYTES");

@@ -25,6 +25,7 @@
 
 #include "agtest.hpp"
 
+#include "agentty/domain/retrieved_context.hpp"
 #include "agentty/runtime/app/deps.hpp"
 #include "agentty/runtime/app/update/internal.hpp"
 #include "agentty/runtime/model.hpp"
@@ -204,6 +205,38 @@ TEST_CASE("proactive gate: wording") {
     for (const char* q : {"list the files inside ./", "show me the git log",
                           "now find me any docs page whose lines start with links",
                           "fix the failing test", "search the repo for TODO comments",
+                          "please fix the failing test", "can you list the files here",
+                          "ok so just revert that change", "fix the na\xC3\xAFve bug now",
                           "hi", ""})
         check(!wants_proactive_retrieval(q), std::string{"skips: "} + q);
+    // A question whose script has no spaces is still words.
+    check(wants_proactive_retrieval("\xE5\xA6\x82\xE4\xBD\x95\xE9\x85\x8D\xE7\xBD\xAE"),
+          "asks: a CJK question counts its ideographs");
+    check(wants_proactive_retrieval("can I pick a prefill profile per thread"),
+          "asks: 'can I' is a question, not a task");
+}
+
+// The proactive dedup reads the thread: only blocks still on its wire count,
+// so a compaction lets a summarised passage come back and a new thread is clean.
+TEST_CASE("proactive dedup: seen keys come from the thread's wire") {
+    namespace rc = agentty::retrieved_context;
+    using agentty::app::detail::proactive_seen_keys;
+    const std::vector<rc::Passage> ps{{rc::Source::docs, "a.md", 3, "alpha\n"},
+                                      {rc::Source::skill, "b", 0, "beta\n"}};
+    agentty::Thread t;
+    agentty::Message q; q.role = agentty::Role::User; q.text = "why alpha";
+    agentty::Message ctx; ctx.role = agentty::Role::User;
+    ctx.proactive = agentty::Message::ProactiveContext{.confidence = 0.9, .expanded = false};
+    ctx.text = rc::render(ps);
+    t.messages = {q, ctx};
+    const auto seen = proactive_seen_keys(t);
+    check(seen.size() == 2 && seen.contains("docs:a.md:3") && seen.contains("skill:b:0"),
+          "dedup: both passages of the block on the wire are seen");
+    check(proactive_seen_keys(agentty::Thread{}).empty(), "dedup: a new thread starts clean");
+    agentty::Thread::CompactionRecord rec;
+    rec.up_to_index = 2;
+    rec.summary = "summary";
+    t.compactions.push_back(rec);
+    t.messages.push_back(q);
+    check(proactive_seen_keys(t).empty(), "dedup: a compacted block is off the wire again");
 }

@@ -508,4 +508,25 @@ namespace detail {
     return r;
 }
 
+// The dedup identity of a passage: source:path:line. Distinct chunks of one
+// file are distinct passages.
+[[nodiscard]] constexpr std::string passage_key(const Passage& p) {
+    std::string k{equiv::source_to_string(p.source)};
+    k += ':';
+    k += p.path;
+    k += ':';
+    k += detail::to_decimal(std::max(p.line, 0));
+    return k;
+}
+
+// Keys of the WHOLE passages a stored block carries; a fragment cut by fit()
+// is not seen, so it may come back in full. Empty for a v1 or malformed block.
+[[nodiscard]] constexpr std::vector<std::string> seen_keys(std::string_view block) {
+    std::vector<std::string> out;
+    if (const auto b = parse(block))
+        for (const auto& p : b->passages)
+            if (!p.text.ends_with(kCutMark)) out.push_back(passage_key(p));
+    return out;
+}
+
 } // namespace agentty::retrieved_context

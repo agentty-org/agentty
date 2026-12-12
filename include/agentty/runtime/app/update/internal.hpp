@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include <maya/maya.hpp>
@@ -475,6 +476,12 @@ void mark_tool_rejected(Model& m, const ToolCallId& id,
 // "now find me ..."), whose words often occur in the docs without the docs
 // answering anything. The corpus-side bar is applied after retrieval.
 [[nodiscard]] bool wants_proactive_retrieval(std::string_view message);
+
+// The passages already on this thread's wire: the whole passages of every
+// retrieved-context block after the latest compaction (a summarised block is
+// gone from the wire, so its passages may come back). Per thread and derived,
+// so a new or switched thread starts clean and nothing global is kept.
+[[nodiscard]] std::unordered_set<std::string> proactive_seen_keys(const Thread& t);
 
 // ── Frozen-prefix immutability gate ──────────────────────────────────────
 //

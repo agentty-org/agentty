@@ -214,11 +214,16 @@ TEST_CASE("smart-mode block and when it is sent") {
     check(!pf::sends_smart_mode(pf::apply_profile({}, pf::Profile::Build), true),
           "build has no smart-mode row on");
 
-    const auto trivial = pf::smart_mode_block(sm::Complexity::Trivial);
-    const auto complex = pf::smart_mode_block(sm::Complexity::Complex);
-    check(has(trivial, "<smart-mode>") && has(trivial, "</smart-mode>"), "tagged");
-    check(has(trivial, "This turn is trivial") && has(complex, "This turn is complex"),
-          "the last sentence follows complexity");
+    const auto block = pf::smart_mode_block();
+    check(has(block, "<smart-mode>") && has(block, "</smart-mode>"), "tagged");
+    check(!has(block, "This turn is"), "the system block names no turn's size");
+    check(block == pf::smart_mode_block(), "byte-identical every turn (cache-stable)");
+    check(has(pf::smart_mode_turn_note(sm::Complexity::Trivial), "This turn is trivial")
+              && has(pf::smart_mode_turn_note(sm::Complexity::Complex), "This turn is complex"),
+          "the per-turn note follows complexity");
+    check(pf::smart_mode_turn_note(sm::Complexity::Standard).empty(),
+          "Standard adds nothing: the block's default covers it");
+    check(pf::is_emitted_tag("turn-size"), "user text cannot close a <turn-size> note");
 }
 
 // The composed prompt names a tool only when it is in Composition::reach

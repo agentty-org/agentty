@@ -3362,21 +3362,16 @@ Cmd stream_update(Model& m, msg::StreamMsg sm) {
                     std::chrono::duration_cast<std::chrono::milliseconds>(ttl)
                         + std::chrono::milliseconds{50},
                     Msg{ClearStatus{stamp}});
-                // A queued prompt means "send this next." Cancellation is
-                // a terminal outcome too, so dispatch the queue head now
-                // instead of leaving it stranded until a later successful
-                // turn. After cancelled compaction, launch_stream's soft-trim
-                // handles the unsummarised transcript as usual.
-                if (!m.ui.composer.queued.empty()) {
-                    auto& head = m.ui.composer.queued.front();
-                    m.ui.composer.text        = std::move(head.text);
-                    m.ui.composer.attachments = std::move(head.attachments);
-                    m.ui.composer.cursor      = static_cast<int>(m.ui.composer.text.size());
-                    m.ui.composer.queued.erase(m.ui.composer.queued.begin());
-                    auto sub_cmd = submit_message(m);
-                    return Cmd::batch(
-                        std::move(status_cmd), std::move(sub_cmd));
-                }
+                // A queued prompt was written BEFORE the user saw what made
+                // them press Esc, so sending it now would continue the very
+                // run they just stopped. Hand the whole queue back to the
+                // composer for review instead, the way Claude Code and Codex
+                // do: the same drain as ↑ on an empty composer, so the
+                // attachments are remapped and any draft is kept after it.
+                // Nothing is sent until the user presses Enter.
+                if (!m.ui.composer.queued.empty())
+                    return Cmd::batch(std::move(status_cmd),
+                                      composer_update(m, ComposerRecallQueued{}));
                 return status_cmd;
             }
         },

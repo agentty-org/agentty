@@ -18,6 +18,8 @@
 
 #include <optional>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace agentty::store { struct RagConfig; }
 
@@ -102,21 +104,21 @@ struct ProactiveHit {
     std::string block;        // <retrieved-context version="2"> block for the wire
     double      confidence;   // [0,1] retrieval confidence that cleared the bar
     int         passages;     // how many passages the block carries
-    // Cross-turn dedup keys (source:path:line) for the passages this block
-    // ACTUALLY carries. proactive_retrieve builds the block on a worker that
-    // may be abandoned on a latency-budget overrun, so the keys are only
-    // COMMITTED to the dedup FIFO once the hit is really returned to the
-    // caller — an abandoned worker never suppresses a passage it didn't show.
+    // Dedup keys (retrieved_context::passage_key) of the WHOLE passages this
+    // block carries; a fragment cut by the cap is left out.
     std::vector<std::string> dedup_keys;
 };
 // `shown` is the sections of the prompt the hit is sent with: a memory fact
 // that prompt already shows is left out of the block, any other is kept.
+// `seen` is the passages already on this thread's wire (proactive_seen_keys):
+// none of them is injected again.
 [[nodiscard]] std::optional<ProactiveHit>
-proactive_retrieve(const std::string& query, prefill::SectionSet shown, int k = 3);
+proactive_retrieve(const std::string& query, prefill::SectionSet shown, int k = 3,
+                   const std::unordered_set<std::string>& seen = {});
 
-// Same single-execution funnel used by the app's isolated worker.
-// the caller always injects/stages this result. Never throws.
+// Same single-execution funnel used by the app's isolated worker. Never throws.
 [[nodiscard]] std::optional<ProactiveHit>
-proactive_retrieve_blocking(const std::string& query, prefill::SectionSet shown, int k = 3);
+proactive_retrieve_blocking(const std::string& query, prefill::SectionSet shown, int k = 3,
+                            const std::unordered_set<std::string>& seen = {});
 
 } // namespace agentty::tools
